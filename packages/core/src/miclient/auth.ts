@@ -610,6 +610,12 @@ async function exchangeAuthObject(
     throw throwAuthExpired ? new MiAuthExpiredError(msg) : new Error(msg);
   }
 
+  const cUserId =
+    (typeof obj.cUserId === 'string' && obj.cUserId.trim()) ||
+    (typeof obj.encryptedUserId === 'string' && obj.encryptedUserId.trim()) ||
+    sts.cUserId ||
+    '';
+
   return {
     userId: userId || sts.userId,
     ssecurity,
@@ -617,7 +623,7 @@ async function exchangeAuthObject(
     passToken: passToken || sts.passToken,
     deviceId,
     region: normalizeMiRegion(sts.region),
-    cUserId: String(obj.cUserId ?? obj.encryptedUserId ?? sts.cUserId ?? ''),
+    cUserId,
   };
 }
 
@@ -1484,6 +1490,7 @@ export async function refreshSession(
   return {
     ...refreshed,
     region: current.region || refreshed.region,
+    cUserId: refreshed.cUserId || current.cUserId,
   };
 }
 

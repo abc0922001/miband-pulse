@@ -1,4 +1,4 @@
-import { formatDateInTz } from '../miclient/parsers.js';
+import { dedupeStoredWorkouts, formatDateInTz } from '../miclient/parsers.js';
 import { HeartRateSample, SleepStage, SpO2Sample } from '../miclient/types.js';
 import {
   AsyncPulseDataReader,
@@ -944,14 +944,33 @@ function computeTrends(snapshot: TrendsSnapshot): TrendsResponse {
   const rhrList = points.map((p) => p.restingHrBpm).filter((v): v is number => v != null);
   const meanOf = (arr: number[]) =>
     arr.length > 0 ? Math.round((arr.reduce((a, b) => a + b, 0) / arr.length) * 10) / 10 : null;
+  const geoMeanOf = (arr: number[]) => {
+    const valid = arr.filter((v) => Number.isFinite(v) && v >= 5 && v <= 300);
+    if (valid.length === 0) return null;
+    const lnMean = valid.reduce((sum, v) => sum + Math.log(v), 0) / valid.length;
+    return Math.round(Math.exp(lnMean) * 10) / 10;
+  };
   const stdOf = (arr: number[], m: number | null) => {
     if (arr.length < 2 || m == null) return null;
     const v = arr.reduce((a, x) => a + (x - m) ** 2, 0) / (arr.length - 1);
     return Math.round(Math.sqrt(v) * 10) / 10;
   };
 
-  const hrvBaselineMean = meanOf(hrvList);
-  const rhrBaselineMean = meanOf(rhrList);
+  // Anchor HRV/RHR baseline summary to the 60-day baseline ending on endDate (matching
+  // DailyOverview.recovery) using geometric mean for HRV so baselines stay consistent across
+  // Today and Trends and don't jump when toggling 7D / 30D / 60D.
+  const hrvBaseline60d: number[] = [];
+  const rhrBaseline60d: number[] = [];
+  for (const [bd, val] of dailyHrv.entries()) {
+    if (bd >= fitnessWindowStart && bd <= endDate) hrvBaseline60d.push(val);
+  }
+  for (const [bd, val] of dailyRhr.entries()) {
+    if (bd >= fitnessWindowStart && bd <= endDate) rhrBaseline60d.push(val);
+  }
+  const effectiveHrvBase = hrvBaseline60d.length > 0 ? hrvBaseline60d : hrvList;
+  const effectiveRhrBase = rhrBaseline60d.length > 0 ? rhrBaseline60d : rhrList;
+  const hrvBaselineMean = geoMeanOf(effectiveHrvBase);
+  const rhrBaselineMean = meanOf(effectiveRhrBase);
 
   const calVals = points.map((p) => p.activeCalories).filter((v) => v > 0);
   const avgActiveCalories =
@@ -961,9 +980,9 @@ function computeTrends(snapshot: TrendsSnapshot): TrendsResponse {
   return {
     days: clampedDays,
     hrvBaselineMean,
-    hrvBaselineStd: stdOf(hrvList, hrvBaselineMean),
+    hrvBaselineStd: stdOf(effectiveHrvBase, hrvBaselineMean),
     rhrBaselineMean,
-    rhrBaselineStd: stdOf(rhrList, rhrBaselineMean),
+    rhrBaselineStd: stdOf(effectiveRhrBase, rhrBaselineMean),
     trainingLoad,
     cardioFitness,
     avgActiveCalories,
@@ -996,7 +1015,9 @@ export function buildDailyOverview(
   const spo2Map = db.getSpO2ByDateRange(effectiveDate, effectiveDate, userId);
   const stepsMap = db.getStepsByDateRange(effectiveDate, effectiveDate, userId);
   const caloriesMap = db.getCaloriesByDateRange(effectiveDate, effectiveDate, userId);
-  const allRecentWorkouts = db.getWorkoutsByDateRange(baselineStart, effectiveDate, userId);
+  const allRecentWorkouts = dedupeStoredWorkouts(
+    db.getWorkoutsByDateRange(baselineStart, effectiveDate, userId),
+  );
 
   const sleepByDate = groupSleepRowsByDate(sleepRows);
   const missingRhrSpans = findMissingRhrDateSpans(
@@ -1088,7 +1109,7 @@ export async function buildDailyOverviewAsync(
     spo2Map,
     stepsMap,
     caloriesMap,
-    allRecentWorkouts,
+    rawAllRecentWorkouts,
   ] = await Promise.all([
     db.getUserProfile(userId),
     db.getSleepSessionsByDateRange(sleepFetchStart, sleepFetchEnd, userId),
@@ -1099,6 +1120,7 @@ export async function buildDailyOverviewAsync(
     db.getCaloriesByDateRange(effectiveDate, effectiveDate, userId),
     db.getWorkoutsByDateRange(baselineStart, effectiveDate, userId),
   ]);
+  const allRecentWorkouts = dedupeStoredWorkouts(rawAllRecentWorkouts);
 
   const sleepByDate = groupSleepRowsByDate(sleepRows);
   const missingRhrSpans = findMissingRhrDateSpans(
@@ -1200,7 +1222,9 @@ export function buildTrends(
   const hrByDate = db.getHeartRateByDateRange(hrFetchStart, endDate, userId);
   const stepsMap = db.getStepsByDateRange(dates[0], endDate, userId);
   const caloriesMap = db.getCaloriesByDateRange(dates[0], endDate, userId);
-  const allWorkouts = db.getWorkoutsByDateRange(fetchStart, endDate, userId);
+  const allWorkouts = dedupeStoredWorkouts(
+    db.getWorkoutsByDateRange(fetchStart, endDate, userId),
+  );
 
   const sleepByDate = groupSleepRowsByDate(sleepRows);
   const missingRhrSpans = findMissingRhrDateSpans(
@@ -1302,7 +1326,7 @@ export async function buildTrendsAsync(
     hrByDate,
     stepsMap,
     caloriesMap,
-    allWorkouts,
+    rawAllWorkouts,
     batchedSpo2,
   ] = await Promise.all([
     db.getUserProfile(userId),
@@ -1320,6 +1344,7 @@ export async function buildTrendsAsync(
         )
       : Promise.resolve(null),
   ]);
+  const allWorkouts = dedupeStoredWorkouts(rawAllWorkouts);
 
   const sleepByDate = groupSleepRowsByDate(sleepRows);
   const missingRhrSpans = findMissingRhrDateSpans(

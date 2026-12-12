@@ -15,7 +15,35 @@ export interface SleepAnalysisResult {
   debtMin: number;
 }
 
-const SPLIT_NIGHT_MAX_GAP_SEC = 3 * 3600;
+const SPLIT_NIGHT_MAX_GAP_SEC = 2 * 3600;
+const SPLIT_NIGHT_MAX_TOTAL_GAP_SEC = 2 * 3600;
+const LONG_OVERNIGHT_MIN = 360;
+const SHORT_NAP_MAX_MIN = 90;
+const SHORT_NAP_MERGE_MAX_GAP_SEC = 60 * 60;
+
+function hasSleepStages(row: StoredSleepRow): boolean {
+  return row.deepMin + row.lightMin + row.remMin > 0 || row.stages.length > 0;
+}
+
+function mergedIntervalSec(intervals: Array<{ start: number; end: number }>): number {
+  const valid = intervals
+    .filter((iv) => iv.end > iv.start)
+    .sort((a, b) => a.start - b.start);
+  if (valid.length === 0) return 0;
+  let total = 0;
+  let curStart = valid[0].start;
+  let curEnd = valid[0].end;
+  for (let i = 1; i < valid.length; i++) {
+    if (valid[i].start <= curEnd) {
+      curEnd = Math.max(curEnd, valid[i].end);
+    } else {
+      total += curEnd - curStart;
+      curStart = valid[i].start;
+      curEnd = valid[i].end;
+    }
+  }
+  return total + (curEnd - curStart);
+}
 
 /**
  * Deduplicates overlapping stored sleep rows (e.g. `sleep` vs `watch_night_sleep` synced across
@@ -43,7 +71,8 @@ export function dedupeStoredSleepRows(sessions: StoredSleepRow[]): StoredSleepRo
     if (target.avgHr == null && donor.avgHr != null) target.avgHr = donor.avgHr;
   };
 
-  // Suppress spanning summaries that bridge >= 2 disjoint shorter segments covering >= 50% of their span.
+  // Suppress spanning summaries that bridge >= 2 strictly disjoint shorter segments covering
+  // >= 50% of its span, with comparable combined asleep duration and without sacrificing stages.
   const spanningIdx = new Set<number>();
   for (let i = 0; i < sorted.length; i++) {
     const s = sorted[i];
@@ -57,19 +86,28 @@ export function dedupeStoredSleepRows(sessions: StoredSleepRow[]): StoredSleepRo
     if (covered.length < 2) continue;
     const disjoint: StoredSleepRow[] = [];
     for (const seg of covered) {
-      if (!disjoint.some((d) => overlapsRow(d, seg))) {
+      const hasAnyOverlap = disjoint.some(
+        (d) => Math.min(d.endTime, seg.endTime) > Math.max(d.startTime, seg.startTime),
+      );
+      if (!hasAnyOverlap) {
         disjoint.push(seg);
       }
     }
     if (disjoint.length < 2) continue;
-    let coveredSec = 0;
-    for (const seg of disjoint) {
-      coveredSec += Math.max(
-        0,
-        Math.min(s.endTime, seg.endTime) - Math.max(s.startTime, seg.startTime),
-      );
-    }
-    if (coveredSec / sSpan >= 0.5) {
+    const coveredSec = mergedIntervalSec(
+      disjoint.map((seg) => ({
+        start: Math.max(s.startTime, seg.startTime),
+        end: Math.min(s.endTime, seg.endTime),
+      })),
+    );
+    const combinedDurationMin = disjoint.reduce((sum, seg) => sum + seg.durationMin, 0);
+    const sStaged = hasSleepStages(s);
+    const disjointStaged = disjoint.some((seg) => hasSleepStages(seg));
+    if (
+      coveredSec / sSpan >= 0.5 &&
+      combinedDurationMin >= s.durationMin * 0.8 &&
+      (!sStaged || disjointStaged)
+    ) {
       spanningIdx.add(i);
     }
   }
@@ -146,24 +184,41 @@ export function dedupeStoredSleepRows(sessions: StoredSleepRow[]): StoredSleepRo
 }
 
 /**
- * Groups consecutive sleep segments separated by <= 3 hours into continuous episodes so a
+ * Groups consecutive sleep segments separated by <= 2 hours into continuous episodes so a
  * split overnight sleep (e.g. 160m + 30m awake + 270m) is evaluated as one overnight sleep
- * rather than discounting the shorter half as a daytime nap.
+ * rather than discounting the shorter half as a daytime nap — while guarding against
+ * transitive nap chaining and merging short evening/morning naps into complete nights.
  */
 export function groupSleepEpisodes(sessions: StoredSleepRow[]): StoredSleepRow[][] {
   const deduped = dedupeStoredSleepRows(sessions);
   const episodes: StoredSleepRow[][] = [];
+  const episodeTotalGapSec: number[] = [];
   for (const s of deduped) {
-    const lastEp = episodes[episodes.length - 1];
+    const lastIdx = episodes.length - 1;
+    const lastEp = lastIdx >= 0 ? episodes[lastIdx] : null;
     if (!lastEp) {
       episodes.push([s]);
+      episodeTotalGapSec.push(0);
       continue;
     }
     const lastEnd = Math.max(...lastEp.map((x) => x.endTime));
-    if (s.startTime - lastEnd <= SPLIT_NIGHT_MAX_GAP_SEC) {
+    const gapSec = Math.max(0, s.startTime - lastEnd);
+    const prevDurationMin = lastEp.reduce((sum, x) => sum + x.durationMin, 0);
+    const isShortWithLongOvernight =
+      gapSec > SHORT_NAP_MERGE_MAX_GAP_SEC &&
+      ((prevDurationMin < SHORT_NAP_MAX_MIN && s.durationMin >= LONG_OVERNIGHT_MIN) ||
+        (prevDurationMin >= LONG_OVERNIGHT_MIN && s.durationMin < SHORT_NAP_MAX_MIN));
+    const nextTotalGap = episodeTotalGapSec[lastIdx] + gapSec;
+    if (
+      gapSec <= SPLIT_NIGHT_MAX_GAP_SEC &&
+      nextTotalGap <= SPLIT_NIGHT_MAX_TOTAL_GAP_SEC &&
+      !isShortWithLongOvernight
+    ) {
       lastEp.push(s);
+      episodeTotalGapSec[lastIdx] = nextTotalGap;
     } else {
       episodes.push([s]);
+      episodeTotalGapSec.push(0);
     }
   }
   return episodes;
@@ -215,10 +270,17 @@ export function calculateSleepAnalysis(
   }
 
   const deduped = dedupeStoredSleepRows(sessions);
-  const durationMin = deduped.reduce((acc, s) => acc + s.durationMin, 0);
+  const clipOverlappingDurationMin = (rows: StoredSleepRow[]): number => {
+    const rawSum = rows.reduce((acc, s) => acc + s.durationMin, 0);
+    const wallUnionMin = Math.round(
+      mergedIntervalSec(rows.map((s) => ({ start: s.startTime, end: s.endTime }))) / 60,
+    );
+    return wallUnionMin > 0 ? Math.min(rawSum, wallUnionMin) : rawSum;
+  };
+  const durationMin = clipOverlappingDurationMin(deduped);
   const episodes = groupSleepEpisodes(deduped);
   const overnightEpisodes = episodes
-    .map((ep) => ({ ep, totalMin: ep.reduce((sum, s) => sum + s.durationMin, 0) }))
+    .map((ep) => ({ ep, totalMin: clipOverlappingDurationMin(ep) }))
     .filter((x) => x.totalMin >= 180)
     .sort((a, b) => b.totalMin - a.totalMin);
   const hasOvernight = overnightEpisodes.length > 0;
@@ -227,7 +289,7 @@ export function calculateSleepAnalysis(
   const primaryEpisode = hasOvernight ? overnightEpisodes[0].ep : null;
   const qualitySessions = primaryEpisode ?? deduped;
 
-  const primaryDurationMin = qualitySessions.reduce((acc, s) => acc + s.durationMin, 0);
+  const primaryDurationMin = clipOverlappingDurationMin(qualitySessions);
   const napMin = Math.max(0, durationMin - primaryDurationMin);
   // Naps help trim sleep debt (~35% effective credit) without inflating overnight sleep score to ~98
   const effectiveDurationMin = hasOvernight

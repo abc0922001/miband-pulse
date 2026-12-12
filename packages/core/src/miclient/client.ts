@@ -100,7 +100,13 @@ export class MiDataClient {
         if (attempt >= maxAttempts || !isRetryableNetworkError(err)) {
           throw err;
         }
-        await sleepMs(attempt * 300);
+        const retryAfterMs = (err as { retryAfterMs?: number })?.retryAfterMs;
+        const baseDelay =
+          typeof retryAfterMs === 'number' && Number.isFinite(retryAfterMs) && retryAfterMs > 0
+            ? Math.min(10_000, retryAfterMs)
+            : 300 * 2 ** (attempt - 1);
+        const jitter = Math.floor(Math.random() * 200);
+        await sleepMs(baseDelay + jitter);
       }
     }
     throw lastError;
@@ -141,7 +147,25 @@ export class MiDataClient {
     }
     if (!res.ok) {
       const prefix = TRANSIENT_HTTP_STATUSES.has(res.status) ? 'Transient ' : '';
-      throw new Error(`${prefix}Mi cloud HTTP ${res.status}: ${bodyText.slice(0, 160)}`);
+      const err = new Error(`${prefix}Mi cloud HTTP ${res.status}: ${bodyText.slice(0, 160)}`) as Error & {
+        retryAfterMs?: number;
+      };
+      if (res.status === 429) {
+        const raRaw = res.headers['retry-after'] ?? res.headers['Retry-After'];
+        const raStr = Array.isArray(raRaw) ? raRaw[0] : raRaw;
+        if (raStr) {
+          const secs = Number(raStr.trim());
+          if (Number.isFinite(secs) && secs > 0) {
+            err.retryAfterMs = Math.round(secs * 1000);
+          } else {
+            const dateMs = Date.parse(raStr);
+            if (Number.isFinite(dateMs) && dateMs > Date.now()) {
+              err.retryAfterMs = dateMs - Date.now();
+            }
+          }
+        }
+      }
+      throw err;
     }
 
     if (!bodyText) {

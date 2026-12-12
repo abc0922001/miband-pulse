@@ -11,8 +11,11 @@ import {
   calculateTargetStrain,
   calculateTrainingLoad,
   dedupeStoredSleepRows,
+  dedupeStoredWorkouts,
   DEFAULT_USER_PROFILE,
   estimateMaxHr,
+  groupSleepEpisodes,
+  keytelKcalPerMin,
   normalizeMiRegion,
   parseRestingHeartRateSamples,
   parseSleepSessions,
@@ -645,5 +648,228 @@ describe('Core physiology & data-correctness fixes (#17)', () => {
     expect(normalizeMiRegion('se')).toBe('de');
     expect(normalizeMiRegion('ch')).toBe('de');
     expect(normalizeMiRegion('pt')).toBe('de');
+  });
+
+  it('prevents evening naps from chaining into overnight sleep and prevents overlapping fragments from deleting staged nights', () => {
+    const t0 = 1765300000;
+    // Evening nap (60m) + 2.5h awake + full 8h overnight sleep -> must remain 2 separate episodes
+    const nap = makeSleepRow({
+      date: '2026-12-10',
+      startTime: t0,
+      endTime: t0 + 60 * 60,
+      durationMin: 60,
+    });
+    const night = makeSleepRow({
+      date: '2026-12-11',
+      startTime: t0 + 210 * 60,
+      endTime: t0 + 690 * 60,
+      durationMin: 480,
+      efficiency: 97,
+      awakeMin: 10,
+    });
+    const episodes = groupSleepEpisodes([nap, night]);
+    expect(episodes).toHaveLength(2);
+    const analysis = calculateSleepAnalysis([nap, night]);
+    expect(analysis.efficiency).toBe(97);
+
+    // Two overlapping < 50% fragments must not double-count overlap to delete a real full night
+    const fullNight = makeSleepRow({
+      date: '2026-12-11',
+      startTime: t0,
+      endTime: t0 + 480 * 60,
+      durationMin: 480,
+    });
+    const frag1 = makeSleepRow({
+      date: '2026-12-11',
+      startTime: t0,
+      endTime: t0 + 240 * 60,
+      durationMin: 240,
+      deepMin: 0,
+      lightMin: 0,
+      remMin: 0,
+    });
+    const frag2 = makeSleepRow({
+      date: '2026-12-11',
+      startTime: t0 + 90 * 60,
+      endTime: t0 + 420 * 60,
+      durationMin: 330,
+      deepMin: 0,
+      lightMin: 0,
+      remMin: 0,
+    });
+    const deduped = dedupeStoredSleepRows([fullNight, frag1, frag2]);
+    expect(deduped).toHaveLength(1);
+    expect(deduped[0].durationMin).toBe(480);
+
+    // Phone mirror stages are donated to an overlapping stageless wearable sleep row
+    const parsed = parseSleepSessions([
+      {
+        sid: 'miwear.watch.q66gln',
+        key: 'watch_night_sleep',
+        time: t0,
+        value: JSON.stringify({
+          bedtime: t0,
+          wake_up_time: t0 + 420 * 60,
+          duration: 420,
+          avg_hrv: 64,
+        }),
+      },
+      {
+        sid: 'mihlth.xiaomi.fitness.phone',
+        key: 'sleep',
+        time: t0,
+        value: JSON.stringify({
+          bedtime: t0,
+          wake_up_time: t0 + 420 * 60,
+          duration: 420,
+          sleep_deep_duration: 90,
+          sleep_light_duration: 230,
+          sleep_rem_duration: 100,
+          sleep_awake_duration: 15,
+        }),
+      },
+    ]);
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0].avgHrvMs).toBe(64);
+    expect(parsed[0].deepMin).toBe(90);
+    expect(parsed[0].remMin).toBe(100);
+  });
+
+  it('deduplicates cross-sync workouts, accepts elevated RHR 111–130, prevents Day-8 tautological ACWR, and hardens female Keytel & Recovery outliers', () => {
+    const t0 = 1765332000;
+    // Cross-sync workout mirrors (phone running at t+2 vs wearable outdoor_running at t)
+    const dedupedW = dedupeStoredWorkouts([
+      {
+        date: '2026-12-10',
+        startTime: t0 + 2,
+        endTime: t0 + 1802,
+        sportKey: 'running',
+        category: 'running',
+        sportType: 1,
+        durationSec: 1800,
+        distanceM: 5000,
+        calories: 380,
+        avgHr: null,
+        maxHr: null,
+        minHr: null,
+        avgPaceSecPerKm: 360,
+        maxSpeedKmh: null,
+        steps: null,
+        avgCadence: null,
+        zonesSec: { warmup: 0, fatBurn: 0, aerobic: 0, anaerobic: 0, extreme: 0 },
+      },
+      {
+        date: '2026-12-10',
+        startTime: t0,
+        endTime: t0 + 1800,
+        sportKey: 'outdoor_running',
+        category: 'running',
+        sportType: 1,
+        durationSec: 1800,
+        distanceM: 5000,
+        calories: 400,
+        avgHr: 152,
+        maxHr: 170,
+        minHr: 120,
+        avgPaceSecPerKm: 360,
+        maxSpeedKmh: null,
+        steps: 4800,
+        avgCadence: 165,
+        zonesSec: { warmup: 60, fatBurn: 300, aerobic: 1000, anaerobic: 440, extreme: 0 },
+      },
+    ]);
+    expect(dedupedW).toHaveLength(1);
+    expect(dedupedW[0].sportKey).toBe('outdoor_running');
+    expect(dedupedW[0].avgHr).toBe(152);
+
+    // Distinct phone sids in phone-only hour must not double-count steps
+    const phoneSteps = parseStepsRecords(
+      [
+        { sid: 'xiaomiwear_app', key: 'steps', time: t0 + 60, value: JSON.stringify({ steps: 400, time: t0 + 60 }) },
+        { sid: 'hlth.gen_phone', key: 'steps', time: t0 + 65, value: JSON.stringify({ steps: 400, time: t0 + 65 }) },
+      ],
+      'Asia/Taipei',
+    );
+    expect(phoneSteps[0].steps).toBe(400);
+
+    // Elevated fever RHR (115 bpm) must NOT reset to 60 bpm and fabricate 100% strain or 5000 kcal
+    const feverSamples = Array.from({ length: 60 }, (_, i) => ({
+      timestamp: t0 + i * 600,
+      bpm: 115,
+    }));
+    const feverStrain = calculateDailyStrain(feverSamples, {
+      age: 30,
+      sex: 'male',
+      restingHr: 115,
+    });
+    expect(feverStrain.restingHrUsed).toBe(115);
+    expect(feverStrain.strainPct).toBe(0);
+    const feverEnergy = calculateHrEnergy(
+      feverSamples,
+      { age: 30, sex: 'male', heightCm: 175, weightKg: 75 },
+      115,
+    );
+    expect(feverEnergy?.activeKcal).toBe(0);
+
+    // Day-8 morning partial day excluded -> only 7 effective chronic days -> no tautological 1.00 ACWR
+    const day8Load = calculateTrainingLoad([
+      ...Array.from({ length: 7 }, (_, i) => ({
+        date: `2026-12-0${i + 1}`,
+        rawTrimp: 50,
+        strainPct: 50,
+        aerobicMin: 30,
+        hasHrData: true,
+      })),
+      {
+        date: '2026-12-08',
+        rawTrimp: 2,
+        strainPct: 3,
+        aerobicMin: 0,
+        hasHrData: true,
+        isPartialDay: true,
+      },
+    ]);
+    expect(day8Load.acwr).toBeNull();
+
+    // Unsynced partial morning must not drop a full day from 7-day rolling totals
+    const unsyncedMorning = calculateTrainingLoad([
+      { date: '2026-12-01', rawTrimp: 40, strainPct: 45, aerobicMin: 25, hasHrData: true },
+      ...Array.from({ length: 6 }, (_, i) => ({
+        date: `2026-12-0${i + 2}`,
+        rawTrimp: 50,
+        strainPct: 50,
+        aerobicMin: 30,
+        hasHrData: true,
+      })),
+      { date: '2026-12-08', rawTrimp: 0, strainPct: 0, aerobicMin: 0, hasHrData: false, isPartialDay: true },
+    ]);
+    expect(unsyncedMorning.weeklyTrimpTotal).toBe(340);
+    expect(unsyncedMorning.weeklyAerobicMin).toBe(205);
+
+    // Heavier female without VO2 max must scale positively with weight (not drop below BMR)
+    const f75 = keytelKcalPerMin(120, 75, 30, 'female');
+    const f140 = keytelKcalPerMin(120, 140, 30, 'female');
+    expect(f140).toBeGreaterThan(f75);
+
+    // Single fever RHR outlier in 10d baseline must not mask a +12 bpm illness spike
+    const outlierRec = calculateRecovery({
+      hrvMs: null,
+      restingHrBpm: 64,
+      sleepScore: 60,
+      baselineHrvValues: [],
+      baselineRhrValues: [52, 52, 52, 52, 52, 52, 52, 52, 52, 95],
+    });
+    expect(outlierRec.rhrComponent!).toBeLessThan(35);
+
+    // Established sick RHR + Day-1 unestablished HRV must not dilute sick night to YELLOW
+    const upgradeRec = calculateRecovery({
+      hrvMs: 55,
+      restingHrBpm: 65,
+      sleepScore: 30,
+      baselineHrvValues: [],
+      baselineRhrValues: [52, 53, 52, 51, 52, 53, 52, 52, 51, 52],
+    });
+    expect(upgradeRec.score!).toBeLessThan(34);
+    expect(upgradeRec.calibrating).toBe(true);
   });
 });

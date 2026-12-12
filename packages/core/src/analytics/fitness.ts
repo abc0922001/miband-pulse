@@ -1,3 +1,4 @@
+import { dedupeStoredWorkouts } from '../miclient/parsers.js';
 import { WorkoutRecord } from '../miclient/types.js';
 import { estimateMaxHr } from './strain.js';
 
@@ -241,8 +242,9 @@ export function calculateCardioFitness(input: {
     weightKg: input.weightKg,
   };
 
-  // Evaluate newest-first, collecting up to 5 qualifying runs and up to 5 qualifying brisk walks.
-  const sortedWorkouts = [...input.workouts].sort((a, b) => b.startTime - a.startTime);
+  // Evaluate newest-first over deduplicated workouts, collecting up to 5 qualifying runs
+  // and up to 5 qualifying brisk walks.
+  const sortedWorkouts = dedupeStoredWorkouts(input.workouts);
   const validRunVo2s: number[] = [];
   const validWalkVo2s: number[] = [];
 

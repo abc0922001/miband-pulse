@@ -59,8 +59,12 @@ export function calculateDailyStrain(
   options: StrainOptions,
 ): StrainResult {
   const maxHr = estimateMaxHr(options.age, options.customMaxHr);
+  const maxValidRhr = Math.min(130, maxHr - 20);
   const restingHr =
-    options.restingHr && options.restingHr >= 30 && options.restingHr <= 110
+    options.restingHr != null &&
+    Number.isFinite(options.restingHr) &&
+    options.restingHr >= 30 &&
+    options.restingHr <= maxValidRhr
       ? options.restingHr
       : 60;
   const hrrSpan = Math.max(40, maxHr - restingHr);

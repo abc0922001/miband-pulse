@@ -61,7 +61,15 @@ export function keytelKcalPerMin(
     return kj / 4.184;
   }
   const male = -55.0969 + 0.6309 * hr + 0.1988 * weightKg + 0.2017 * age;
-  const female = -20.4022 + 0.4472 * hr - 0.1263 * weightKg + 0.074 * age;
+  let female = -20.4022 + 0.4472 * hr - 0.1263 * weightKg + 0.074 * age;
+  // Keytel (2005) Equation 1 for women has a negative weight coefficient (-0.1263) calibrated on
+  // a ~50–75 kg cohort; above 75 kg, floor against Equation 2 using age-matched FRIEND female
+  // median VO2 max (positive +0.103 * weightKg term) so heavier users never get inverted/zero kcal.
+  if (weightKg > 75) {
+    const refFemaleVo2 = Math.max(20, Math.min(42, 41 - 0.27 * Math.max(0, age - 20)));
+    const femaleEq2 = -59.3954 + 0.45 * hr + 0.38 * refFemaleVo2 + 0.103 * weightKg + 0.274 * age;
+    female = Math.max(female, femaleEq2);
+  }
   const kj = sex === 'male' ? male : sex === 'female' ? female : (male + female) / 2;
   return kj / 4.184;
 }
@@ -103,8 +111,12 @@ export function calculateHrEnergy(
   const weight = profile.weightKg;
   const safeAge = Number.isFinite(profile.age) ? Math.min(100, Math.max(12, profile.age)) : 30;
   const maxHr = estimateMaxHr(safeAge, profile.customMaxHr);
+  const maxValidRhr = Math.min(130, maxHr - 20);
   const rhr =
-    restingHr != null && Number.isFinite(restingHr) && restingHr >= 30 && restingHr <= 110
+    restingHr != null &&
+    Number.isFinite(restingHr) &&
+    restingHr >= 30 &&
+    restingHr <= maxValidRhr
       ? restingHr
       : 60;
   const flexHr = Math.round(rhr + 0.25 * Math.max(40, maxHr - rhr));

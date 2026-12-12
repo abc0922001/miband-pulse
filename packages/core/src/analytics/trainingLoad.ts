@@ -105,8 +105,10 @@ export function calculateTrainingLoad(entries: DailyLoadEntry[]): TrainingLoadSu
   let weeklyTrimpTotal = round1(acuteSum);
   let weeklyAerobicMin = Math.round(acuteSlice.reduce((sum, e) => sum + e.aerobicMin, 0));
   let effectiveAcuteWornDays = acuteWornDays;
+  let effectiveChronicWornDays = chronicWornDays;
 
   if (lastIsPartial) {
+    const partialEntry = activeSlice[activeSlice.length - 1];
     const completedSlice = activeSlice.slice(0, -1);
     const completedAcute = completedSlice.slice(-Math.min(7, completedSlice.length));
     const completedAcuteWorn = countWornDays(completedAcute);
@@ -122,27 +124,29 @@ export function calculateTrainingLoad(entries: DailyLoadEntry[]): TrainingLoadSu
     const completedAcuteAvg = completedAcuteWorn > 0 ? completedAcuteSum / completedAcuteWorn : 0;
     const completedChronicAvg =
       completedChronicWorn > 0 ? completedChronicSum / completedChronicWorn : 0;
+    const completedAerobic = Math.round(
+      completedAcute.reduce((sum, e) => sum + e.aerobicMin, 0),
+    );
+
+    // Always preserve full 7-day rolling totals when today is still partial/unsynced.
+    weeklyTrimpTotal = round1(Math.max(completedAcuteSum, acuteSum));
+    weeklyAerobicMin = Math.max(completedAerobic, weeklyAerobicMin);
 
     // Use one consistent window (prior completed days vs including partial today)
     // so morning partial days never drag down acute load, chronic load, or weekly totals.
-    if (completedAcuteAvg > currentAcuteAvg) {
+    if (!partialEntry.hasHrData || completedAcuteAvg >= currentAcuteAvg) {
       acuteTrimp7d = round1(completedAcuteAvg);
       chronicTrimp28d = round1(completedChronicAvg);
-      weeklyTrimpTotal = round1(Math.max(completedAcuteSum, acuteSum));
-      const completedAerobic = Math.round(
-        completedAcute.reduce((sum, e) => sum + e.aerobicMin, 0),
-      );
-      weeklyAerobicMin = Math.max(completedAerobic, weeklyAerobicMin);
       effectiveAcuteWornDays = completedAcuteWorn;
+      effectiveChronicWornDays = completedChronicWorn;
     }
   }
 
-  // Show an early ACWR ratio once the chronic window strictly exceeds the 7-day acute window
-  // (>= 8 actual worn days, with >= 4 worn days in the recent 7d) so it is non-tautological;
-  // keep `calibrating: true` (suppressing overreaching caps) until 14 actual worn days.
-  // Use total `chronicWornDays` (including a partial today) for calibration progress so morning
-  // partial-day exclusion never regresses a 14-day user back to 13 days.
-  const hasEarlyRatio = chronicWornDays >= 8 && effectiveAcuteWornDays >= 4;
+  // Show an early ACWR ratio only when the selected chronic window strictly exceeds the
+  // 7-day acute window (>= 8 actual worn days in the effective slice, >= 4 in recent 7d)
+  // so Day-8 morning never emits a tautological 1.00; keep `calibrating` anchored to total
+  // `chronicWornDays` so morning partial-day exclusion never regresses a 14-day user to 13d.
+  const hasEarlyRatio = effectiveChronicWornDays >= 8 && effectiveAcuteWornDays >= 4;
   const calibrating = chronicWornDays < 14 || effectiveAcuteWornDays < 4;
   const acwr = hasEarlyRatio ? round2(acuteTrimp7d / Math.max(8, chronicTrimp28d)) : null;
 

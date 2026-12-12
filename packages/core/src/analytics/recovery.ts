@@ -28,12 +28,29 @@ export interface RecoveryResult {
   notes: string[];
 }
 
+function medianOf(sorted: number[]): number {
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
 export function computeStats(values: number[], minStd: number): BaselineStats | null {
   if (values.length === 0) return null;
-  const mean = values.reduce((a, b) => a + b, 0) / values.length;
+  // Apply MAD Winsorization on >= 7-day baselines so a single fever or loose-strap artifact
+  // night cannot inflate std for 60 days and mask genuine fatigue spikes.
+  let sample = values;
+  if (values.length >= 7) {
+    const sorted = [...values].sort((a, b) => a - b);
+    const med = medianOf(sorted);
+    const absDevs = sorted.map((v) => Math.abs(v - med)).sort((a, b) => a - b);
+    const mad = medianOf(absDevs);
+    const robustSigma = Math.max(minStd * 0.5, 1.4826 * mad);
+    const halfSpan = 3 * robustSigma;
+    sample = values.map((v) => Math.max(med - halfSpan, Math.min(med + halfSpan, v)));
+  }
+  const mean = sample.reduce((a, b) => a + b, 0) / sample.length;
   const variance =
-    values.length > 1
-      ? values.reduce((acc, v) => acc + (v - mean) ** 2, 0) / (values.length - 1)
+    sample.length > 1
+      ? sample.reduce((acc, v) => acc + (v - mean) ** 2, 0) / (sample.length - 1)
       : minStd ** 2;
   return {
     mean,
@@ -137,10 +154,17 @@ export function calculateRecovery(input: RecoveryInput): RecoveryResult {
     (hrvComponent != null && validHrv.length < 7) ||
     (rhrComponent != null && validRhr.length < 7);
 
-  // Weighted combination with dynamic renormalization
+  // Weighted combination with dynamic renormalization.
+  // When one physiological baseline is established (>= 3d) and the other is still unestablished
+  // (< 3d, e.g. upgrading from a non-HRV band to an HRV band), omit the placeholder 70 from the
+  // weighted average so it cannot dilute an established illness/fatigue signal by 45%.
+  const hrvEstablished = hrvComponent != null && validHrv.length >= 3;
+  const rhrEstablished = rhrComponent != null && validRhr.length >= 3;
+  const includeHrvWeight = hrvComponent != null && (hrvEstablished || !rhrEstablished);
+  const includeRhrWeight = rhrComponent != null && (rhrEstablished || !hrvEstablished);
   const weighted: Array<{ score: number; weight: number }> = [];
-  if (hrvComponent != null) weighted.push({ score: hrvComponent, weight: 0.45 });
-  if (rhrComponent != null) weighted.push({ score: rhrComponent, weight: 0.3 });
+  if (includeHrvWeight && hrvComponent != null) weighted.push({ score: hrvComponent, weight: 0.45 });
+  if (includeRhrWeight && rhrComponent != null) weighted.push({ score: rhrComponent, weight: 0.3 });
   if (sleepComponent != null) weighted.push({ score: sleepComponent, weight: 0.25 });
 
   if (weighted.length === 0) {

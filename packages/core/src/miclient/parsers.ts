@@ -376,10 +376,52 @@ export function parseSleepSessions(entries: RawFitnessEntry[]): SleepSession[] {
     return primary;
   };
 
+  const hasStages = (s: SleepSession): boolean =>
+    s.deepMin + s.lightMin + s.remMin > 0 || s.stages.length > 0;
+
+  const mergedSpanSec = (intervals: Array<{ start: number; end: number }>): number => {
+    const valid = intervals
+      .filter((iv) => iv.end > iv.start)
+      .sort((a, b) => a.start - b.start);
+    if (valid.length === 0) return 0;
+    let total = 0;
+    let curStart = valid[0].start;
+    let curEnd = valid[0].end;
+    for (let i = 1; i < valid.length; i++) {
+      if (valid[i].start <= curEnd) {
+        curEnd = Math.max(curEnd, valid[i].end);
+      } else {
+        total += curEnd - curStart;
+        curStart = valid[i].start;
+        curEnd = valid[i].end;
+      }
+    }
+    return total + (curEnd - curStart);
+  };
+
+  const donateStagesIfMissing = (target: SleepSession, donor: SleepSession): void => {
+    if (
+      target.deepMin + target.lightMin + target.remMin === 0 &&
+      donor.deepMin + donor.lightMin + donor.remMin > 0
+    ) {
+      target.deepMin = donor.deepMin;
+      target.lightMin = donor.lightMin;
+      target.remMin = donor.remMin;
+      target.awakeMin = donor.awakeMin;
+      if (donor.efficiency > 0) target.efficiency = donor.efficiency;
+      if (donor.durationMin > target.durationMin) {
+        target.durationMin = donor.durationMin;
+        target.startTime = Math.min(target.startTime, donor.startTime);
+        target.endTime = Math.max(target.endTime, donor.endTime);
+      }
+    }
+    if (target.stages.length === 0 && donor.stages.length > 0) target.stages = donor.stages;
+  };
+
   const clusterGroup = (items: Candidate[]): SleepSession[] => {
     if (items.length === 0) return [];
-    // Detect spanning summaries that bridge >= 2 disjoint shorter segments covering >= 50% of its span,
-    // so split-night segments are preserved instead of transitively collapsed into one row.
+    // Detect spanning summaries that bridge >= 2 strictly disjoint shorter segments covering
+    // >= 50% of its span with comparable combined duration and without sacrificing stages.
     const sorted = [...items].sort((a, b) => a.session.startTime - b.session.startTime);
     const spanningIdx = new Set<number>();
     for (let i = 0; i < sorted.length; i++) {
@@ -396,19 +438,28 @@ export function parseSleepSessions(entries: RawFitnessEntry[]): SleepSession[] {
       if (covered.length < 2) continue;
       const disjoint: SleepSession[] = [];
       for (const { c } of covered) {
-        if (!disjoint.some((d) => sleepOverlaps(d, c.session))) {
+        const hasAnyOverlap = disjoint.some(
+          (d) => Math.min(d.endTime, c.session.endTime) > Math.max(d.startTime, c.session.startTime),
+        );
+        if (!hasAnyOverlap) {
           disjoint.push(c.session);
         }
       }
       if (disjoint.length < 2) continue;
-      let coveredSec = 0;
-      for (const seg of disjoint) {
-        coveredSec += Math.max(
-          0,
-          Math.min(s.endTime, seg.endTime) - Math.max(s.startTime, seg.startTime),
-        );
-      }
-      if (coveredSec / sSpan >= 0.5) {
+      const coveredSec = mergedSpanSec(
+        disjoint.map((seg) => ({
+          start: Math.max(s.startTime, seg.startTime),
+          end: Math.min(s.endTime, seg.endTime),
+        })),
+      );
+      const combinedDurationMin = disjoint.reduce((sum, seg) => sum + seg.durationMin, 0);
+      const sStaged = hasStages(s);
+      const disjointStaged = disjoint.some((seg) => hasStages(seg));
+      if (
+        coveredSec / sSpan >= 0.5 &&
+        combinedDurationMin >= s.durationMin * 0.8 &&
+        (!sStaged || disjointStaged)
+      ) {
         spanningIdx.add(i);
       }
     }
@@ -461,6 +512,9 @@ export function parseSleepSessions(entries: RawFitnessEntry[]): SleepSession[] {
         overlappingWearables.some((w) => Math.abs(p.startTime - w.startTime) <= 300))
     ) {
       for (const w of overlappingWearables) donateSignals(w, p);
+      if (overlappingWearables.length === 1) {
+        donateStagesIfMissing(overlappingWearables[0], p);
+      }
     } else {
       survivingPhone.push(pc);
     }
@@ -490,11 +544,14 @@ function aggregateHourlyMetric(
   fieldNames: string[],
   timeZone?: string,
 ): Array<{ timestamp: number; total: number }> {
-  // Partition hardware wearable streams by `sid` per local-hour bucket so distinct non-phone
-  // sources don't double-count, and an off-wrist `0` heartbeat never wipes real phone steps.
+  // Partition both hardware wearable and phone streams by `sid` per local-hour bucket so
+  // distinct sources never double-count, and an off-wrist `0` heartbeat never wipes phone steps.
   const buckets = new Map<
     number,
-    { wearableBySid: Map<string, Map<number, number>>; phone: Map<number, number> }
+    {
+      wearableBySid: Map<string, Map<number, number>>;
+      phoneBySid: Map<string, Map<number, number>>;
+    }
   >();
 
   for (const entry of entries) {
@@ -507,20 +564,17 @@ function aggregateHourlyMetric(
       const hourTs = floorToLocalHourSec(t, timeZone);
       let bucket = buckets.get(hourTs);
       if (!bucket) {
-        bucket = { wearableBySid: new Map(), phone: new Map() };
+        bucket = { wearableBySid: new Map(), phoneBySid: new Map() };
         buckets.set(hourTs, bucket);
       }
-      if (isPhoneStream(entry.sid)) {
-        bucket.phone.set(t, Math.max(bucket.phone.get(t) ?? 0, Math.round(val)));
-      } else {
-        const sidKey = (entry.sid ?? '').trim();
-        let stream = bucket.wearableBySid.get(sidKey);
-        if (!stream) {
-          stream = new Map();
-          bucket.wearableBySid.set(sidKey, stream);
-        }
-        stream.set(t, Math.max(stream.get(t) ?? 0, Math.round(val)));
+      const sidKey = (entry.sid ?? '').trim();
+      const targetMap = isPhoneStream(entry.sid) ? bucket.phoneBySid : bucket.wearableBySid;
+      let stream = targetMap.get(sidKey);
+      if (!stream) {
+        stream = new Map();
+        targetMap.set(sidKey, stream);
       }
+      stream.set(t, Math.max(stream.get(t) ?? 0, Math.round(val)));
     } catch {
       // skip malformed row
     }
@@ -534,9 +588,13 @@ function aggregateHourlyMetric(
       for (const v of stream.values()) sum += v;
       if (sum > bestWearableTotal) bestWearableTotal = sum;
     }
-    let phoneTotal = 0;
-    for (const v of bucket.phone.values()) phoneTotal += v;
-    const total = bestWearableTotal > 0 ? bestWearableTotal : phoneTotal;
+    let bestPhoneTotal = 0;
+    for (const stream of bucket.phoneBySid.values()) {
+      let sum = 0;
+      for (const v of stream.values()) sum += v;
+      if (sum > bestPhoneTotal) bestPhoneTotal = sum;
+    }
+    const total = bestWearableTotal > 0 ? bestWearableTotal : bestPhoneTotal;
     out.push({ timestamp: hourTs, total });
   }
   return out.sort((a, b) => a.timestamp - b.timestamp);
@@ -605,7 +663,7 @@ export function parseSportRecords(rawList: RawSportRecord[]): WorkoutRecord[] {
       const durationSec = Number.isFinite(rawDuration) ? Math.round(rawDuration) : 0;
       if (startTime <= 0 || durationSec <= 0) continue;
 
-      const endTime = Math.floor(endRaw != null && endRaw >= startTime ? endRaw : startTime + durationSec);
+      const endTime = Math.floor(endRaw != null && endRaw > startTime ? endRaw : startTime + durationSec);
       const sportKey = (item.key || item.category || 'workout').trim();
       const category = (item.category || item.key || 'workout').trim();
 
@@ -671,6 +729,63 @@ export function parseSportRecords(rawList: RawSportRecord[]): WorkoutRecord[] {
         const minSpan = Math.max(
           1,
           Math.min(item.record.endTime - item.record.startTime, other.endTime - other.startTime),
+        );
+        return overlapSec / minSpan >= 0.8;
+      });
+      if (overlaps) {
+        matched = cluster;
+        break;
+      }
+    }
+    if (matched) matched.push(item);
+    else clusters.push([item]);
+  }
+
+  return clusters
+    .map((cluster) =>
+      cluster.reduce((best, cur) =>
+        cur.richness > best.richness ||
+        (cur.richness === best.richness && cur.record.durationSec > best.record.durationSec)
+          ? cur
+          : best,
+      ).record,
+    )
+    .sort((a, b) => b.startTime - a.startTime);
+}
+
+/**
+ * Deduplicates overlapping stored workout rows synced across separate runs (e.g. a phone
+ * mirror saved under `(t+2, 'running')` before the wearable record arrives under
+ * `(t, 'outdoor_running')`), keeping the richest entry per >= 80% overlapping cluster.
+ */
+export function dedupeStoredWorkouts<T extends WorkoutRecord>(rows: T[]): T[] {
+  if (rows.length <= 1) return [...rows];
+  const ranked = [...rows]
+    .map((record) => ({
+      record,
+      richness: workoutRichnessScore(record, false),
+    }))
+    .sort((a, b) => a.record.startTime - b.record.startTime);
+
+  const clusters: Array<Array<{ record: T; richness: number }>> = [];
+  for (const item of ranked) {
+    const itemEnd =
+      item.record.endTime > item.record.startTime
+        ? item.record.endTime
+        : item.record.startTime + Math.max(1, item.record.durationSec);
+    let matched: Array<{ record: T; richness: number }> | null = null;
+    for (const cluster of clusters) {
+      const overlaps = cluster.some(({ record: other }) => {
+        const otherEnd =
+          other.endTime > other.startTime
+            ? other.endTime
+            : other.startTime + Math.max(1, other.durationSec);
+        const overlapSec =
+          Math.min(itemEnd, otherEnd) - Math.max(item.record.startTime, other.startTime);
+        if (overlapSec <= 0) return false;
+        const minSpan = Math.max(
+          1,
+          Math.min(itemEnd - item.record.startTime, otherEnd - other.startTime),
         );
         return overlapSec / minSpan >= 0.8;
       });
