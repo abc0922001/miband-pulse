@@ -351,7 +351,10 @@ export function buildNightlyAltStoreSource({
   const shortSha = String(sha ?? '').trim().slice(0, 7);
   const cleanRef = String(refName ?? 'main').trim() || 'main';
   const cleanDate = formatAltStoreIsoDate(date);
-  const downloadURL = `https://github.com/${repo}/releases/download/nightly/miband-pulse-nightly-ios-unsigned.ipa`;
+  const cacheBuster = shortSha
+    ? `build=${normalizedBuild}&sha=${shortSha}`
+    : `build=${normalizedBuild}`;
+  const downloadURL = `https://github.com/${repo}/releases/download/nightly/miband-pulse-nightly-ios-unsigned.ipa?${cacheBuster}`;
   const sourceURL = sourceUrl || NIGHTLY_SOURCE_URL;
   const releaseUrl = `https://github.com/${repo}/releases/tag/nightly`;
   const localizedDescription = [

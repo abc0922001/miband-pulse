@@ -381,8 +381,11 @@ class UmamiSender {
       if (primary.ok) {
         return true;
       }
-      // Do not retry 4xx client rejections on fallback
-      if (primary.status < 500 || !canFallback) {
+      // Retry via edge proxy on upstream 5xx or synthetic 403/451 blocks from ad-blockers/VPNs;
+      // do not retry other 4xx client rejections (e.g. 400 malformed payload).
+      const shouldRetryOnFallback =
+        primary.status >= 500 || primary.status === 403 || primary.status === 451;
+      if (!shouldRetryOnFallback || !canFallback) {
         return false;
       }
     } catch (err) {

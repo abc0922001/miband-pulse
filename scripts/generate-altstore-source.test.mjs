@@ -291,7 +291,7 @@ describe('AltStore source manifest generator', () => {
       size: 4_200_000,
       minOSVersion: '15.0',
       downloadURL:
-        'https://github.com/chiehmin/miband-pulse/releases/download/nightly/miband-pulse-nightly-ios-unsigned.ipa',
+        'https://github.com/chiehmin/miband-pulse/releases/download/nightly/miband-pulse-nightly-ios-unsigned.ipa?build=89&sha=ee92aef',
     });
     expect(formatAltStoreIsoDate('2026-12-12T04:08:30.999Z')).toBe('2026-12-12T04:08:30Z');
 
@@ -318,6 +318,9 @@ describe('AltStore source manifest generator', () => {
     expect(parsed.sourceURL).toBe(NIGHTLY_SOURCE_URL);
     expect(parsed.apps[0].version).toBe('0.2.2');
     expect(parsed.apps[0].buildVersion).toBe('89');
+    expect(parsed.apps[0].downloadURL).toBe(
+      'https://github.com/chiehmin/miband-pulse/releases/download/nightly/miband-pulse-nightly-ios-unsigned.ipa?build=89&sha=4b5e707',
+    );
     expect(parsed.apps[0].versionDate).toBe('2026-12-12T04:08:31Z');
     expect(parsed.news[0].title).toBe('MiBand Pulse Nightly #89 (4b5e707)');
   });

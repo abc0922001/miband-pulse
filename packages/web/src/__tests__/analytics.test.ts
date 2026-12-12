@@ -990,7 +990,7 @@ describe('Umami cookieless anonymous app analytics', () => {
     expect(attemptedUrls).toEqual([UMAMI_ENDPOINT, UMAMI_FALLBACK_ENDPOINT]);
   });
 
-  it('does not retry on fallback proxy when primary returns 4xx', async () => {
+  it('does not retry on fallback proxy when primary returns 400', async () => {
     const attemptedUrls: string[] = [];
     const fetchImpl: typeof fetch = async (input) => {
       const url = String(input);
@@ -1004,6 +1004,28 @@ describe('Umami cookieless anonymous app analytics', () => {
     );
     expect(ok).toBe(false);
     expect(attemptedUrls).toEqual([UMAMI_ENDPOINT]);
+  });
+
+  it('falls back to the edge proxy when primary returns synthetic 403 or 451 blocker responses', async () => {
+    for (const status of [403, 451]) {
+      resetAnalyticsFallbackCacheForTests();
+      const attemptedUrls: string[] = [];
+      const fetchImpl: typeof fetch = async (input) => {
+        const url = String(input);
+        attemptedUrls.push(url);
+        if (url === UMAMI_ENDPOINT) {
+          return new Response('blocked', { status });
+        }
+        return new Response(JSON.stringify({ cache: `tok_${status}_fb` }), { status: 200 });
+      };
+
+      const ok = await trackMiLoginResult(
+        { status: 'success', step: 'password', region: 'sg' },
+        { force: true, versionOverride: '0.2.2', fetchImpl },
+      );
+      expect(ok).toBe(true);
+      expect(attemptedUrls).toEqual([UMAMI_ENDPOINT, UMAMI_FALLBACK_ENDPOINT]);
+    }
   });
 
   it('disables default production fallback when endpointOverride is explicitly provided', async () => {
