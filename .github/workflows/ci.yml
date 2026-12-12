@@ -40,7 +40,7 @@ jobs:
       - name: Verify Umami telemetry contract (and live endpoint when UMAMI_TEST_WEBSITE_ID is configured)
         env:
           UMAMI_TEST_WEBSITE_ID: ${{ secrets.UMAMI_TEST_WEBSITE_ID }}
-        run: node scripts/verify-umami.mjs ${{ secrets.UMAMI_TEST_WEBSITE_ID == '' && '--skip-cors' || '' }}
+        run: node scripts/verify-umami.mjs
       - run: npm run build
 
   umami-e2e:

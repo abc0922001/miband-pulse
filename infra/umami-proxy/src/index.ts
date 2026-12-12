@@ -1,9 +1,40 @@
 const UPSTREAM_SCRIPT_URL = 'https://cloud.umami.is/script.js';
 const UPSTREAM_COLLECT_URL = 'https://gateway.umami.is/api/send';
 const MAX_PAYLOAD_BYTES = 32 * 1024;
+const UPSTREAM_TIMEOUT_MS = 8_000;
+const NULL_BODY_STATUSES = new Set([204, 205, 304]);
 const ALLOWED_WEBSITE_IDS = new Set([
   'ce747077-7657-4d7a-bb01-34db0f8cce28',
 ]);
+
+async function readTextWithLimit(request: Request, maxBytes: number): Promise<string | null> {
+  if (!request.body) return '';
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(merged);
+}
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -29,6 +60,7 @@ export default {
       try {
         const upstream = await fetch(UPSTREAM_SCRIPT_URL, {
           method: 'GET',
+          signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
           cf: {
             cacheTtlByStatus: { '200-299': 3600, '400-599': 0 },
             cacheEverything: true,
@@ -46,7 +78,17 @@ export default {
             : 'no-store',
         );
 
-        return new Response(request.method === 'HEAD' ? null : upstream.body, {
+        const isNullBody = request.method === 'HEAD' || NULL_BODY_STATUSES.has(upstream.status);
+        if (isNullBody) {
+          await upstream.body?.cancel();
+          return new Response(null, { status: upstream.status, headers });
+        }
+        if (!upstream.ok) {
+          await upstream.body?.cancel();
+          return new Response('/* upstream unavailable */', { status: 502, headers });
+        }
+
+        return new Response(upstream.body, {
           status: upstream.status,
           headers,
         });
@@ -62,6 +104,7 @@ export default {
           headers: {
             'Content-Type': 'application/javascript; charset=utf-8',
             'Access-Control-Allow-Origin': '*',
+            'X-Content-Type-Options': 'nosniff',
             'Cache-Control': 'no-store',
           },
         });
@@ -79,10 +122,16 @@ export default {
     // 3. Collector proxy endpoint: POST /np/api/send
     if (url.pathname === '/np/api/send' && request.method === 'POST') {
       const contentType = request.headers.get('content-type') || '';
-      if (!contentType.toLowerCase().includes('application/json')) {
+      const mimeEssence = contentType.split(';')[0].trim().toLowerCase();
+      if (mimeEssence !== 'application/json') {
         return new Response(JSON.stringify({ error: 'unsupported media type' }), {
           status: 415,
-          headers: withCors(new Headers({ 'Content-Type': 'application/json' })),
+          headers: withCors(
+            new Headers({
+              'Content-Type': 'application/json',
+              'X-Content-Type-Options': 'nosniff',
+            }),
+          ),
         });
       }
 
@@ -90,33 +139,53 @@ export default {
       if (Number.isFinite(contentLength) && contentLength > MAX_PAYLOAD_BYTES) {
         return new Response(JSON.stringify({ error: 'payload too large' }), {
           status: 413,
-          headers: withCors(new Headers({ 'Content-Type': 'application/json' })),
+          headers: withCors(
+            new Headers({
+              'Content-Type': 'application/json',
+              'X-Content-Type-Options': 'nosniff',
+            }),
+          ),
         });
       }
 
-      const rawBody = await request.text();
-      if (new TextEncoder().encode(rawBody).byteLength > MAX_PAYLOAD_BYTES) {
+      const rawBody = await readTextWithLimit(request, MAX_PAYLOAD_BYTES);
+      if (rawBody === null) {
         return new Response(JSON.stringify({ error: 'payload too large' }), {
           status: 413,
-          headers: withCors(new Headers({ 'Content-Type': 'application/json' })),
+          headers: withCors(
+            new Headers({
+              'Content-Type': 'application/json',
+              'X-Content-Type-Options': 'nosniff',
+            }),
+          ),
         });
       }
 
       let websiteId: string | undefined;
+      let eventType: string | undefined;
       try {
-        const parsed = JSON.parse(rawBody) as { payload?: { website?: unknown } };
+        const parsed = JSON.parse(rawBody) as { type?: unknown; payload?: { website?: unknown } };
+        if (typeof parsed?.type === 'string') {
+          eventType = parsed.type;
+        }
         if (typeof parsed?.payload?.website === 'string') {
           websiteId = parsed.payload.website;
         }
       } catch {
         return new Response(JSON.stringify({ error: 'invalid json' }), {
           status: 400,
-          headers: withCors(new Headers({ 'Content-Type': 'application/json' })),
+          headers: withCors(
+            new Headers({
+              'Content-Type': 'application/json',
+              'X-Content-Type-Options': 'nosniff',
+            }),
+          ),
         });
       }
 
       const headerWebsiteId = request.headers.get('x-umami-website-id');
       if (
+        eventType !== 'event' ||
         !websiteId ||
         !ALLOWED_WEBSITE_IDS.has(websiteId) ||
         (headerWebsiteId && headerWebsiteId !== websiteId)
@@ -124,13 +193,17 @@ export default {
         return new Response(JSON.stringify({ error: 'forbidden' }), {
           status: 403,
           headers: withCors(
-            new Headers({ 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }),
+            new Headers({
+              'Content-Type': 'application/json',
+              'X-Content-Type-Options': 'nosniff',
+              'Cache-Control': 'no-store',
+            }),
           ),
         });
       }
 
       const forwardHeaders = new Headers();
-      forwardHeaders.set('content-type', contentType);
+      forwardHeaders.set('content-type', 'application/json');
       const userAgent = request.headers.get('user-agent');
       if (userAgent) forwardHeaders.set('user-agent', userAgent);
       const acceptLanguage = request.headers.get('accept-language');
@@ -148,13 +221,20 @@ export default {
           method: 'POST',
           headers: forwardHeaders,
           body: rawBody,
+          signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
         });
 
         const respHeaders = new Headers();
         const upstreamCt = upstream.headers.get('content-type');
         if (upstreamCt) respHeaders.set('content-type', upstreamCt);
         respHeaders.set('cache-control', 'no-store');
+        respHeaders.set('x-content-type-options', 'nosniff');
         withCors(respHeaders);
+
+        if (NULL_BODY_STATUSES.has(upstream.status)) {
+          await upstream.body?.cancel();
+          return new Response(null, { status: upstream.status, headers: respHeaders });
+        }
 
         return new Response(upstream.body, {
           status: upstream.status,
@@ -170,7 +250,11 @@ export default {
         return new Response(JSON.stringify({ error: 'upstream unavailable' }), {
           status: 502,
           headers: withCors(
-            new Headers({ 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }),
+            new Headers({
+              'Content-Type': 'application/json',
+              'X-Content-Type-Options': 'nosniff',
+              'Cache-Control': 'no-store',
+            }),
           ),
         });
       }
@@ -178,7 +262,10 @@ export default {
 
     return new Response('not found', {
       status: 404,
-      headers: { 'Cache-Control': 'no-store' },
+      headers: {
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      },
     });
   },
 } satisfies ExportedHandler;

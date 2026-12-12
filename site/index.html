@@ -35,7 +35,13 @@
       window.__mpUmamiFallback = function () {
         clearTimeout(window.__mpUmamiTimer);
         if (window.__mpUmamiPrimaryLoaded || window.__mpUmamiFallbackLoaded) return;
+        if (typeof window.umami === 'object' && window.umami) {
+          window.__mpUmamiPrimaryLoaded = true;
+          return;
+        }
         window.__mpUmamiFallbackLoaded = true;
+        var primary = document.getElementById('mp-umami-primary');
+        if (primary && primary.parentNode) primary.parentNode.removeChild(primary);
         var s = document.createElement('script');
         s.async = true;
         s.src = 'https://mp-edge.chiehmin18.workers.dev/np/x.js';
@@ -48,10 +54,11 @@
       }, 4000);
     </script>
     <script
+      id="mp-umami-primary"
       defer
       src="https://cloud.umami.is/script.js"
       data-website-id="ce747077-7657-4d7a-bb01-34db0f8cce28"
-      onload="window.__mpUmamiPrimaryLoaded=true;clearTimeout(window.__mpUmamiTimer)"
+      onload="if(typeof window.umami==='object'&&window.umami){window.__mpUmamiPrimaryLoaded=true;clearTimeout(window.__mpUmamiTimer);}else if(window.__mpUmamiFallback){window.__mpUmamiFallback();}"
       onerror="window.__mpUmamiFallback&&window.__mpUmamiFallback()"
     ></script>
     <script>
@@ -487,10 +494,6 @@
         .ring {
           gap: 6px;
           font-size: 13px;
-        }
-        .card,
-        .platform-card {
-          padding: 20px;
         }
       }
 
@@ -1363,6 +1366,22 @@
         .ring .val {
           animation: none;
           stroke-dashoffset: var(--off);
+        }
+      }
+      /* Cascade-safe responsive spacing overrides (placed after desktop base rules) */
+      @media (max-width: 760px) {
+        section {
+          padding: 68px 0 0;
+        }
+      }
+      @media (max-width: 600px) {
+        .card,
+        .platform-card {
+          padding: 20px;
+        }
+        .support-card {
+          padding: 22px 20px;
+          border-radius: 20px;
         }
       }
     </style>

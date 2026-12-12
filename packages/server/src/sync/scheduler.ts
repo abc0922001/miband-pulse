@@ -69,7 +69,10 @@ export class SyncScheduler {
     }
   }
 
+  private shuttingDown = false;
+
   invalidateAllSyncs(): void {
+    this.shuttingDown = true;
     for (const userId of this.inFlightByUser.keys()) {
       this.credEpochByUser.set(userId, this.getCredEpoch(userId) + 1);
     }
@@ -103,18 +106,22 @@ export class SyncScheduler {
     if (status.authExpired) return false;
 
     const failures = status.consecutiveFailures ?? 0;
-    if (status.lastSyncStatus === 'error' && failures > 0) {
+    const lastAttempt = status.lastAttemptAt ?? status.lastSyncAt ?? 0;
+    if (failures > 0 && (status.lastSyncStatus === 'error' || lastAttempt > (status.lastSyncAt ?? 0))) {
       const backoffSec =
         FAILURE_BACKOFF_SEC[Math.min(failures - 1, FAILURE_BACKOFF_SEC.length - 1)];
-      const lastAttempt = status.lastAttemptAt ?? status.lastSyncAt ?? 0;
       return nowSec - lastAttempt >= backoffSec;
     }
 
-    return !status.lastSyncAt || nowSec - status.lastSyncAt >= intervalMin * 60;
+    if (!status.lastSyncAt) {
+      if (lastAttempt > 0 && nowSec - lastAttempt < FAILURE_BACKOFF_SEC[0]) return false;
+      return true;
+    }
+    return nowSec - status.lastSyncAt >= intervalMin * 60;
   }
 
   private async runDueSyncs(): Promise<void> {
-    if (this.tickBusy) return;
+    if (this.tickBusy || this.shuttingDown) return;
     this.tickBusy = true;
     try {
       const nowSec = Math.floor(Date.now() / 1000);
@@ -157,6 +164,7 @@ export class SyncScheduler {
    * 2. Full 60-day background backfill immediately afterward for baselines & Trends.
    */
   async syncInitial(userId = DEFAULT_USER_ID): Promise<void> {
+    if (this.shuttingDown) return;
     const expectedEpoch = this.getCredEpoch(userId);
     try {
       await this.syncNow(3, userId, { incremental: false });
@@ -164,7 +172,7 @@ export class SyncScheduler {
       console.error('[MiBand Pulse] Quick initial sync failed:', (err as Error).message);
       return;
     }
-    if (this.getCredEpoch(userId) !== expectedEpoch || !this.db.hasMiCredentials(userId)) {
+    if (this.shuttingDown || this.getCredEpoch(userId) !== expectedEpoch || !this.db.hasMiCredentials(userId)) {
       return;
     }
     try {
@@ -179,6 +187,18 @@ export class SyncScheduler {
     userId = DEFAULT_USER_ID,
     options: { incremental?: boolean } = {},
   ): Promise<SyncResult> {
+    if (this.shuttingDown) {
+      return {
+        heartRate: 0,
+        restingHr: 0,
+        sleep: 0,
+        spo2: 0,
+        steps: 0,
+        calories: 0,
+        workouts: 0,
+        hrvSessionsFound: 0,
+      };
+    }
     const clampedDays = Math.min(90, Math.max(1, Math.round(days)));
     const incremental = Boolean(options.incremental);
     while (true) {
@@ -219,7 +239,10 @@ export class SyncScheduler {
       throw new Error('Mi Fitness account is not connected.');
     }
 
-    const isStale = () => this.getCredEpoch(userId) !== expectedEpoch || !this.db.getUserById(userId);
+    const isStale = () =>
+      this.shuttingDown ||
+      this.getCredEpoch(userId) !== expectedEpoch ||
+      !this.db.getUserById(userId);
     const attemptAt = Math.floor(Date.now() / 1000);
     const prevStatus = this.db.getSyncStatus(userId);
     const sinceSec =
@@ -289,7 +312,7 @@ export class SyncScheduler {
         lastSyncStatus: 'ok',
         lastSyncError: null,
         lastAttemptAt: attemptAt,
-        consecutiveFailures: 0,
+        consecutiveFailures: hasPartialFailures ? (prevStatus.consecutiveFailures ?? 0) + 1 : 0,
         authExpired: false,
         deviceModel: batch.deviceModel ?? prevStatus.deviceModel ?? null,
         lastCounts: {

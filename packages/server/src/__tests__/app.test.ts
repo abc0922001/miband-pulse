@@ -325,6 +325,25 @@ describe('Hono API, Bearer Auth & CORS', () => {
     expect(logoutRes.status).toBe(200);
     expect(db.getSyncStatus().lastSyncStatus).toBe('idle');
 
+    // Session token `pr` field must be HMAC-keyed (never raw unsalted SHA-256 of API_AUTH_PASSWORD)
+    const rawPayload = JSON.parse(
+      Buffer.from(token.slice(3).split('.')[0], 'base64url').toString('utf8'),
+    ) as { pr: string };
+    const unsalted = crypto
+      .createHash('sha256')
+      .update('env:super-secret-pass')
+      .digest('hex')
+      .slice(0, 12);
+    expect(rawPayload.pr).not.toBe(unsalted);
+    expect(rawPayload.pr.length).toBe(16);
+
+    // Cached JSON responses include Vary: Authorization
+    const todayRes = await app.request('/api/dashboard/today', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(todayRes.status).toBe(200);
+    expect(todayRes.headers.get('vary')?.toLowerCase()).toContain('authorization');
+
     db.close();
   });
 });

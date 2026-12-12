@@ -3,7 +3,7 @@ import { DEFAULT_USER_ID, PulseDatabase, StoredUserRow, UserRole } from '../stor
 import {
   dummyPasswordVerify,
   dummyPasswordVerifyAsync,
-  passwordRevision,
+  MAX_PASSWORD_LENGTH,
   verifyPasswordHash,
   verifyPasswordHashAsync,
 } from './password.js';
@@ -188,6 +188,9 @@ export class BearerAuthManager {
     username: string | undefined,
     password: string,
   ): Promise<StoredUserRow | null> {
+    if (password.length > MAX_PASSWORD_LENGTH) {
+      return null;
+    }
     const fallbackAdmin: StoredUserRow = {
       id: DEFAULT_USER_ID,
       username: 'admin',
@@ -235,6 +238,9 @@ export class BearerAuthManager {
   }
 
   authenticateUser(username: string | undefined, password: string): StoredUserRow | null {
+    if (password.length > MAX_PASSWORD_LENGTH) {
+      return null;
+    }
     const fallbackAdmin: StoredUserRow = {
       id: DEFAULT_USER_ID,
       username: 'admin',
@@ -281,7 +287,14 @@ export class BearerAuthManager {
   private effectivePasswordRevision(uid: string, passwordHash: string | null | undefined): string {
     const material =
       passwordHash ?? (uid === DEFAULT_USER_ID && this.password ? `env:${this.password}` : null);
-    return passwordRevision(material);
+    if (!material) return 'none';
+    // Key the revision fingerprint with the 256-bit signingKey so a decoded session token
+    // payload never exposes an unsalted offline-crackable hash of API_AUTH_PASSWORD.
+    return crypto
+      .createHmac('sha256', this.signingKey)
+      .update(material)
+      .digest('hex')
+      .slice(0, 16);
   }
 
   issueSessionToken(

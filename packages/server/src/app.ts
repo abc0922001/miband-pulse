@@ -179,11 +179,13 @@ export function createApp(ctx: CreateAppContext): Hono<AppEnv> {
     if (ifNoneMatch && ifNoneMatch.trim() === etag) {
       c.header('ETag', etag);
       c.header('Cache-Control', 'private, no-cache');
+      c.header('Vary', 'Authorization', { append: true });
       return c.body(null, 304);
     }
     const entry = getOrComputeCached(cacheKey, etag, compute);
     c.header('ETag', entry.etag);
     c.header('Cache-Control', 'private, no-cache');
+    c.header('Vary', 'Authorization', { append: true });
     c.header('Content-Type', 'application/json; charset=UTF-8');
     return c.body(entry.body, 200);
   };
@@ -277,10 +279,14 @@ export function createApp(ctx: CreateAppContext): Hono<AppEnv> {
         if (!trimmedOrigin || trimmedOrigin.toLowerCase() === 'null') {
           return c.json({ error: 'Cross-origin mutation rejected in open mode.' }, 403);
         }
+        const xfhParts = config.trustProxy
+          ? (c.req.header('x-forwarded-host') ?? '')
+              .split(',')
+              .map((h) => h.trim())
+              .filter(Boolean)
+          : [];
         const expectedHost = (
-          (config.trustProxy
-            ? c.req.header('x-forwarded-host')?.split(',')[0]?.trim()
-            : undefined) ||
+          xfhParts[xfhParts.length - 1] ||
           c.req.header('host')?.trim() ||
           new URL(c.req.url).host
         ).toLowerCase();
@@ -342,9 +348,8 @@ export function createApp(ctx: CreateAppContext): Hono<AppEnv> {
     // Export-only personal tokens (mpk_*) cannot unlock the dashboard UI.
     const resolved =
       rawResolved && rawResolved.authMethod !== 'personal_token' ? rawResolved : null;
-    if (authRequired && token) {
-      if (!resolved) auth.recordFailedBearerAttempt(clientKey);
-      else auth.clearBearerAttempts(clientKey);
+    if (authRequired && token && !resolved) {
+      auth.recordFailedBearerAttempt(clientKey);
     }
     const activeUser = resolved ? db.getUserById(resolved.userId) : null;
     const userCount = db.countUsers();
@@ -396,10 +401,19 @@ export function createApp(ctx: CreateAppContext): Hono<AppEnv> {
     }
 
     const clientKey = resolveClientIpKey(c, Boolean(config.trustProxy));
-    const limit = auth.checkRateLimit(clientKey);
-    if (!limit.allowed) {
+    const targetUserKey = (username?.trim().toLowerCase() || DEFAULT_USER_ID);
+    const userBucketKey = `${clientKey}:u:${targetUserKey}`;
+    const ipLimit = auth.checkRateLimit(clientKey);
+    if (!ipLimit.allowed) {
       return c.json(
-        { error: `Too many failed attempts. Retry in ${limit.retryAfterSec}s.` },
+        { error: `Too many failed attempts. Retry in ${ipLimit.retryAfterSec}s.` },
+        429,
+      );
+    }
+    const userLimit = auth.checkRateLimit(userBucketKey);
+    if (!userLimit.allowed) {
+      return c.json(
+        { error: `Too many failed attempts. Retry in ${userLimit.retryAfterSec}s.` },
         429,
       );
     }
@@ -408,7 +422,7 @@ export function createApp(ctx: CreateAppContext): Hono<AppEnv> {
     if (tokenInput) {
       const resolved = auth.resolveToken(tokenInput);
       if (resolved && resolved.authMethod !== 'personal_token') {
-        auth.clearAttempts(clientKey);
+        auth.clearAttempts(userBucketKey);
         const userRow = db.getUserById(resolved.userId);
         return c.json({
           ok: true,
@@ -422,7 +436,7 @@ export function createApp(ctx: CreateAppContext): Hono<AppEnv> {
     if (password) {
       const authenticated = await auth.authenticateUserAsync(username, password);
       if (authenticated) {
-        auth.clearAttempts(clientKey);
+        auth.clearAttempts(userBucketKey);
         const issued = auth.issueSessionToken(authenticated);
         return c.json({
           ok: true,
@@ -434,6 +448,7 @@ export function createApp(ctx: CreateAppContext): Hono<AppEnv> {
     }
 
     auth.recordFailedAttempt(clientKey);
+    auth.recordFailedAttempt(userBucketKey);
     return c.json({ error: 'Invalid username, password, or access token.' }, 401);
   });
 
@@ -461,9 +476,6 @@ export function createApp(ctx: CreateAppContext): Hono<AppEnv> {
         auth.recordFailedBearerAttempt(clientKey);
       }
       return c.json({ error: 'Unauthorized. Provide a valid Bearer token.' }, 401);
-    }
-    if (authRequired && token) {
-      auth.clearBearerAttempts(clientKey);
     }
     // Personal API tokens (mpk_*) are strictly scoped to read-only export endpoints (iOS Shortcuts).
     if (
@@ -1023,6 +1035,14 @@ export function createApp(ctx: CreateAppContext): Hono<AppEnv> {
   app.post('/api/mi/login/otp', async (c) => {
     pruneChallenges();
     const userId = c.get('userId');
+    const otpLimitKey = `mi-otp:${userId}:${resolveClientIpKey(c, Boolean(config.trustProxy))}`;
+    const otpLimit = auth.checkRateLimit(otpLimitKey);
+    if (!otpLimit.allowed) {
+      return c.json(
+        { error: `Too many verification attempts. Retry in ${otpLimit.retryAfterSec}s.` },
+        429,
+      );
+    }
     const parsedBody = await readJsonObject(c);
     if (!parsedBody.ok) {
       return c.json({ error: 'Invalid OTP payload.' }, 400);
@@ -1042,6 +1062,7 @@ export function createApp(ctx: CreateAppContext): Hono<AppEnv> {
     }
     try {
       const creds = await verifyEmailOtp(challengeId, code);
+      auth.clearAttempts(otpLimitKey);
       challengeOwners.delete(challengeId);
       const region = await discoverRegion(creds);
       const saved = { ...creds, region };
@@ -1055,13 +1076,26 @@ export function createApp(ctx: CreateAppContext): Hono<AppEnv> {
         healthHost: miHealthHost(saved.region),
       });
     } catch (err) {
-      return c.json({ error: (err as Error).message }, 400);
+      auth.recordFailedAttempt(otpLimitKey);
+      const msg = (err as Error).message || 'OTP verification failed';
+      if (/expired|not found|sign in again/i.test(msg)) {
+        challengeOwners.delete(challengeId);
+      }
+      return c.json({ error: msg }, 400);
     }
   });
 
   app.post('/api/mi/login/otp/resend', async (c) => {
     pruneChallenges();
     const userId = c.get('userId');
+    const resendLimitKey = `mi-otp-resend:${userId}:${resolveClientIpKey(c, Boolean(config.trustProxy))}`;
+    const resendLimit = auth.checkRateLimit(resendLimitKey);
+    if (!resendLimit.allowed) {
+      return c.json(
+        { error: `Too many OTP resend requests. Retry in ${resendLimit.retryAfterSec}s.` },
+        429,
+      );
+    }
     const parsedBody = await readJsonObject(c);
     if (!parsedBody.ok) {
       return c.json({ error: 'Invalid resend payload.' }, 400);
@@ -1081,6 +1115,7 @@ export function createApp(ctx: CreateAppContext): Hono<AppEnv> {
     const rawChannel = (asOptionalString(raw.channel) ?? '').trim().toLowerCase();
     const channel = rawChannel === 'phone' || rawChannel === 'email' ? rawChannel : undefined;
     const captchaCode = (asOptionalString(raw.captchaCode) ?? '').trim() || undefined;
+    auth.recordFailedAttempt(resendLimitKey);
     try {
       const result = await sendEmailOtp(challengeId, undefined, { channel, captchaCode });
       return c.json({

@@ -134,9 +134,9 @@ services:
 
 ## 隱私與安全設計
 
-- **健康資料零中繼伺服器：** 你的小米憑證與所有健康／運動數據僅直接連線至小米官方伺服器（`account.xiaomi.com`、`sts-hlth.io.mi.com`、`*.hlth.io.mi.com`）。手機版 `MiHttpPlugin` 亦強制 HTTPS 與小米域名白名單，跨主機重新導向會自動剝離認證標頭。
+- **健康資料零中繼伺服器：** 你的小米憑證與所有健康／運動數據僅直接連線至小米官方伺服器（`account.xiaomi.com`、`sts-hlth.io.mi.com`、`hlth.io.mi.com`、`*.hlth.io.mi.com`）。手機版 `MiHttpPlugin` 亦強制 HTTPS 與小米域名白名單，跨主機重新導向會自動剝離認證標頭。
 - **靜態加密儲存：** 小米登入後的 Session 憑證在手機端存於 **Android Keystore（AES-256-GCM）／ iOS 僅限本機 Keychain**（排除雲端備份），自架版則以 **AES-256-GCM** 加密存入 SQLite；小米登入密碼絕不寫入硬碟。
-- **可關閉的匿名使用統計：** 為了統計實際活躍的安裝與升級數，App 會向 [Umami](https://umami.is/) 傳送匿名心跳：首次安裝送一次 `install`、跨版本升級時送一次 `app_updated`（含 `from_version` → `version`），待小米帳號設定與同步完成後，每天最多一次 `daily_active`、每月最多一次 `monthly_active`，並附上**在本機隨機產生的安裝 ID**（自架伺服器則由所有瀏覽器共用同一組隨機 instance ID）。`daily_active` 內容包含平台、正規化版號（如 `0.2.2` 或 `0.2.2-nightly`）、介面語系／主題、小米區域、經白名單解析的手環市售型號名稱（如 `Xiaomi Smart Band 11 NFC`，未收錄時退回公開型號代碼 `miwear.watch.*`，絕不含序號／MAC／自訂名稱）、近 7 天運動次數、是否有夜間 HRV，以及安裝天數區間；單次事件包含小米登入步驟結果（成功／驗證／錯誤分類）、去重後的同步錯誤分類與手動切換區域。請求預設直連 Umami Cloud，僅在網路受阻時自動改經作者維護的 Cloudflare Workers 中繼（`mp-edge.chiehmin18.workers.dev`）轉發完全相同的匿名內容。不使用 Cookie，絕不含任何小米帳號、Email、裝置序號或個人健康數值；App 也會自動檢查 GitHub Releases 新版。你可隨時於 **「設定」** 中一鍵關閉匿名統計。
+- **可關閉的匿名使用統計：** 為了統計實際活躍的安裝與升級數，App 會向 [Umami](https://umami.is/) 傳送匿名心跳：首次安裝送一次 `install`、跨版本升級時送一次 `app_updated`（含 `from_version` → `version`），待小米帳號設定與同步完成後，每天最多一次 `daily_active`、每月最多一次 `monthly_active`，並附上**在本機隨機產生的安裝 ID**（自架伺服器則由所有瀏覽器共用同一組隨機 instance ID）。`daily_active` 內容包含平台、正規化版號（如 `0.2.3` 或 `0.2.3-nightly`）、介面語系／主題、螢幕解析度、小米區域、經白名單解析的手環市售型號名稱（如 `Xiaomi Smart Band 11 NFC`，未收錄時退回公開型號代碼 `miwear.watch.*`，絕不含序號／MAC／自訂名稱）、近 7 天運動次數、是否有夜間 HRV，以及安裝天數區間；單次事件包含小米登入步驟結果（成功／驗證／錯誤分類）、去重後的同步錯誤分類與手動切換區域。請求預設直連 Umami Cloud，僅在網路受阻時自動改經作者維護的 Cloudflare Workers 中繼（`mp-edge.chiehmin18.workers.dev`）轉發完全相同的匿名內容。不使用 Cookie，絕不含任何小米帳號、Email、裝置序號或個人健康數值；App 也會自動檢查 GitHub Releases 新版。你可隨時於 **「設定」** 中一鍵關閉匿名統計。
 
 ---
 

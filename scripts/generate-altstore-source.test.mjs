@@ -324,4 +324,44 @@ describe('AltStore source manifest generator', () => {
     expect(parsed.apps[0].versionDate).toBe('2026-12-12T04:08:31Z');
     expect(parsed.news[0].title).toBe('MiBand Pulse Nightly #89 (4b5e707)');
   });
+
+  it('aborts in strict CI mode if /releases/tags/nightly fails transiently instead of deleting altstore-nightly-source.json', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'altstore-nightly-strict-'));
+    try {
+      const fetchImpl = async (url) => {
+        if (String(url).includes('/releases/tags/nightly')) {
+          return new Response('server error', { status: 503 });
+        }
+        return new Response(
+          JSON.stringify([
+            {
+              tag_name: 'v0.2.3',
+              draft: false,
+              prerelease: false,
+              published_at: '2026-12-12T16:00:00Z',
+              assets: [
+                {
+                  name: 'miband-pulse-0.2.3-ios-unsigned.ipa',
+                  size: 3_900_000,
+                  browser_download_url:
+                    'https://github.com/chiehmin/miband-pulse/releases/download/v0.2.3/miband-pulse-0.2.3-ios-unsigned.ipa',
+                },
+              ],
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      };
+      await expect(
+        generateAltStoreSourceFile(join(dir, 'altstore-source.json'), {
+          nightlyOutputPath: join(dir, 'altstore-nightly-source.json'),
+          fetchImpl,
+          strict: true,
+          maxAttempts: 1,
+        }),
+      ).rejects.toThrow(/Refusing to drop altstore-nightly-source\.json/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

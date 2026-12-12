@@ -84,6 +84,7 @@ function main(): void {
       }
       process.exit(0);
     });
+    (server as { closeIdleConnections?: () => void }).closeIdleConnections?.();
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);

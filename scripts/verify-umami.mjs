@@ -164,6 +164,7 @@ async function sendUmamiSequence(endpoint, websiteId, hostname, version) {
       credentials: 'omit',
       headers,
       body: JSON.stringify({ type: 'event', payload }),
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
     const text = await res.text();
     assert.equal(res.status, 200, `${step.label} returned HTTP ${res.status}: ${text}`);

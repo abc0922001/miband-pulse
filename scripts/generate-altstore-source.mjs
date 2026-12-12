@@ -445,7 +445,7 @@ export function buildNightlyAltStoreSource({
  */
 export function buildNightlyAltStoreSourceFromReleases(
   releases,
-  { repo = DEFAULT_REPO, fallbackVersion = '0.2.2' } = {},
+  { repo = DEFAULT_REPO, fallbackVersion = '0.2.3' } = {},
 ) {
   const list = Array.isArray(releases) ? releases : [];
   const nightlyRel = list.find((r) => r && !r.draft && String(r.tag_name ?? '') === 'nightly');
@@ -522,7 +522,7 @@ async function fetchReleasesWithRetry(fetchImpl, repo, token, maxAttempts = 3) {
  * retrieved so a transient API error never overwrites production `altstore-source.json` with
  * an empty version list.
  */
-async function fetchNightlyReleaseByTag(fetchImpl, repo, token) {
+async function fetchNightlyReleaseByTag(fetchImpl, repo, token, maxAttempts = 3) {
   const headers = {
     Accept: 'application/vnd.github+json',
     'User-Agent': 'MiBand-Pulse-AltStore-Generator',
@@ -531,19 +531,28 @@ async function fetchNightlyReleaseByTag(fetchImpl, repo, token) {
     headers.Authorization = `Bearer ${token}`;
   }
   const url = `https://api.github.com/repos/${repo}/releases/tags/nightly`;
-  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => controller.abort(), 15_000) : null;
-  try {
-    const res = await fetchImpl(url, { headers, signal: controller?.signal });
-    if (res.status === 404) return null;
-    if (!res.ok) return null;
-    const data = await res.json();
-    return data && typeof data === 'object' ? data : null;
-  } catch {
-    return null;
-  } finally {
-    if (timer !== null) clearTimeout(timer);
+  let lastErr = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 15_000) : null;
+    try {
+      const res = await fetchImpl(url, { headers, signal: controller?.signal });
+      if (res.status === 404) return null;
+      if (!res.ok) {
+        throw new Error(`GitHub nightly tag API returned HTTP ${res.status}`);
+      }
+      const data = await res.json();
+      return data && typeof data === 'object' ? data : null;
+    } catch (err) {
+      lastErr = err;
+      if (attempt < maxAttempts) {
+        await new Promise((r) => setTimeout(r, attempt * 1000));
+      }
+    } finally {
+      if (timer !== null) clearTimeout(timer);
+    }
   }
+  throw lastErr ?? new Error('Failed to fetch nightly release tag');
 }
 
 export async function generateAltStoreSourceFile(outputPath, options = {}) {
@@ -580,9 +589,21 @@ export async function generateAltStoreSourceFile(outputPath, options = {}) {
   ) {
     // Rolling `nightly` keeps its original `created_at`, so once >100 newer releases exist
     // it falls off `/releases?per_page=100`; fetch `/releases/tags/nightly` directly as fallback.
-    const directNightly = await fetchNightlyReleaseByTag(fetchImpl, repo, token);
-    if (directNightly) {
-      nightlyPool = [...releases, directNightly];
+    try {
+      const directNightly = await fetchNightlyReleaseByTag(fetchImpl, repo, token, maxAttempts);
+      if (directNightly) {
+        nightlyPool = [...releases, directNightly];
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (strict) {
+        throw new Error(
+          `[altstore-source] Aborting deploy: failed to fetch nightly release tag for ${repo} (${msg}). Refusing to drop altstore-nightly-source.json.`,
+        );
+      }
+      console.warn(
+        `[altstore-source] Warning: could not fetch nightly release tag (${msg}); skipping altstore-nightly-source.json.`,
+      );
     }
   }
   const nightlyManifest = buildNightlyAltStoreSourceFromReleases(nightlyPool, {

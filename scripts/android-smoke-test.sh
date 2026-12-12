@@ -19,8 +19,14 @@ adb shell svc data disable >/dev/null 2>&1 || true
 
 adb shell am start -W -n dev.cmwang.mibandpulse/.MainActivity
 
-# Wait for WebView, CapacitorSQLite, and React app bootstrap to settle
-sleep 15
+# Wait up to 30s for WebView, CapacitorSQLite, and React app bootstrap to settle
+for _i in $(seq 1 15); do
+  sleep 2
+  if adb logcat -d | grep -Eq "miband_pulseSQLite\.db"; then
+    sleep 2
+    break
+  fi
+done
 
 PID="$(adb shell pidof dev.cmwang.mibandpulse | tr -d '\r\n' || true)"
 if [ -z "${PID}" ]; then
@@ -76,6 +82,10 @@ if adb root >/dev/null 2>&1; then
       JOURNAL="$(adb shell "sqlite3 '${DB_PATH}' 'PRAGMA journal_mode;'" | tr -d '\r\n')"
       SCHEMA_VER="$(adb shell "sqlite3 '${DB_PATH}' \"SELECT value FROM kv_store WHERE key='schema_version';\"" | tr -d '\r\n')"
       echo "On-device SQLite verified: journal_mode=${JOURNAL}, schema_version=${SCHEMA_VER}"
+      if ! echo "${JOURNAL}" | grep -qi "^wal$"; then
+        echo "::error::Expected SQLite journal_mode=wal, got '${JOURNAL}'"
+        exit 1
+      fi
       if [ "${SCHEMA_VER}" != "${EXPECTED_SCHEMA_VER}" ]; then
         echo "::error::Expected SQLite schema_version=${EXPECTED_SCHEMA_VER}, got '${SCHEMA_VER}'"
         exit 1
