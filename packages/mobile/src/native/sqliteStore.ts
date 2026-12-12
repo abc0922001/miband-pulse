@@ -162,7 +162,7 @@ export class CapacitorSqliteHealthStore implements MobileHealthStore {
       currentVer = 0;
     }
 
-    if (currentVer < TARGET_SCHEMA_VERSION) {
+    if (!Number.isFinite(currentVer) || currentVer < TARGET_SCHEMA_VERSION) {
       await conn.execute(STANDALONE_SQLITE_SCHEMA_STATEMENTS.join('\n'));
       await conn.execute(
         [
@@ -224,10 +224,27 @@ export class CapacitorSqliteHealthStore implements MobileHealthStore {
     }
   }
 
+  private profileWriteChain: Promise<unknown> = Promise.resolve();
+
   async saveUserProfile(partial: Partial<UserProfileSettings>): Promise<UserProfileSettings> {
-    const current = await this.getUserProfile();
-    const next = normalizeUserProfilePatch(current, partial);
-    await this.setKv('user_profile', JSON.stringify(next));
+    const next = this.profileWriteChain.then(
+      async () => {
+        const current = await this.getUserProfile();
+        const updated = normalizeUserProfilePatch(current, partial);
+        await this.setKv('user_profile', JSON.stringify(updated));
+        return updated;
+      },
+      async () => {
+        const current = await this.getUserProfile();
+        const updated = normalizeUserProfilePatch(current, partial);
+        await this.setKv('user_profile', JSON.stringify(updated));
+        return updated;
+      },
+    );
+    this.profileWriteChain = next.then(
+      () => undefined,
+      () => undefined,
+    );
     return next;
   }
 
@@ -425,16 +442,21 @@ export class CapacitorSqliteHealthStore implements MobileHealthStore {
 
   async clearHealthMetrics(): Promise<void> {
     const db = await this.ensureDb();
-    await db.execute(
-      `DELETE FROM heart_rate_samples;
-       DELETE FROM resting_hr_daily;
-       DELETE FROM sleep_sessions;
-       DELETE FROM spo2_samples;
-       DELETE FROM steps_hourly;
-       DELETE FROM calories_hourly;
-       DELETE FROM workouts;`,
-    );
-    await this.saveSyncStatus({ ...EMPTY_SYNC_STATUS });
+    const statements: capSQLiteSet[] = [
+      { statement: 'DELETE FROM heart_rate_samples', values: [] },
+      { statement: 'DELETE FROM resting_hr_daily', values: [] },
+      { statement: 'DELETE FROM sleep_sessions', values: [] },
+      { statement: 'DELETE FROM spo2_samples', values: [] },
+      { statement: 'DELETE FROM steps_hourly', values: [] },
+      { statement: 'DELETE FROM calories_hourly', values: [] },
+      { statement: 'DELETE FROM workouts', values: [] },
+      {
+        statement: `INSERT INTO kv_store (key, value, updated_at) VALUES ('sync_status', ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+        values: [JSON.stringify({ ...EMPTY_SYNC_STATUS }), Math.floor(Date.now() / 1000)],
+      },
+    ];
+    await db.executeSet(statements, true);
   }
 
   async getHeartRateByDateRange(

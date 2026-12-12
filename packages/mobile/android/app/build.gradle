@@ -8,7 +8,7 @@ def rootPackageVersion = rootPackageFile.exists()
     ? (new JsonSlurper().parseText(rootPackageFile.text)?.version?.toString() ?: fallbackPackageVersion)
     : fallbackPackageVersion
 def computeSemverVersionCode = { String ver ->
-    def core = (ver ?: fallbackPackageVersion).replaceFirst(/^[vV]/, '').split('-')[0]
+    def core = (ver ?: fallbackPackageVersion).replaceFirst(/^[vV]/, '').split('[-+]')[0]
     def parts = core.split('\\.')
     int maj = parts.length > 0 && parts[0].isInteger() ? Integer.parseInt(parts[0]) : 0
     int min = parts.length > 1 && parts[1].isInteger() ? Integer.parseInt(parts[1]) : 0

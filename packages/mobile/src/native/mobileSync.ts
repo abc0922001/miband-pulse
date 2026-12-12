@@ -30,12 +30,16 @@ export class MobileSyncManager {
   private lifecycleAttached = false;
   private fgTimer: ReturnType<typeof setInterval> | null = null;
   private activeBgTask = false;
+  private activeBgFinish: (() => void) | null = null;
   private dbWriteChain: Promise<unknown> = Promise.resolve();
 
   // Cached metadata so entering background can register BackgroundTask.beforeExit synchronously
   // without waiting on async native bridge round-trips first.
   private cachedHasCreds = false;
   private cachedLastSyncAt: number | null = null;
+  private cachedLastAttemptAt: number | null = null;
+  private cachedConsecutiveFailures = 0;
+  private cachedLastSyncStatus: SyncStatusInfo['lastSyncStatus'] = 'idle';
   private cachedSyncIntervalMin = 60;
   private cachedAuthExpired = false;
   private lastPrunedDate: string | null = null;
@@ -56,17 +60,43 @@ export class MobileSyncManager {
     return next;
   }
 
+  private syncCacheFromStatus(status: SyncStatusInfo): void {
+    this.cachedLastSyncAt = status.lastSyncAt;
+    this.cachedLastAttemptAt = status.lastAttemptAt ?? null;
+    this.cachedConsecutiveFailures = status.consecutiveFailures ?? 0;
+    this.cachedLastSyncStatus = status.lastSyncStatus;
+    this.cachedAuthExpired = Boolean(status.authExpired);
+  }
+
   private async refreshCachedSchedule(): Promise<void> {
     try {
-      const [creds, profile, status] = await Promise.all([
+      const [creds, profile, rawStatus] = await Promise.all([
         this.credentials.loadCredentials(),
         this.store.getUserProfile(),
         this.store.getSyncStatus(),
       ]);
+      let status = rawStatus;
+      // Recover stale 'syncing' status left on disk if the OS killed the app mid-sync.
+      if (status.lastSyncStatus === 'syncing' && !this.inFlight) {
+        const recovered: SyncStatusInfo = {
+          ...status,
+          lastSyncStatus: status.lastSyncAt ? 'ok' : 'idle',
+        };
+        await this.enqueueDbOp(async () => {
+          if (this.inFlight) return;
+          const latest = await this.store.getSyncStatus();
+          if (latest.lastSyncStatus === 'syncing') {
+            await this.store.saveSyncStatus({
+              ...latest,
+              lastSyncStatus: latest.lastSyncAt ? 'ok' : 'idle',
+            });
+          }
+        });
+        status = recovered;
+      }
       this.cachedHasCreds = creds !== null;
       this.cachedSyncIntervalMin = profile.syncIntervalMinutes;
-      this.cachedLastSyncAt = status.lastSyncAt;
-      this.cachedAuthExpired = Boolean(status.authExpired);
+      this.syncCacheFromStatus(status);
     } catch {
       // best-effort cache refresh
     }
@@ -114,7 +144,7 @@ export class MobileSyncManager {
     this.cancelPending();
     await this.enqueueDbOp(async () => {
       await this.store.clearHealthMetrics();
-      this.cachedLastSyncAt = null;
+      this.syncCacheFromStatus({ ...EMPTY_SYNC_STATUS });
     });
     this.notify();
   }
@@ -127,11 +157,12 @@ export class MobileSyncManager {
     this.cancelPending();
     await this.enqueueDbOp(async () => {
       const prev = await this.store.getSyncStatus();
-      await this.store.saveSyncStatus({
+      const resetStatus: SyncStatusInfo = {
         ...EMPTY_SYNC_STATUS,
         deviceModel: prev.deviceModel ?? null,
-      });
-      this.cachedLastSyncAt = null;
+      };
+      await this.store.saveSyncStatus(resetStatus);
+      this.syncCacheFromStatus(resetStatus);
     });
     this.notify();
   }
@@ -145,7 +176,7 @@ export class MobileSyncManager {
     this.cachedHasCreds = true;
     await this.enqueueDbOp(async () => {
       const prev = await this.store.getSyncStatus();
-      await this.store.saveSyncStatus({
+      const nextStatus: SyncStatusInfo = {
         ...prev,
         lastSyncStatus:
           prev.lastSyncStatus === 'error' || prev.lastSyncStatus === 'syncing'
@@ -154,7 +185,9 @@ export class MobileSyncManager {
         lastSyncError: null,
         consecutiveFailures: 0,
         authExpired: false,
-      });
+      };
+      await this.store.saveSyncStatus(nextStatus);
+      this.syncCacheFromStatus(nextStatus);
     });
     this.notify();
   }
@@ -237,6 +270,9 @@ export class MobileSyncManager {
         this.activePhase = null;
         this.activeDays = null;
         this.activeIncremental = false;
+        if (phase === 'backfill' && this.initialSyncGen === expectedGen) {
+          this.initialSyncGen = null;
+        }
         this.notify();
       }
     });
@@ -285,6 +321,7 @@ export class MobileSyncManager {
       } finally {
         if (this.initialSyncGen === expectedGen) {
           this.initialSyncGen = null;
+          this.notify();
         }
       }
     })();
@@ -453,14 +490,15 @@ export class MobileSyncManager {
         const nowDone = Math.floor(Date.now() / 1000);
         const hasPartialFailures = (batch.failedStreams?.length ?? 0) > 0;
         // Do not advance the incremental watermark when non-critical streams failed so the next
-        // sync retries the missed window instead of leaving a permanent historical gap.
+        // sync retries the missed window instead of leaving a permanent historical gap, while
+        // incrementing consecutiveFailures so auto-sync backs off instead of retrying every 60s.
         const nextLastSyncAt = hasPartialFailures ? (prevStatus.lastSyncAt ?? null) : nowDone;
         const doneStatus: SyncStatusInfo = {
           lastSyncAt: nextLastSyncAt,
           lastSyncStatus: 'ok',
           lastSyncError: null,
           lastAttemptAt: attemptAt,
-          consecutiveFailures: 0,
+          consecutiveFailures: hasPartialFailures ? (prevStatus.consecutiveFailures ?? 0) + 1 : 0,
           authExpired: false,
           deviceModel: batch.deviceModel ?? prevStatus.deviceModel ?? null,
           lastCounts: {
@@ -474,31 +512,60 @@ export class MobileSyncManager {
           },
         };
         await this.store.saveSyncStatus(doneStatus);
-        this.cachedLastSyncAt = nextLastSyncAt;
-        this.cachedAuthExpired = false;
+        this.syncCacheFromStatus(doneStatus);
         return result;
       });
     } catch (err) {
       if (this.generation === expectedGen) {
         const message = (err as Error).message || 'Sync failed';
         const isExpired = err instanceof MiAuthExpiredError;
-        if (isExpired) this.cachedAuthExpired = true;
         await this.enqueueDbOp(async () => {
           if (this.generation !== expectedGen) return;
-          await this.store.saveSyncStatus({
+          const errStatus: SyncStatusInfo = {
             ...prevStatus,
             lastSyncStatus: 'error',
             lastSyncError: message,
             lastAttemptAt: attemptAt,
             consecutiveFailures: (prevStatus.consecutiveFailures ?? 0) + 1,
             authExpired: isExpired,
-          });
+          };
+          await this.store.saveSyncStatus(errStatus);
+          this.syncCacheFromStatus(errStatus);
         });
       } else {
         await restoreIfCancelled();
       }
       throw err;
     }
+  }
+
+  private evaluateDue(
+    status: {
+      lastSyncAt: number | null;
+      lastAttemptAt?: number | null;
+      consecutiveFailures?: number;
+      lastSyncStatus: SyncStatusInfo['lastSyncStatus'];
+      authExpired?: boolean;
+    },
+    syncIntervalMinutes: number,
+    nowSec: number,
+  ): boolean {
+    if (status.authExpired || syncIntervalMinutes <= 0) return false;
+
+    const failures = status.consecutiveFailures ?? 0;
+    const lastAttempt = status.lastAttemptAt ?? status.lastSyncAt ?? 0;
+    if (failures > 0 && (status.lastSyncStatus === 'error' || lastAttempt > (status.lastSyncAt ?? 0))) {
+      const backoffSec =
+        FAILURE_BACKOFF_SEC[Math.min(failures - 1, FAILURE_BACKOFF_SEC.length - 1)];
+      return nowSec - lastAttempt >= Math.max(MIN_AUTO_SYNC_GAP_SEC, backoffSec);
+    }
+
+    if (!status.lastSyncAt) {
+      if (lastAttempt > 0 && nowSec - lastAttempt < MIN_AUTO_SYNC_GAP_SEC) return false;
+      return true;
+    }
+    const minGapSec = Math.max(MIN_AUTO_SYNC_GAP_SEC, syncIntervalMinutes * 60);
+    return nowSec - status.lastSyncAt >= minGapSec;
   }
 
   /**
@@ -514,34 +581,27 @@ export class MobileSyncManager {
     if (profile.syncIntervalMinutes <= 0) return false;
 
     const status = await this.store.getSyncStatus();
-    this.cachedLastSyncAt = status.lastSyncAt;
-    this.cachedAuthExpired = Boolean(status.authExpired);
-    if (status.authExpired) return false;
-
-    const failures = status.consecutiveFailures ?? 0;
-    if (status.lastSyncStatus === 'error' && failures > 0) {
-      const backoffSec =
-        FAILURE_BACKOFF_SEC[Math.min(failures - 1, FAILURE_BACKOFF_SEC.length - 1)];
-      const lastAttempt = status.lastAttemptAt ?? status.lastSyncAt ?? 0;
-      return nowSec - lastAttempt >= backoffSec;
-    }
-
-    if (!status.lastSyncAt) return true;
-    const minGapSec = Math.max(MIN_AUTO_SYNC_GAP_SEC, profile.syncIntervalMinutes * 60);
-    return nowSec - status.lastSyncAt >= minGapSec;
+    this.syncCacheFromStatus(status);
+    return this.evaluateDue(status, profile.syncIntervalMinutes, nowSec);
   }
 
   private isProbablyDueFromCache(nowSec = Math.floor(Date.now() / 1000)): boolean {
-    if (!this.cachedHasCreds || this.cachedAuthExpired || this.cachedSyncIntervalMin <= 0) {
-      return false;
-    }
-    if (!this.cachedLastSyncAt) return true;
-    const minGapSec = Math.max(MIN_AUTO_SYNC_GAP_SEC, this.cachedSyncIntervalMin * 60);
-    return nowSec - this.cachedLastSyncAt >= minGapSec;
+    if (!this.cachedHasCreds) return false;
+    return this.evaluateDue(
+      {
+        lastSyncAt: this.cachedLastSyncAt,
+        lastAttemptAt: this.cachedLastAttemptAt,
+        consecutiveFailures: this.cachedConsecutiveFailures,
+        lastSyncStatus: this.cachedLastSyncStatus,
+        authExpired: this.cachedAuthExpired,
+      },
+      this.cachedSyncIntervalMin,
+      nowSec,
+    );
   }
 
   async maybeAutoSync(days = 7): Promise<boolean> {
-    if (this.inFlight) return false;
+    if (this.isInitialSyncing()) return false;
     const due = await this.isSyncDue();
     if (!due) return false;
     try {
@@ -577,6 +637,8 @@ export class MobileSyncManager {
     }
 
     void App.addListener('resume', () => {
+      // Release any active OS background task immediately when returning to the foreground.
+      this.activeBgFinish?.();
       void this.maybeAutoSync(7);
     });
 
@@ -592,6 +654,9 @@ export class MobileSyncManager {
 
       const finishTask = () => {
         finishRequested = true;
+        if (this.activeBgFinish === finishTask) {
+          this.activeBgFinish = null;
+        }
         if (taskId) {
           const id = taskId;
           taskId = null;
@@ -599,6 +664,7 @@ export class MobileSyncManager {
           BackgroundTask.finish({ taskId: id });
         }
       };
+      this.activeBgFinish = finishTask;
 
       void BackgroundTask.beforeExit(async () => {
         let timer: ReturnType<typeof setTimeout> | null = null;

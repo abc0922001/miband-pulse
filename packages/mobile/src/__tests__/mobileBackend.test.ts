@@ -716,4 +716,47 @@ describe('Standalone Mobile Backend Adapter (Zero-Server E2E)', () => {
     const todayAfterNewLogin = await adapter.request<DailyOverview>('/api/dashboard/today');
     expect(todayAfterNewLogin.steps).not.toBe(6200);
   });
+
+  it('applies failure backoff on partial stream failures so auto-sync does not storm every 60s', async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const store = new InMemoryHealthStore();
+    const credentials = new InMemoryCredentialStore();
+    const baseTransport = createMockMiTransport(nowSec);
+    // Simulate a non-critical stream (`get_sport_records_by_time`) failing persistently
+    const partialFailTransport: MiHttpTransport = {
+      async request(req) {
+        if (req.url.includes('get_sport_records_by_time')) {
+          return { status: 500, ok: false, headers: {}, setCookies: [], text: 'upstream 500' };
+        }
+        return baseTransport.request(req);
+      },
+    };
+    await credentials.saveCredentials({
+      userId: '880011',
+      ssecurity: bytesToBase64(utf8ToBytes('mobile-test-ssecurity-key-01')),
+      serviceToken: 'mobile_svc_tok',
+      passToken: 'mobile_pass_tok',
+      deviceId: 'dev_1',
+      region: 'sg',
+    });
+
+    const { syncManager } = createMobileBackendAdapter({
+      store,
+      credentials,
+      transport: partialFailTransport,
+      getTimeZone: () => 'Asia/Taipei',
+      platform: 'android',
+    });
+
+    await syncManager.syncNow(7, 'auto', { incremental: false });
+    const status = await store.getSyncStatus();
+    expect(status.lastSyncStatus).toBe('ok');
+    expect(status.lastSyncAt).toBeNull();
+    expect(status.consecutiveFailures).toBe(1);
+
+    // 60 seconds later: must NOT be due (backed off 5 minutes!)
+    expect(await syncManager.isSyncDue(nowSec + 60)).toBe(false);
+    // 5 minutes + 5 seconds later: eligible to retry
+    expect(await syncManager.isSyncDue(nowSec + 5 * 60 + 5)).toBe(true);
+  });
 });

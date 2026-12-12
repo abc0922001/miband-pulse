@@ -39,7 +39,8 @@ public class MiSecureStoragePlugin: CAPPlugin, CAPBridgedPlugin {
                 kSecClass as String: kSecClassGenericPassword,
                 kSecAttrService as String: serviceName
             ]
-            SecItemDelete(query as CFDictionary)
+            let status = SecItemDelete(query as CFDictionary)
+            var cleanupOk = (status == errSecSuccess || status == errSecItemNotFound)
             // On a true fresh install / reinstall (no prior SQLite DB), also purge legacy `cap_sec`
             // Keychain items; on an in-place upgrade from v0.1.7, keep `cap_sec` so JS can migrate them.
             if !hasExistingSqliteDatabase() {
@@ -47,9 +48,12 @@ public class MiSecureStoragePlugin: CAPPlugin, CAPBridgedPlugin {
                     kSecClass as String: kSecClassGenericPassword,
                     kSecAttrService as String: legacyServiceName
                 ]
-                SecItemDelete(legacyQuery as CFDictionary)
+                let legacyStatus = SecItemDelete(legacyQuery as CFDictionary)
+                cleanupOk = cleanupOk && (legacyStatus == errSecSuccess || legacyStatus == errSecItemNotFound)
             }
-            defaults.set(true, forKey: installSentinelKey)
+            if cleanupOk {
+                defaults.set(true, forKey: installSentinelKey)
+            }
         }
     }
 

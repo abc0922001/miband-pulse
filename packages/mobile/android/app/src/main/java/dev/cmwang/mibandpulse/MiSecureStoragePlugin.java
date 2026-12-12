@@ -15,6 +15,7 @@ import java.security.InvalidKeyException;
 import java.security.KeyStore;
 import java.security.KeyStoreException;
 import java.security.ProviderException;
+import java.security.UnrecoverableEntryException;
 import java.security.UnrecoverableKeyException;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
@@ -157,7 +158,7 @@ public class MiSecureStoragePlugin extends Plugin {
             ret.put("value", true);
             call.resolve(ret);
         } catch (
-            UnrecoverableKeyException
+            UnrecoverableEntryException
             | InvalidKeyException
             | KeyStoreException
             | ProviderException keyEx
@@ -193,7 +194,11 @@ public class MiSecureStoragePlugin extends Plugin {
             call.reject("Missing required key parameter.", "INVALID_ARGUMENT");
             return;
         }
-        getPrefs().edit().remove(key).commit();
+        boolean committed = getPrefs().edit().remove(key).commit();
+        if (!committed) {
+            call.reject("Failed to remove encrypted credential.", "STORAGE_ERROR");
+            return;
+        }
         JSObject ret = new JSObject();
         ret.put("value", true);
         call.resolve(ret);

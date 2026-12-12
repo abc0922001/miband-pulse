@@ -289,6 +289,9 @@ export function createMobileBackendAdapter(options: CreateMobileBackendOptions):
       }
 
       if (method === 'POST' && path === '/api/mi/logout') {
+        // Cancel any in-flight sync synchronously first so token-refresh callbacks cannot
+        // re-save credentials after clearCredentials() deletes them.
+        syncManager.cancelPending();
         const existingCreds = await credentials.loadCredentials();
         if (existingCreds?.userId && !(await store.getLastMiUserId())) {
           await store.setLastMiUserId(existingCreds.userId);

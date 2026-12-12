@@ -38,7 +38,20 @@ export class NativeSecureCredentialStore implements MobileCredentialStore {
   private readonly isNative = Capacitor.isNativePlatform();
   private cachedCreds: MiCredentials | null | undefined = undefined;
   private cachedDeviceId: string | null | undefined = undefined;
+  private credVersion = 0;
+  private loadCredsInFlight: Promise<MiCredentials | null> | null = null;
+  private loadDeviceIdInFlight: Promise<string | null> | null = null;
+  private writeChain: Promise<unknown> = Promise.resolve();
   private readonly legacyMigrationChecked = new Set<string>();
+
+  private enqueueWrite<T>(fn: () => Promise<T>): Promise<T> {
+    const next = this.writeChain.then(fn, fn);
+    this.writeChain = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
 
   private useNativePlugin(): boolean {
     return this.isNative && Capacitor.isPluginAvailable('MiSecureStorage');
@@ -128,7 +141,13 @@ export class NativeSecureCredentialStore implements MobileCredentialStore {
       return;
     }
     if (this.useNativePlugin()) {
-      await MiSecureStorage.remove({ key }).catch(() => undefined);
+      try {
+        await MiSecureStorage.remove({ key });
+      } catch (err) {
+        if (!isNotFoundError(err)) {
+          throw err;
+        }
+      }
     }
     await SecureStoragePlugin.remove({ key }).catch(() => undefined);
   }
@@ -137,64 +156,108 @@ export class NativeSecureCredentialStore implements MobileCredentialStore {
     if (this.cachedCreds !== undefined) {
       return this.cachedCreds ? { ...this.cachedCreds } : null;
     }
-    const res = await this.getItem(CREDENTIALS_KEY);
-    if (res.status === 'error') {
-      // Transient Keychain/Keystore error (e.g. pre-unlock wake): do NOT cache logged-out state.
-      return null;
+    if (this.loadCredsInFlight) {
+      const result = await this.loadCredsInFlight;
+      return result ? { ...result } : null;
     }
-    if (res.status === 'not_found' || !res.value) {
-      this.cachedCreds = null;
-      return null;
-    }
-    const raw = res.value;
-    try {
-      const parsed = JSON.parse(raw) as Partial<MiCredentials>;
-      if (!parsed.userId || !parsed.ssecurity || !parsed.serviceToken) {
+    const startVersion = this.credVersion;
+    const run = (async (): Promise<MiCredentials | null> => {
+      const res = await this.getItem(CREDENTIALS_KEY);
+      if (this.credVersion !== startVersion) {
+        return this.cachedCreds ? { ...this.cachedCreds } : null;
+      }
+      if (res.status === 'error') {
+        // Transient Keychain/Keystore error (e.g. pre-unlock wake): do NOT cache logged-out state.
+        return null;
+      }
+      if (res.status === 'not_found' || !res.value) {
         this.cachedCreds = null;
         return null;
       }
-      const creds: MiCredentials = {
-        userId: String(parsed.userId),
-        ssecurity: String(parsed.ssecurity),
-        serviceToken: String(parsed.serviceToken),
-        passToken: String(parsed.passToken ?? ''),
-        deviceId: String(parsed.deviceId ?? ''),
-        region: String(parsed.region ?? 'sg'),
-        cUserId: parsed.cUserId ? String(parsed.cUserId) : undefined,
-      };
-      this.cachedCreds = creds;
-      return { ...creds };
-    } catch {
-      this.cachedCreds = null;
-      return null;
-    }
+      const raw = res.value;
+      try {
+        const parsed = JSON.parse(raw) as Partial<MiCredentials>;
+        if (!parsed.userId || !parsed.ssecurity || !parsed.serviceToken) {
+          this.cachedCreds = null;
+          return null;
+        }
+        const creds: MiCredentials = {
+          userId: String(parsed.userId),
+          ssecurity: String(parsed.ssecurity),
+          serviceToken: String(parsed.serviceToken),
+          passToken: String(parsed.passToken ?? ''),
+          deviceId: String(parsed.deviceId ?? ''),
+          region: String(parsed.region ?? 'sg'),
+          cUserId: parsed.cUserId ? String(parsed.cUserId) : undefined,
+        };
+        if (this.credVersion === startVersion) {
+          this.cachedCreds = creds;
+        }
+        return { ...creds };
+      } catch {
+        if (this.credVersion === startVersion) {
+          this.cachedCreds = null;
+        }
+        return null;
+      }
+    })();
+    const tracked = run.finally(() => {
+      if (this.loadCredsInFlight === tracked) {
+        this.loadCredsInFlight = null;
+      }
+    });
+    this.loadCredsInFlight = tracked;
+    const result = await tracked;
+    return result ? { ...result } : null;
   }
 
   async saveCredentials(creds: MiCredentials): Promise<void> {
-    await this.setItem(CREDENTIALS_KEY, JSON.stringify(creds));
-    this.cachedCreds = { ...creds };
-    if (creds.deviceId) {
-      await this.setItem(DEVICE_ID_KEY, creds.deviceId);
-      this.cachedDeviceId = creds.deviceId;
-    }
+    return this.enqueueWrite(async () => {
+      // Persist DEVICE_ID_KEY first so an Android Keystore key regeneration on the first write
+      // never wipes a freshly written CREDENTIALS_KEY.
+      if (creds.deviceId) {
+        await this.setItem(DEVICE_ID_KEY, creds.deviceId);
+        this.cachedDeviceId = creds.deviceId;
+      }
+      await this.setItem(CREDENTIALS_KEY, JSON.stringify(creds));
+      this.credVersion += 1;
+      this.cachedCreds = { ...creds };
+    });
   }
 
   async clearCredentials(): Promise<void> {
-    this.cachedCreds = null;
-    await this.removeItem(CREDENTIALS_KEY);
+    return this.enqueueWrite(async () => {
+      await this.removeItem(CREDENTIALS_KEY);
+      this.credVersion += 1;
+      this.cachedCreds = null;
+    });
   }
 
   async getStableDeviceId(): Promise<string | null> {
     if (this.cachedDeviceId !== undefined) {
       return this.cachedDeviceId;
     }
-    const res = await this.getItem(DEVICE_ID_KEY);
-    if (res.status === 'error') {
-      return null;
+    if (this.loadDeviceIdInFlight) {
+      return this.loadDeviceIdInFlight;
     }
-    const id = res.status === 'ok' ? res.value : null;
-    this.cachedDeviceId = id;
-    return id;
+    const run = (async (): Promise<string | null> => {
+      const res = await this.getItem(DEVICE_ID_KEY);
+      if (res.status === 'error') {
+        return null;
+      }
+      const id = res.status === 'ok' ? res.value : null;
+      if (this.cachedDeviceId === undefined) {
+        this.cachedDeviceId = id;
+      }
+      return this.cachedDeviceId ?? null;
+    })();
+    const tracked = run.finally(() => {
+      if (this.loadDeviceIdInFlight === tracked) {
+        this.loadDeviceIdInFlight = null;
+      }
+    });
+    this.loadDeviceIdInFlight = tracked;
+    return tracked;
   }
 }
 
