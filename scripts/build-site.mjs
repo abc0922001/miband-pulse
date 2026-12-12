@@ -43,7 +43,7 @@ const { latestRelease } = await generateAltStoreSourceFile(join(out, 'altstore-s
 // Bake latest direct APK / IPA download URLs & version into the built landing page HTML
 // so visitors get zero-latency direct downloads even if GitHub's client API is rate-limited.
 const rootPkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-const fallbackVersion = String(rootPkg.version || '0.2.1').replace(/^v/i, '');
+const fallbackVersion = String(rootPkg.version || '0.0.0').replace(/^v/i, '');
 const resolvedVersion = latestRelease.version || fallbackVersion;
 const apkVersion = latestRelease.apkVersion || resolvedVersion;
 const ipaVersion = latestRelease.ipaVersion || resolvedVersion;

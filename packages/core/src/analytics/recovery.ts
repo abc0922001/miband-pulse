@@ -185,8 +185,18 @@ export function calculateRecovery(input: RecoveryInput): RecoveryResult {
   }
 
   const finalScore = Math.round(Math.max(1, Math.min(100, score)));
-  const zone: RecoveryResult['zone'] =
-    finalScore >= 67 ? 'green' : finalScore >= 34 ? 'yellow' : 'red';
+  const hasBaselineComponent = hrvComponent != null || rhrComponent != null;
+  const allBaselineUnestablished =
+    hasBaselineComponent &&
+    (hrvComponent == null || validHrv.length < 3) &&
+    (rhrComponent == null || validRhr.length < 3);
+  const zone: RecoveryResult['zone'] = allBaselineUnestablished
+    ? 'calibrating'
+    : finalScore >= 67
+      ? 'green'
+      : finalScore >= 34
+        ? 'yellow'
+        : 'red';
 
   return {
     score: finalScore,

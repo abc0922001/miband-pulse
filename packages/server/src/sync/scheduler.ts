@@ -24,6 +24,7 @@ export class SyncScheduler {
   private readonly inFlightByUser = new Map<string, ActiveSyncEntry>();
   private readonly credEpochByUser = new Map<string, number>();
   private tickBusy = false;
+  private staleResetDone = false;
 
   constructor(
     private readonly db: PulseDatabase,
@@ -44,6 +45,14 @@ export class SyncScheduler {
   }
 
   start(): void {
+    if (!this.staleResetDone) {
+      this.staleResetDone = true;
+      try {
+        this.db.resetStaleSyncingStatuses();
+      } catch {
+        // ignore if DB not yet initialized
+      }
+    }
     this.stop();
     if (!this.hasAnyScheduledUsers()) return;
 
@@ -58,6 +67,13 @@ export class SyncScheduler {
       clearInterval(this.timer);
       this.timer = null;
     }
+  }
+
+  invalidateAllSyncs(): void {
+    for (const userId of this.inFlightByUser.keys()) {
+      this.credEpochByUser.set(userId, this.getCredEpoch(userId) + 1);
+    }
+    this.inFlightByUser.clear();
   }
 
   updateInterval(_minutes?: number): void {
@@ -266,8 +282,10 @@ export class SyncScheduler {
         hrvSessionsFound,
       };
 
+      const nowDone = Math.floor(Date.now() / 1000);
+      const hasPartialFailures = (batch.failedStreams?.length ?? 0) > 0;
       const doneStatus: SyncStatusInfo = {
-        lastSyncAt: Math.floor(Date.now() / 1000),
+        lastSyncAt: hasPartialFailures ? (prevStatus.lastSyncAt ?? null) : nowDone,
         lastSyncStatus: 'ok',
         lastSyncError: null,
         lastAttemptAt: attemptAt,

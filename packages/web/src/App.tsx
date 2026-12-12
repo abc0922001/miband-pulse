@@ -152,6 +152,10 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    document.documentElement.lang = lang === 'zh-TW' ? 'zh-Hant' : 'en';
+  }, [lang]);
+
+  useEffect(() => {
     applyTheme(theme, false);
     return subscribeSystemTheme(setTheme);
   }, []);
@@ -331,13 +335,26 @@ export function App() {
 
   useEffect(() => {
     if (!switcherOpen) return;
-    function onDocClick(e: MouseEvent) {
+    function onDocPointerDown(e: Event) {
       if (switcherRef.current && !switcherRef.current.contains(e.target as Node)) {
         setSwitcherOpen(false);
       }
     }
-    document.addEventListener('mousedown', onDocClick);
-    return () => document.removeEventListener('mousedown', onDocClick);
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') setSwitcherOpen(false);
+    }
+    function onNativeBack(e: Event) {
+      e.preventDefault();
+      setSwitcherOpen(false);
+    }
+    document.addEventListener('pointerdown', onDocPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('miband-pulse:back', onNativeBack);
+    return () => {
+      document.removeEventListener('pointerdown', onDocPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('miband-pulse:back', onNativeBack);
+    };
   }, [switcherOpen]);
 
   // Boot: probe same-origin backend and verify saved token if auth is enabled
@@ -429,6 +446,7 @@ export function App() {
           ? await api.getDay(dateOverride, controller?.signal)
           : await api.getToday(controller?.signal);
         if (reqId !== dashReqIdRef.current) return;
+        setActionError(null);
         dayCacheRef.current.set(data.date, data);
         if (!dateOverride) {
           dayCacheRef.current.set('__today__', data);
@@ -458,7 +476,17 @@ export function App() {
         if (reqId !== dashReqIdRef.current || isAbortError(err)) return;
         if (err instanceof ApiAuthError) {
           handleSessionExpired();
+          return;
         }
+        // Roll back date header if navigation failed so header never disagrees with displayed data.
+        if (dateOverride && dayDataRef.current?.date) {
+          setSelectedDate(dayDataRef.current.date);
+        }
+        setActionError(
+          err instanceof Error && err.message
+            ? err.message
+            : copy[langRef.current].serverUnreachableError,
+        );
       } finally {
         if (reqId === dashReqIdRef.current) {
           setLoading(false);
@@ -495,7 +523,13 @@ export function App() {
         if (reqId !== trendsReqIdRef.current || isAbortError(err)) return;
         if (err instanceof ApiAuthError) {
           handleSessionExpired();
+          return;
         }
+        setActionError(
+          err instanceof Error && err.message
+            ? err.message
+            : copy[langRef.current].serverUnreachableError,
+        );
       } finally {
         if (reqId === trendsReqIdRef.current) {
           setTrendsLoading(false);
@@ -532,21 +566,35 @@ export function App() {
 
   useEffect(() => {
     if (!api) return;
+    let active = true;
     initialDashLoadedRef.current = false;
     void loadDashboard(undefined, { bypassCache: true }).finally(() => {
+      if (!active) return;
       initialDashLoadedRef.current = true;
       // Defer Trends load off the critical Today render path so Today paints first
       void loadTrends(trendDaysRef.current);
     });
     void refreshFamilyMeta();
+    return () => {
+      active = false;
+      dashAbortRef.current?.abort();
+      trendsAbortRef.current?.abort();
+    };
   }, [api, loadDashboard, loadTrends, refreshFamilyMeta]);
 
   useEffect(() => {
     if (!api) return;
-    if (tab === 'trends' || initialDashLoadedRef.current) {
+    if (initialDashLoadedRef.current) {
       void loadTrends(trendDays);
     }
-  }, [api, loadTrends, trendDays, tab]);
+  }, [api, loadTrends, trendDays]);
+
+  useEffect(() => {
+    if (!api || tab !== 'trends') return;
+    if (!trendsCacheRef.current.has(trendDays)) {
+      void loadTrends(trendDays);
+    }
+  }, [api, loadTrends, tab, trendDays]);
 
   // Refresh dashboard & live sync indicator when standalone mobile sync starts or completes
   useEffect(() => {
@@ -614,7 +662,7 @@ export function App() {
     let active = true;
     let timerId: number | null = null;
     let controller: AbortController | null = null;
-    const initialLastSyncAt = dayDataRef.current?.syncStatus?.lastSyncAt ?? null;
+    let lastSeenSyncAt = dayDataRef.current?.syncStatus?.lastSyncAt ?? null;
 
     const scheduleNext = () => {
       if (!active) return;
@@ -635,7 +683,11 @@ export function App() {
           if (!active) return;
           const stillSyncing =
             Boolean(status.syncing) || status.syncStatus?.lastSyncStatus === 'syncing';
-          const progressed = status.syncStatus?.lastSyncAt !== initialLastSyncAt;
+          const nextSyncAt = status.syncStatus?.lastSyncAt ?? null;
+          const progressed = nextSyncAt !== lastSeenSyncAt;
+          if (progressed) {
+            lastSeenSyncAt = nextSyncAt;
+          }
           if (!stillSyncing || progressed) {
             invalidateCaches();
             const curSelected = selectedDateRef.current;
@@ -649,8 +701,13 @@ export function App() {
             scheduleNext();
           }
         })
-        .catch(() => {
-          if (active) scheduleNext();
+        .catch((err) => {
+          if (!active || isAbortError(err)) return;
+          if (err instanceof ApiAuthError) {
+            handleSessionExpired();
+            return;
+          }
+          scheduleNext();
         });
     };
 
@@ -669,7 +726,7 @@ export function App() {
       controller?.abort();
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [shouldPollServerSync, api, invalidateCaches, loadDashboard, loadTrends]);
+  }, [shouldPollServerSync, api, handleSessionExpired, invalidateCaches, loadDashboard, loadTrends]);
 
   // Handle native hardware back button (Android): return to Today tab before exiting
   useEffect(() => {
@@ -988,6 +1045,8 @@ export function App() {
                     }
                   }}
                   aria-label={t.switchMemberLabel}
+                  aria-haspopup={!session.authRequired && familyUsers.length > 1 ? 'menu' : undefined}
+                  aria-expanded={!session.authRequired && familyUsers.length > 1 ? switcherOpen : undefined}
                   className="flex h-8 items-center gap-1 rounded-lg border border-zinc-200 bg-white px-1.5 text-[11px] font-medium text-zinc-700 shadow-xs hover:bg-zinc-100 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-200 dark:shadow-none dark:hover:bg-zinc-800 sm:px-2"
                 >
                   <User className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />

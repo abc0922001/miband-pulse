@@ -25,21 +25,62 @@ const SPLIT_NIGHT_MAX_GAP_SEC = 3 * 3600;
 export function dedupeStoredSleepRows(sessions: StoredSleepRow[]): StoredSleepRow[] {
   if (sessions.length <= 1) return [...sessions];
   const sorted = [...sessions].sort((a, b) => a.startTime - b.startTime);
-  const clusters: StoredSleepRow[][] = [];
 
-  for (const row of sorted) {
+  const overlapsRow = (a: StoredSleepRow, b: StoredSleepRow): boolean => {
+    const overlapSec = Math.min(a.endTime, b.endTime) - Math.max(a.startTime, b.startTime);
+    if (overlapSec <= 0) return false;
+    const minSpan = Math.max(1, Math.min(a.endTime - a.startTime, b.endTime - b.startTime));
+    return overlapSec / minSpan >= 0.5 || Math.abs(a.startTime - b.startTime) <= 300;
+  };
+
+  const donateSignals = (target: StoredSleepRow, donor: StoredSleepRow): void => {
+    if (target.avgHrvMs == null && donor.avgHrvMs != null) target.avgHrvMs = donor.avgHrvMs;
+    if (target.minHrvMs == null && donor.minHrvMs != null) target.minHrvMs = donor.minHrvMs;
+    if (target.maxHrvMs == null && donor.maxHrvMs != null) target.maxHrvMs = donor.maxHrvMs;
+    if (target.hrvAnalysisTimeSec == null && donor.hrvAnalysisTimeSec != null) {
+      target.hrvAnalysisTimeSec = donor.hrvAnalysisTimeSec;
+    }
+    if (target.avgHr == null && donor.avgHr != null) target.avgHr = donor.avgHr;
+  };
+
+  // Suppress spanning summaries that bridge >= 2 disjoint shorter segments covering >= 50% of their span.
+  const spanningIdx = new Set<number>();
+  for (let i = 0; i < sorted.length; i++) {
+    const s = sorted[i];
+    const sSpan = Math.max(1, s.endTime - s.startTime);
+    const covered = sorted.filter(
+      (other, idx) =>
+        idx !== i &&
+        other.endTime - other.startTime < sSpan &&
+        Math.min(s.endTime, other.endTime) - Math.max(s.startTime, other.startTime) > 0,
+    );
+    if (covered.length < 2) continue;
+    const disjoint: StoredSleepRow[] = [];
+    for (const seg of covered) {
+      if (!disjoint.some((d) => overlapsRow(d, seg))) {
+        disjoint.push(seg);
+      }
+    }
+    if (disjoint.length < 2) continue;
+    let coveredSec = 0;
+    for (const seg of disjoint) {
+      coveredSec += Math.max(
+        0,
+        Math.min(s.endTime, seg.endTime) - Math.max(s.startTime, seg.startTime),
+      );
+    }
+    if (coveredSec / sSpan >= 0.5) {
+      spanningIdx.add(i);
+    }
+  }
+
+  const clusters: StoredSleepRow[][] = [];
+  for (let i = 0; i < sorted.length; i++) {
+    if (spanningIdx.has(i)) continue;
+    const row = sorted[i];
     let matched: StoredSleepRow[] | null = null;
     for (const cluster of clusters) {
-      const overlaps = cluster.some((other) => {
-        const overlapSec = Math.min(row.endTime, other.endTime) - Math.max(row.startTime, other.startTime);
-        if (overlapSec <= 0) return false;
-        const minSpan = Math.max(
-          1,
-          Math.min(row.endTime - row.startTime, other.endTime - other.startTime),
-        );
-        return overlapSec / minSpan >= 0.5 || Math.abs(row.startTime - other.startTime) <= 300;
-      });
-      if (overlaps) {
+      if (cluster.some((other) => overlapsRow(row, other))) {
         matched = cluster;
         break;
       }
@@ -48,48 +89,60 @@ export function dedupeStoredSleepRows(sessions: StoredSleepRow[]): StoredSleepRo
     else clusters.push([row]);
   }
 
-  return clusters
-    .map((cluster) => {
-      if (cluster.length === 1) return cluster[0];
-      const ranked = [...cluster].sort((a, b) => {
-        const aHasHrv = a.avgHrvMs != null ? 1 : 0;
-        const bHasHrv = b.avgHrvMs != null ? 1 : 0;
-        if (aHasHrv !== bHasHrv) return bHasHrv - aHasHrv;
-        const aHasStages = a.deepMin + a.lightMin + a.remMin > 0 || a.stages.length > 0 ? 1 : 0;
-        const bHasStages = b.deepMin + b.lightMin + b.remMin > 0 || b.stages.length > 0 ? 1 : 0;
-        if (aHasStages !== bHasStages) return bHasStages - aHasStages;
-        return b.durationMin - a.durationMin;
-      });
-      const primary = { ...ranked[0] };
-      for (let i = 1; i < ranked.length; i++) {
-        const donor = ranked[i];
-        if (primary.avgHrvMs == null && donor.avgHrvMs != null) primary.avgHrvMs = donor.avgHrvMs;
-        if (primary.minHrvMs == null && donor.minHrvMs != null) primary.minHrvMs = donor.minHrvMs;
-        if (primary.maxHrvMs == null && donor.maxHrvMs != null) primary.maxHrvMs = donor.maxHrvMs;
-        if (primary.avgHr == null && donor.avgHr != null) primary.avgHr = donor.avgHr;
-        if (
-          primary.deepMin + primary.lightMin + primary.remMin === 0 &&
-          donor.deepMin + donor.lightMin + donor.remMin > 0
-        ) {
-          primary.deepMin = donor.deepMin;
-          primary.lightMin = donor.lightMin;
-          primary.remMin = donor.remMin;
-          primary.awakeMin = donor.awakeMin;
-          if (donor.efficiency > 0) primary.efficiency = donor.efficiency;
-          if (donor.durationMin > primary.durationMin) {
-            primary.durationMin = donor.durationMin;
-            primary.startTime = Math.min(primary.startTime, donor.startTime);
-            if (donor.endTime > primary.endTime) {
-              primary.endTime = donor.endTime;
-              primary.date = donor.date;
-            }
+  const merged = clusters.map((cluster) => {
+    if (cluster.length === 1) return { ...cluster[0] };
+    const ranked = [...cluster].sort((a, b) => {
+      const aHasStages = a.deepMin + a.lightMin + a.remMin > 0 || a.stages.length > 0 ? 1 : 0;
+      const bHasStages = b.deepMin + b.lightMin + b.remMin > 0 || b.stages.length > 0 ? 1 : 0;
+      if (aHasStages !== bHasStages) return bHasStages - aHasStages;
+      const maxDur = Math.max(a.durationMin, b.durationMin, 1);
+      const durDiffRatio = Math.abs(a.durationMin - b.durationMin) / maxDur;
+      if (durDiffRatio > 0.15) return b.durationMin - a.durationMin;
+      const aDetailed = a.stages.length > 0 ? 1 : 0;
+      const bDetailed = b.stages.length > 0 ? 1 : 0;
+      if (aDetailed !== bDetailed) return bDetailed - aDetailed;
+      const aHasHrv = a.avgHrvMs != null ? 1 : 0;
+      const bHasHrv = b.avgHrvMs != null ? 1 : 0;
+      if (aHasHrv !== bHasHrv) return bHasHrv - aHasHrv;
+      return b.durationMin - a.durationMin;
+    });
+    const primary = { ...ranked[0] };
+    for (let i = 1; i < ranked.length; i++) {
+      const donor = ranked[i];
+      donateSignals(primary, donor);
+      if (
+        primary.deepMin + primary.lightMin + primary.remMin === 0 &&
+        donor.deepMin + donor.lightMin + donor.remMin > 0
+      ) {
+        primary.deepMin = donor.deepMin;
+        primary.lightMin = donor.lightMin;
+        primary.remMin = donor.remMin;
+        primary.awakeMin = donor.awakeMin;
+        if (donor.efficiency > 0) primary.efficiency = donor.efficiency;
+        if (donor.durationMin > primary.durationMin) {
+          primary.durationMin = donor.durationMin;
+          primary.startTime = Math.min(primary.startTime, donor.startTime);
+          if (donor.endTime > primary.endTime) {
+            primary.endTime = donor.endTime;
+            primary.date = donor.date;
           }
         }
-        if (primary.stages.length === 0 && donor.stages.length > 0) primary.stages = donor.stages;
       }
-      return primary;
-    })
-    .sort((a, b) => a.startTime - b.startTime);
+      if (primary.stages.length === 0 && donor.stages.length > 0) primary.stages = donor.stages;
+    }
+    return primary;
+  });
+
+  for (const idx of spanningIdx) {
+    const donor = sorted[idx];
+    for (const seg of merged) {
+      if (Math.min(seg.endTime, donor.endTime) - Math.max(seg.startTime, donor.startTime) > 0) {
+        donateSignals(seg, donor);
+      }
+    }
+  }
+
+  return merged.sort((a, b) => a.startTime - b.startTime);
 }
 
 /**

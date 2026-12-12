@@ -169,6 +169,7 @@ export interface ParsedSyncBatch {
   calories: CaloriesRecord[];
   workouts: WorkoutRecord[];
   deviceModel?: string | null;
+  failedStreams?: Array<{ name: string; error: string }>;
 }
 
 export interface PulseDataReader {

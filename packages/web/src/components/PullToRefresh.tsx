@@ -56,8 +56,16 @@ export function PullToRefresh({
     const indicatorEl = indicatorRef.current;
     const transition = animate ? 'transform 200ms ease-out, opacity 200ms ease-out' : 'none';
     if (contentEl) {
+      contentEl.style.willChange = offsetPx > 0 || animate ? 'transform' : 'auto';
       contentEl.style.transition = animate ? 'transform 200ms ease-out' : 'none';
       contentEl.style.transform = offsetPx > 0 ? `translate3d(0, ${offsetPx}px, 0)` : '';
+      if (offsetPx <= 0 && animate) {
+        window.setTimeout(() => {
+          if (contentRef.current && !contentRef.current.style.transform) {
+            contentRef.current.style.willChange = 'auto';
+          }
+        }, 220);
+      }
     }
     if (indicatorEl) {
       const opacity = offsetPx <= 0 ? 0 : Math.min(1, offsetPx / 34);
@@ -230,7 +238,7 @@ export function PullToRefresh({
           </span>
         </div>
       </div>
-      <div ref={contentRef} className="will-change-transform">
+      <div ref={contentRef}>
         {children}
       </div>
     </div>

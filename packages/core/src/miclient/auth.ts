@@ -254,8 +254,7 @@ async function fetchWithJar(
 function extractRegionFromUrl(url: string): string | null {
   try {
     const u = new URL(url);
-    const pUr = u.searchParams.get('p_ur');
-    if (pUr) return pUr;
+    // Prefer actual datacenter (`p_idc`) over registration country (`p_ur`).
     const pIdc = u.searchParams.get('p_idc');
     if (pIdc) {
       const lower = pIdc.toLowerCase();
@@ -266,6 +265,8 @@ function extractRegionFromUrl(url: string): string | null {
       if (lower.includes('india')) return 'i2';
       if (/\bus\b|united\s*states|america|oregon/.test(lower)) return 'us';
     }
+    const pUr = u.searchParams.get('p_ur');
+    if (pUr) return pUr;
     const host = u.hostname.toLowerCase();
     if (host === 'hlth.io.mi.com') return 'cn';
     const match = host.match(/^([a-z0-9]+)\.hlth\.io\.mi\.com$/);
@@ -342,7 +343,7 @@ interface PendingSession {
   jar: SimpleCookieJar;
   transport: MiHttpTransport;
   email: string;
-  password: string;
+  passwordHash: string;
   deviceId: string;
   meta: { sign: string; qs: string; callback: string };
   userId?: string;
@@ -355,12 +356,18 @@ interface PendingSession {
   createdAt: number;
 }
 
+const MAX_PENDING_SESSIONS = 256;
 const pendingSessions = new Map<string, PendingSession>();
 
 function prunePendingSessions(): void {
   const cutoff = Date.now() - 15 * 60 * 1000;
   for (const [id, session] of pendingSessions.entries()) {
     if (session.createdAt < cutoff) pendingSessions.delete(id);
+  }
+  while (pendingSessions.size >= MAX_PENDING_SESSIONS) {
+    const oldestKey = pendingSessions.keys().next().value;
+    if (!oldestKey) break;
+    pendingSessions.delete(oldestKey);
   }
 }
 
@@ -645,8 +652,7 @@ export async function verifyEmailOtp(
         session.deviceId,
       );
       if (Number(step2Obj.code ?? -1) === 0 && step2Obj.location && step2Obj.ssecurity) {
-        pendingSessions.delete(challengeId);
-        return exchangeAuthObject(
+        const creds = await exchangeAuthObject(
           transport,
           session.jar,
           step2Res,
@@ -655,6 +661,8 @@ export async function verifyEmailOtp(
           '',
           step2Raw,
         );
+        pendingSessions.delete(challengeId);
+        return creds;
       }
     } catch {
       // fall through
@@ -672,8 +680,9 @@ export async function verifyEmailOtp(
   const slObj = parsePassportJson(slRes, 'post-OTP serviceLogin');
 
   if (Number(slObj.code ?? -1) === 0 && slObj.location && slObj.ssecurity) {
+    const creds = await exchangeAuthObject(transport, session.jar, slRes, slObj, session.deviceId, '', slRaw);
     pendingSessions.delete(challengeId);
-    return exchangeAuthObject(transport, session.jar, slRes, slObj, session.deviceId, '', slRaw);
+    return creds;
   }
 
   // Attempt 3: Re-authenticate via /pass/serviceLoginAuth2 using fresh triplet from slObj
@@ -684,7 +693,7 @@ export async function verifyEmailOtp(
   };
   const authForm = new URLSearchParams({
     sid: DEFAULT_SID,
-    hash: md5HexUpper(session.password),
+    hash: session.passwordHash,
     callback: freshMeta.callback,
     qs: freshMeta.qs,
     user: session.email,
@@ -703,16 +712,16 @@ export async function verifyEmailOtp(
   const authCode = Number(authObj.code ?? -1);
 
   if (authCode === 0 && authObj.location && authObj.ssecurity) {
+    const creds = await exchangeAuthObject(transport, session.jar, authRes, authObj, session.deviceId, '', authRaw);
     pendingSessions.delete(challengeId);
-    return exchangeAuthObject(transport, session.jar, authRes, authObj, session.deviceId, '', authRaw);
+    return creds;
   }
 
   // Attempt 4: If a valid passToken cookie is present, refresh directly
   const passToken = session.jar.find('passToken');
   const userId = inlineUserId || session.jar.find('userId') || session.userId || '';
   if (passToken && userId) {
-    pendingSessions.delete(challengeId);
-    return refreshSession(
+    const creds = await refreshSession(
       {
         userId,
         ssecurity: '',
@@ -723,6 +732,8 @@ export async function verifyEmailOtp(
       },
       transport,
     );
+    pendingSessions.delete(challengeId);
+    return creds;
   }
 
   pendingSessions.delete(challengeId);
@@ -747,7 +758,7 @@ export async function loginWithPassword(
   let deviceId: string;
   let meta: { sign: string; qs: string; callback: string };
   let effectiveEmail = email.trim();
-  let effectivePassword = password;
+  let effectivePasswordHash = md5HexUpper(password);
   let activeTransport: MiHttpTransport = transport ?? fetchHttpTransport;
 
   if (captcha) {
@@ -759,7 +770,7 @@ export async function loginWithPassword(
     deviceId = prev.deviceId;
     meta = prev.meta;
     effectiveEmail = prev.email;
-    effectivePassword = prev.password;
+    effectivePasswordHash = prev.passwordHash;
     activeTransport = transport ?? prev.transport ?? fetchHttpTransport;
     if (prev.captchaIck) {
       jar.set('ick', prev.captchaIck, '.xiaomi.com');
@@ -773,7 +784,7 @@ export async function loginWithPassword(
 
   const form = new URLSearchParams({
     sid: DEFAULT_SID,
-    hash: md5HexUpper(effectivePassword),
+    hash: effectivePasswordHash,
     callback: meta.callback,
     qs: meta.qs,
     user: effectiveEmail,
@@ -815,11 +826,12 @@ export async function loginWithPassword(
     const imgBytes = imgRes.bytes ?? new Uint8Array(0);
     const captchaIck = getHeader(imgRes, 'ick') ?? jar.find('ick');
     const challengeId = generateDeviceId();
+    prunePendingSessions();
     pendingSessions.set(challengeId, {
       jar,
       transport: activeTransport,
       email: effectiveEmail,
-      password: effectivePassword,
+      passwordHash: effectivePasswordHash,
       deviceId,
       meta,
       captchaIck,
@@ -839,11 +851,12 @@ export async function loginWithPassword(
   // 2FA / Email OTP verification required
   if (obj.notificationUrl) {
     const challengeId = generateDeviceId();
+    prunePendingSessions();
     const pending: PendingSession = {
       jar,
       transport: activeTransport,
       email: effectiveEmail,
-      password: effectivePassword,
+      passwordHash: effectivePasswordHash,
       deviceId,
       meta,
       userId: obj.userId ? String(obj.userId) : undefined,

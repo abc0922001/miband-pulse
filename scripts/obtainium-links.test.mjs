@@ -84,17 +84,19 @@ describe('Obtainium & AltStore distribution links across landing page and README
     expect(nightlyApkRe.test('miband-pulse-0.2.2-android.apk')).toBe(false);
   });
 
-  it('keeps Nightly Obtainium links in README.md and README.zh-TW.md identical to site/index.html', () => {
-    const siteNightlyLink = (siteHtml.match(OBTAINIUM_REDIRECT_RE) ?? []).find(
+  it('keeps Stable and Nightly Obtainium links in README.md and README.zh-TW.md identical to site/index.html', () => {
+    const siteLinks = siteHtml.match(OBTAINIUM_REDIRECT_RE) ?? [];
+    const siteStableLink = siteLinks.find(
+      (u) => decodeObtainiumRedirect(u).settings.includePrereleases === false,
+    );
+    const siteNightlyLink = siteLinks.find(
       (u) => decodeObtainiumRedirect(u).settings.includePrereleases === true,
     );
     const enLinks = readmeEn.match(OBTAINIUM_REDIRECT_RE) ?? [];
     const zhLinks = readmeZh.match(OBTAINIUM_REDIRECT_RE) ?? [];
 
-    expect(enLinks).toHaveLength(1);
-    expect(zhLinks).toHaveLength(1);
-    expect(enLinks[0]).toBe(siteNightlyLink);
-    expect(zhLinks[0]).toBe(siteNightlyLink);
+    expect(enLinks).toEqual([siteStableLink, siteNightlyLink]);
+    expect(zhLinks).toEqual([siteStableLink, siteNightlyLink]);
   });
 
   it('points all Stable and Nightly AltStore links to GitHub Pages HTTPS JSON endpoints (no 302 octet-stream)', () => {

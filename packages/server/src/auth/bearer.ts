@@ -1,6 +1,12 @@
 import crypto from 'node:crypto';
 import { DEFAULT_USER_ID, PulseDatabase, StoredUserRow, UserRole } from '../storage/db.js';
-import { dummyPasswordVerify, passwordRevision, verifyPasswordHash } from './password.js';
+import {
+  dummyPasswordVerify,
+  dummyPasswordVerifyAsync,
+  passwordRevision,
+  verifyPasswordHash,
+  verifyPasswordHashAsync,
+} from './password.js';
 
 export interface AuthManagerOptions {
   password: string;
@@ -40,6 +46,7 @@ export class BearerAuthManager {
   private readonly sessionTtlSec: number;
   private readonly db?: PulseDatabase;
   private readonly loginAttempts = new Map<string, { count: number; resetAt: number }>();
+  private readonly bearerAttempts = new Map<string, { count: number; resetAt: number }>();
 
   constructor(options: AuthManagerOptions) {
     this.password = options.password;
@@ -73,50 +80,84 @@ export class BearerAuthManager {
     return Boolean(user.passwordHash) || (user.id === DEFAULT_USER_ID && this.password.length > 0);
   }
 
-  private pruneRateLimitMap(now: number): void {
-    for (const [k, entry] of this.loginAttempts.entries()) {
+  private pruneRateLimitMap(
+    map: Map<string, { count: number; resetAt: number }>,
+    now: number,
+  ): void {
+    for (const [k, entry] of map.entries()) {
       if (entry.resetAt <= now) {
-        this.loginAttempts.delete(k);
+        map.delete(k);
       }
     }
-    while (this.loginAttempts.size >= MAX_RATE_LIMIT_ENTRIES) {
-      const oldest = this.loginAttempts.keys().next().value;
+    while (map.size >= MAX_RATE_LIMIT_ENTRIES) {
+      const oldest = map.keys().next().value;
       if (oldest === undefined) break;
-      this.loginAttempts.delete(oldest);
+      map.delete(oldest);
     }
   }
 
-  checkRateLimit(clientKey: string): { allowed: boolean; retryAfterSec: number } {
+  private checkBucket(
+    map: Map<string, { count: number; resetAt: number }>,
+    clientKey: string,
+    maxAttempts: number,
+  ): { allowed: boolean; retryAfterSec: number } {
     const now = Date.now();
-    const entry = this.loginAttempts.get(clientKey);
+    const entry = map.get(clientKey);
     if (!entry) {
       return { allowed: true, retryAfterSec: 0 };
     }
     if (entry.resetAt <= now) {
-      this.loginAttempts.delete(clientKey);
+      map.delete(clientKey);
       return { allowed: true, retryAfterSec: 0 };
     }
-    if (entry.count >= 10) {
+    if (entry.count >= maxAttempts) {
       return { allowed: false, retryAfterSec: Math.ceil((entry.resetAt - now) / 1000) };
     }
     return { allowed: true, retryAfterSec: 0 };
   }
 
-  recordFailedAttempt(clientKey: string): void {
+  private recordBucketFailure(
+    map: Map<string, { count: number; resetAt: number }>,
+    clientKey: string,
+  ): void {
     const now = Date.now();
-    const entry = this.loginAttempts.get(clientKey);
+    const entry = map.get(clientKey);
     if (!entry || entry.resetAt <= now) {
-      if (this.loginAttempts.size >= MAX_RATE_LIMIT_ENTRIES) {
-        this.pruneRateLimitMap(now);
+      if (map.size >= MAX_RATE_LIMIT_ENTRIES) {
+        this.pruneRateLimitMap(map, now);
       }
-      this.loginAttempts.set(clientKey, { count: 1, resetAt: now + 15 * 60 * 1000 });
+      map.set(clientKey, { count: 1, resetAt: now + 15 * 60 * 1000 });
     } else {
       entry.count += 1;
     }
   }
 
+  checkRateLimit(clientKey: string): { allowed: boolean; retryAfterSec: number } {
+    return this.checkBucket(this.loginAttempts, clientKey, 10);
+  }
+
+  recordFailedAttempt(clientKey: string): void {
+    this.recordBucketFailure(this.loginAttempts, clientKey);
+  }
+
   clearAttempts(clientKey: string): void {
     this.loginAttempts.delete(clientKey);
+  }
+
+  /**
+   * Separate rate-limit bucket for invalid Bearer tokens on `/api/*` so parallel
+   * requests with a stale/expired token never lock users out of `POST /api/auth/login`.
+   */
+  checkBearerRateLimit(clientKey: string): { allowed: boolean; retryAfterSec: number } {
+    return this.checkBucket(this.bearerAttempts, clientKey, 30);
+  }
+
+  recordFailedBearerAttempt(clientKey: string): void {
+    this.recordBucketFailure(this.bearerAttempts, clientKey);
+  }
+
+  clearBearerAttempts(clientKey: string): void {
+    this.bearerAttempts.delete(clientKey);
   }
 
   verifyPassword(candidate: string): boolean {
@@ -131,6 +172,66 @@ export class BearerAuthManager {
       return safeEqual(candidate, this.password);
     }
     return true;
+  }
+
+  async verifyCurrentPasswordForUserAsync(user: StoredUserRow, candidate: string): Promise<boolean> {
+    if (user.passwordHash) {
+      return verifyPasswordHashAsync(candidate, user.passwordHash);
+    }
+    if (user.id === DEFAULT_USER_ID && this.password) {
+      return safeEqual(candidate, this.password);
+    }
+    return true;
+  }
+
+  async authenticateUserAsync(
+    username: string | undefined,
+    password: string,
+  ): Promise<StoredUserRow | null> {
+    const fallbackAdmin: StoredUserRow = {
+      id: DEFAULT_USER_ID,
+      username: 'admin',
+      displayName: 'Admin',
+      role: 'admin',
+      createdAt: 0,
+      hasPassword: Boolean(this.password),
+      passwordHash: null,
+    };
+
+    const trimmedUser = username?.trim();
+    if (trimmedUser) {
+      const user =
+        this.db?.getUserByUsername(trimmedUser) ??
+        (trimmedUser.toLowerCase() === 'admin' && !this.db ? fallbackAdmin : null);
+      if (!user) {
+        await dummyPasswordVerifyAsync(password);
+        return null;
+      }
+      if (user.passwordHash) {
+        return (await verifyPasswordHashAsync(password, user.passwordHash)) ? user : null;
+      }
+      if (user.id === DEFAULT_USER_ID && this.password) {
+        if (safeEqual(password, this.password)) return user;
+        await dummyPasswordVerifyAsync(password);
+        return null;
+      }
+      await dummyPasswordVerifyAsync(password);
+      return null;
+    }
+
+    const def = this.db ? this.db.getUserById(DEFAULT_USER_ID) : fallbackAdmin;
+    if (!def) {
+      await dummyPasswordVerifyAsync(password);
+      return null;
+    }
+    if (def.passwordHash) {
+      return (await verifyPasswordHashAsync(password, def.passwordHash)) ? def : null;
+    }
+    if (this.password && safeEqual(password, this.password)) {
+      return def;
+    }
+    await dummyPasswordVerifyAsync(password);
+    return null;
   }
 
   authenticateUser(username: string | undefined, password: string): StoredUserRow | null {

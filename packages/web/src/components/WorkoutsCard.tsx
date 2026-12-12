@@ -139,7 +139,8 @@ export const WorkoutsCard = memo(function WorkoutsCard({
         </h3>
         {!compact && days != null && (
           <span className="rounded-full bg-zinc-100 px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
-            {days}D · {workouts.length} {t.workoutCountUnit}
+            {days}D · {workouts.length}{' '}
+            {lang === 'en' && workouts.length === 1 ? 'workout' : t.workoutCountUnit}
           </span>
         )}
       </div>

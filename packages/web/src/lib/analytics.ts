@@ -22,6 +22,25 @@ export const UMAMI_HOSTNAME = readEnvString('VITE_UMAMI_HOSTNAME') ?? 'chiehmin.
 
 const PRIMARY_REQUEST_TIMEOUT_MS = 3500;
 const FALLBACK_REQUEST_TIMEOUT_MS = 5000;
+const SERVER_CLAIM_TIMEOUT_MS = 5000;
+const SESSION_FALLBACK_TTL_MS = 20 * 60 * 1000;
+
+let sessionPreferFallbackUntilMs = 0;
+
+/** Test helper to clear the in-memory session fallback TTL between isolated unit tests. */
+export function resetAnalyticsFallbackCacheForTests(): void {
+  sessionPreferFallbackUntilMs = 0;
+}
+
+/**
+ * Normalizes an app version for Umami reporting by stripping leading `v` and `+build` metadata
+ * (e.g. `0.2.2-nightly+91.ce72315` -> `0.2.2-nightly`, `0.2.2` -> `0.2.2`) so all Nightly builds
+ * on the same base version aggregate cleanly under one row while Settings still shows the full SHA.
+ */
+export function normalizeAnalyticsVersion(raw: string): string {
+  const cleaned = raw.trim().replace(/^[vV]/, '').split('+')[0].trim();
+  return cleaned || '0.0.0';
+}
 
 const OPT_OUT_KEY = 'miband_pulse_analytics_opt_out_v1';
 /** Written by pre-UUID builds; its presence means this device is an upgrade, not a new install. */
@@ -31,9 +50,11 @@ const FIRST_SEEN_KEY = 'miband_pulse_install_first_seen_v1';
 const INSTALL_SENT_KEY = 'miband_pulse_analytics_install_v1';
 const LAST_DAILY_KEY = 'miband_pulse_analytics_daily_v1';
 const LAST_MONTHLY_KEY = 'miband_pulse_analytics_monthly_v1';
+const LAST_VERSION_KEY = 'miband_pulse_analytics_version_v1';
 const SERVER_INSTANCE_KEY = 'miband_pulse_analytics_instance_v1';
 const SERVER_CLAIMED_DAY_KEY = 'miband_pulse_analytics_server_day_v1';
 const SERVER_CLAIMED_MONTH_KEY = 'miband_pulse_analytics_server_month_v1';
+const SERVER_VERSION_KEY = 'miband_pulse_analytics_server_version_v1';
 const SYNC_ERROR_KEY = 'miband_pulse_analytics_sync_error_v1';
 
 function readStorage(key: string): string | null {
@@ -262,6 +283,7 @@ function basePayload(
 class UmamiSender {
   private cacheToken: string | undefined;
   private preferFallback = false;
+  private readonly useSessionFallback: boolean;
   private readonly endpoint: string;
   private readonly fallbackEndpoint: string | null;
   private readonly websiteId: string;
@@ -279,42 +301,44 @@ class UmamiSender {
         : target?.endpoint
           ? null
           : UMAMI_FALLBACK_ENDPOINT;
+    this.useSessionFallback = !target?.endpoint && Boolean(this.fallbackEndpoint);
+    if (this.useSessionFallback && Date.now() < sessionPreferFallbackUntilMs) {
+      this.preferFallback = true;
+    }
     this.websiteId = target?.websiteId ?? base.website;
     this.hostname = target?.hostname ?? base.hostname;
   }
 
-  private async postOnce(
+  private async postAndParse(
     url: string,
     headers: Record<string, string>,
     body: string,
     timeoutMs: number,
-  ): Promise<Response> {
+  ): Promise<{ ok: boolean; status: number }> {
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
     try {
-      return await callFetch(this.fetchFn, url, {
+      const res = await callFetch(this.fetchFn, url, {
         method: 'POST',
-        keepalive: true,
         credentials: 'omit',
         headers,
         body,
         ...(controller ? { signal: controller.signal } : {}),
       });
+      if (!res.ok) {
+        return { ok: false, status: res.status };
+      }
+      try {
+        const parsed = (await res.json()) as { cache?: string; disabled?: boolean };
+        if (parsed?.disabled) return { ok: false, status: res.status };
+        if (typeof parsed?.cache === 'string') this.cacheToken = parsed.cache;
+      } catch {
+        // ignore non-JSON body
+      }
+      return { ok: true, status: res.status };
     } finally {
       if (timer !== null) clearTimeout(timer);
     }
-  }
-
-  private async parseResponse(res: Response): Promise<boolean> {
-    if (!res.ok) return false;
-    try {
-      const parsed = (await res.json()) as { cache?: string; disabled?: boolean };
-      if (parsed?.disabled) return false;
-      if (typeof parsed?.cache === 'string') this.cacheToken = parsed.cache;
-    } catch {
-      // ignore non-JSON body
-    }
-    return true;
   }
 
   /**
@@ -337,29 +361,28 @@ class UmamiSender {
     );
 
     if (this.preferFallback && canFallback && this.fallbackEndpoint) {
-      const res = await this.postOnce(
+      const res = await this.postAndParse(
         this.fallbackEndpoint,
         headers,
         body,
         FALLBACK_REQUEST_TIMEOUT_MS,
       );
-      return this.parseResponse(res);
+      return res.ok;
     }
 
-    let primaryRes: Response | null = null;
     let primaryErr: unknown = null;
     try {
-      primaryRes = await this.postOnce(
+      const primary = await this.postAndParse(
         this.endpoint,
         headers,
         body,
         PRIMARY_REQUEST_TIMEOUT_MS,
       );
-      if (primaryRes.ok) {
-        return this.parseResponse(primaryRes);
+      if (primary.ok) {
+        return true;
       }
       // Do not retry 4xx client rejections on fallback
-      if (primaryRes.status < 500 || !canFallback) {
+      if (primary.status < 500 || !canFallback) {
         return false;
       }
     } catch (err) {
@@ -370,14 +393,19 @@ class UmamiSender {
     }
 
     if (canFallback && this.fallbackEndpoint) {
-      this.preferFallback = true;
-      const fallbackRes = await this.postOnce(
+      const fallback = await this.postAndParse(
         this.fallbackEndpoint,
         headers,
         body,
         FALLBACK_REQUEST_TIMEOUT_MS,
       );
-      return this.parseResponse(fallbackRes);
+      if (fallback.ok) {
+        this.preferFallback = true;
+        if (this.useSessionFallback) {
+          sessionPreferFallbackUntilMs = Date.now() + SESSION_FALLBACK_TTL_MS;
+        }
+      }
+      return fallback.ok;
     }
 
     if (primaryErr) throw primaryErr;
@@ -557,40 +585,66 @@ export async function collectAnalyticsSnapshot(
   };
 }
 
-export type HeartbeatEvent = 'install' | 'daily_active' | 'monthly_active';
+export type HeartbeatEvent = 'install' | 'app_updated' | 'daily_active' | 'monthly_active';
 
 interface HeartbeatPlan {
   distinctId: string;
   firstSeenMs: number;
-  claims: { install: boolean; daily: boolean; monthly: boolean };
+  claims: { install: boolean; appUpdated: boolean; daily: boolean; monthly: boolean };
+  fromVersion: string | null;
   /** Local claims must be persisted after a successful send; server claims are already stored. */
   persistLocally: boolean;
   periods: { day: string; month: string };
+  serverSupportsVersionAck: boolean;
+}
+
+async function fetchJsonWithTimeout(
+  fetchFn: typeof fetch,
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+): Promise<{ res: Response; json: unknown }> {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  try {
+    const res = await callFetch(fetchFn, url, {
+      ...init,
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+    const json = res.ok ? await res.json().catch(() => null) : null;
+    return { res, json };
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
 }
 
 async function planHeartbeat(
   mode: 'demo' | 'mobile' | 'server',
   token: string | undefined,
   nowMs: number,
+  currentVersion: string,
   fetchFn: typeof fetch,
   force?: boolean,
 ): Promise<HeartbeatPlan> {
-  const periods = localPeriodKeys(nowMs);
+  const localPeriods = localPeriodKeys(nowMs);
 
   if (mode === 'server') {
     const cachedInstance = readStorage(SERVER_INSTANCE_KEY);
     if (
       !force &&
       cachedInstance &&
-      readStorage(SERVER_CLAIMED_DAY_KEY) === periods.day &&
-      readStorage(SERVER_CLAIMED_MONTH_KEY) === periods.month
+      readStorage(SERVER_CLAIMED_DAY_KEY) === localPeriods.day &&
+      readStorage(SERVER_CLAIMED_MONTH_KEY) === localPeriods.month &&
+      readStorage(SERVER_VERSION_KEY) === currentVersion
     ) {
       return {
         distinctId: cachedInstance,
         firstSeenMs: nowMs,
-        claims: { install: false, daily: false, monthly: false },
+        claims: { install: false, appUpdated: false, daily: false, monthly: false },
+        fromVersion: null,
         persistLocally: false,
-        periods,
+        periods: localPeriods,
+        serverSupportsVersionAck: true,
       };
     }
 
@@ -600,27 +654,50 @@ async function planHeartbeat(
     try {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (token) headers.Authorization = `Bearer ${token}`;
-      const res = await callFetch(fetchFn, '/api/telemetry/claim', { method: 'POST', headers });
-      if (res.ok) {
-        const body = (await res.json()) as {
+      const { res, json } = await fetchJsonWithTimeout(
+        fetchFn,
+        '/api/telemetry/claim',
+        { method: 'POST', headers },
+        SERVER_CLAIM_TIMEOUT_MS,
+      );
+      if (res.ok && json && typeof json === 'object') {
+        const body = json as {
           instanceId?: string;
           instanceCreatedAt?: number;
-          claims?: HeartbeatPlan['claims'];
+          periodDay?: string;
+          periodMonth?: string;
+          lastVersion?: string | null;
+          claims?: { install: boolean; daily: boolean; monthly: boolean };
         };
         if (body.instanceId && body.claims) {
+          const serverPeriods = {
+            day: body.periodDay ?? localPeriods.day,
+            month: body.periodMonth ?? localPeriods.month,
+          };
+          const hasServerVersion = 'lastVersion' in body;
+          const prevServerVersion = hasServerVersion ? (body.lastVersion ?? null) : undefined;
+          const appUpdated =
+            !body.claims.install &&
+            hasServerVersion &&
+            prevServerVersion !== currentVersion;
           writeStorage(SERVER_INSTANCE_KEY, body.instanceId);
-          if (!body.claims.install && !body.claims.daily) {
-            writeStorage(SERVER_CLAIMED_DAY_KEY, periods.day);
+          if (!body.claims.install && !appUpdated && !body.claims.daily) {
+            writeStorage(SERVER_CLAIMED_DAY_KEY, serverPeriods.day);
           }
-          if (!body.claims.install && !body.claims.monthly) {
-            writeStorage(SERVER_CLAIMED_MONTH_KEY, periods.month);
+          if (!body.claims.install && !appUpdated && !body.claims.monthly) {
+            writeStorage(SERVER_CLAIMED_MONTH_KEY, serverPeriods.month);
+          }
+          if (!body.claims.install && !appUpdated && hasServerVersion) {
+            writeStorage(SERVER_VERSION_KEY, currentVersion);
           }
           return {
             distinctId: body.instanceId,
             firstSeenMs: Number(body.instanceCreatedAt ?? 0) * 1000 || nowMs,
-            claims: body.claims,
+            claims: { ...body.claims, appUpdated },
+            fromVersion: appUpdated ? (prevServerVersion ?? 'legacy') : null,
             persistLocally: false,
-            periods,
+            periods: serverPeriods,
+            serverSupportsVersionAck: hasServerVersion,
           };
         }
       } else if (res.status === 404 || res.status === 405) {
@@ -635,24 +712,32 @@ async function planHeartbeat(
       return {
         distinctId: readStorage(SERVER_INSTANCE_KEY) ?? '',
         firstSeenMs: nowMs,
-        claims: { install: false, daily: false, monthly: false },
+        claims: { install: false, appUpdated: false, daily: false, monthly: false },
+        fromVersion: null,
         persistLocally: false,
-        periods,
+        periods: localPeriods,
+        serverSupportsVersionAck: false,
       };
     }
   }
 
   const identity = getLocalInstallIdentity(nowMs);
+  const installPending = readStorage(INSTALL_SENT_KEY) === null;
+  const prevVersion = readStorage(LAST_VERSION_KEY);
+  const appUpdated = !installPending && prevVersion !== currentVersion;
   return {
     distinctId: identity.id,
     firstSeenMs: identity.firstSeenMs,
     claims: {
-      install: readStorage(INSTALL_SENT_KEY) === null,
-      daily: readStorage(LAST_DAILY_KEY) !== periods.day,
-      monthly: readStorage(LAST_MONTHLY_KEY) !== periods.month,
+      install: installPending,
+      appUpdated,
+      daily: readStorage(LAST_DAILY_KEY) !== localPeriods.day,
+      monthly: readStorage(LAST_MONTHLY_KEY) !== localPeriods.month,
     },
+    fromVersion: appUpdated ? (prevVersion ?? 'legacy') : null,
     persistLocally: true,
-    periods,
+    periods: localPeriods,
+    serverSupportsVersionAck: false,
   };
 }
 
@@ -716,9 +801,18 @@ async function runHeartbeat(options: Parameters<typeof trackHeartbeat>[0]): Prom
   const sent: HeartbeatEvent[] = [];
 
   try {
-    const plan = await planHeartbeat(ctx.mode, options.token, nowMs, fetchFn, options.force);
+    const rawVersion = options.versionOverride ?? (await getCurrentAppVersion());
+    const version = normalizeAnalyticsVersion(rawVersion);
+    const plan = await planHeartbeat(
+      ctx.mode,
+      options.token,
+      nowMs,
+      version,
+      fetchFn,
+      options.force,
+    );
     const { claims } = plan;
-    if (!claims.install && !claims.daily && !claims.monthly) return [];
+    if (!claims.install && !claims.appUpdated && !claims.daily && !claims.monthly) return [];
 
     let snapshot: HeartbeatSnapshot | null = null;
     if (claims.daily || claims.monthly) {
@@ -732,11 +826,13 @@ async function runHeartbeat(options: Parameters<typeof trackHeartbeat>[0]): Prom
 
     const dailyReady = isDailySnapshotReady(snapshot);
     const shouldSendInstall = claims.install;
+    const shouldSendAppUpdated = claims.appUpdated;
     const shouldSendDaily = claims.daily && dailyReady && snapshot !== null;
     const shouldSendMonthly = claims.monthly && dailyReady;
-    if (!shouldSendInstall && !shouldSendDaily && !shouldSendMonthly) return [];
+    if (!shouldSendInstall && !shouldSendAppUpdated && !shouldSendDaily && !shouldSendMonthly) {
+      return [];
+    }
 
-    const version = options.versionOverride ?? (await getCurrentAppVersion());
     const target: UmamiTargetConfig = {
       endpoint: options.endpointOverride,
       fallbackEndpoint: options.fallbackEndpointOverride,
@@ -753,7 +849,24 @@ async function runHeartbeat(options: Parameters<typeof trackHeartbeat>[0]): Prom
       if (shouldSendInstall) {
         if (await sender.send('install', common)) {
           sent.push('install');
-          if (plan.persistLocally) writeStorage(INSTALL_SENT_KEY, plan.periods.day);
+          if (plan.persistLocally) {
+            writeStorage(INSTALL_SENT_KEY, plan.periods.day);
+            writeStorage(LAST_VERSION_KEY, version);
+          }
+        }
+      }
+
+      if (shouldSendAppUpdated) {
+        if (
+          await sender.send('app_updated', {
+            ...common,
+            from_version: plan.fromVersion ?? 'legacy',
+          })
+        ) {
+          sent.push('app_updated');
+          if (plan.persistLocally) {
+            writeStorage(LAST_VERSION_KEY, version);
+          }
         }
       }
 
@@ -785,19 +898,35 @@ async function runHeartbeat(options: Parameters<typeof trackHeartbeat>[0]): Prom
       if (!plan.persistLocally && sent.length > 0) {
         const headers: Record<string, string> = { 'Content-Type': 'application/json' };
         if (options.token) headers.Authorization = `Bearer ${options.token}`;
-        await callFetch(fetchFn, '/api/telemetry/ack', {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({
-            install: sent.includes('install'),
-            daily: sent.includes('daily_active'),
-            monthly: sent.includes('monthly_active'),
-          }),
-        })
-          .then((res) => {
+        const ackPayload: Record<string, unknown> = {
+          install: sent.includes('install'),
+          daily: sent.includes('daily_active'),
+          monthly: sent.includes('monthly_active'),
+        };
+        if (plan.serverSupportsVersionAck) {
+          ackPayload.day = plan.periods.day;
+          ackPayload.month = plan.periods.month;
+          if (sent.includes('install') || sent.includes('app_updated')) {
+            ackPayload.appVersion = version;
+          }
+        }
+        await fetchJsonWithTimeout(
+          fetchFn,
+          '/api/telemetry/ack',
+          {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(ackPayload),
+          },
+          SERVER_CLAIM_TIMEOUT_MS,
+        )
+          .then(({ res }) => {
             if (res.ok) {
               if (sent.includes('daily_active')) writeStorage(SERVER_CLAIMED_DAY_KEY, plan.periods.day);
               if (sent.includes('monthly_active')) writeStorage(SERVER_CLAIMED_MONTH_KEY, plan.periods.month);
+              if (sent.includes('install') || sent.includes('app_updated')) {
+                writeStorage(SERVER_VERSION_KEY, version);
+              }
             }
           })
           .catch(() => undefined);
@@ -827,7 +956,9 @@ async function sendAdHocEvent(
   if (!canSend(options.force)) return false;
   try {
     const ctx = resolveAnalyticsContext();
-    const version = options.versionOverride ?? (await getCurrentAppVersion());
+    const version = normalizeAnalyticsVersion(
+      options.versionOverride ?? (await getCurrentAppVersion()),
+    );
     const target: UmamiTargetConfig = {
       endpoint: options.endpointOverride,
       fallbackEndpoint: options.fallbackEndpointOverride,

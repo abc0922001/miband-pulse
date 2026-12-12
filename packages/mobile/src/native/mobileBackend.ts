@@ -118,7 +118,21 @@ export function createMobileBackendAdapter(options: CreateMobileBackendOptions):
 
       if (method === 'GET' && path.startsWith('/api/dashboard/day/')) {
         const date = decodeURIComponent(path.slice('/api/dashboard/day/'.length));
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+        const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+        const isRealDate =
+          dateMatch !== null &&
+          (() => {
+            const y = Number(dateMatch[1]);
+            const m = Number(dateMatch[2]);
+            const d = Number(dateMatch[3]);
+            const dt = new Date(Date.UTC(y, m - 1, d));
+            return (
+              dt.getUTCFullYear() === y &&
+              dt.getUTCMonth() + 1 === m &&
+              dt.getUTCDate() === d
+            );
+          })();
+        if (!isRealDate) {
           throw new Error('Invalid date format. Expected YYYY-MM-DD.');
         }
         const [overview, creds, syncStatus] = await Promise.all([
@@ -213,6 +227,7 @@ export function createMobileBackendAdapter(options: CreateMobileBackendOptions):
         }
         await credentials.saveCredentials(saved);
         await store.setLastMiUserId(saved.userId);
+        await syncManager.resetAuthStatus();
         void syncManager.syncInitial();
         return {
           ok: true,
@@ -239,6 +254,7 @@ export function createMobileBackendAdapter(options: CreateMobileBackendOptions):
         }
         await credentials.saveCredentials(saved);
         await store.setLastMiUserId(saved.userId);
+        await syncManager.resetAuthStatus();
         void syncManager.syncInitial();
         return {
           ok: true,
@@ -258,18 +274,18 @@ export function createMobileBackendAdapter(options: CreateMobileBackendOptions):
       }
 
       if (method === 'POST' && path === '/api/mi/logout') {
-        syncManager.cancelPending();
         const existingCreds = await credentials.loadCredentials();
         if (existingCreds?.userId && !(await store.getLastMiUserId())) {
           await store.setLastMiUserId(existingCreds.userId);
         }
         await credentials.clearCredentials();
+        await syncManager.markDisconnected();
         return { ok: true } as T;
       }
 
       // --- Sync ---
       if (method === 'POST' && path === '/api/sync/now') {
-        const days = typeof body.days === 'number' ? body.days : 7;
+        const days = typeof body.days === 'number' && Number.isFinite(body.days) ? body.days : 7;
         const incremental = typeof body.incremental === 'boolean' ? body.incremental : days <= 7;
         const result = await syncManager.syncNow(days, 'manual', { incremental });
         const syncStatus = await store.getSyncStatus();

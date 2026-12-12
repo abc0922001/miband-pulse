@@ -279,8 +279,13 @@ public class MiHttpPlugin extends Plugin {
                         } else {
                             result.put("data", new String(responseBytes, StandardCharsets.UTF_8));
                         }
+                    } catch (IOException ex) {
+                        String prefix = classifyIoExceptionPrefix(ex);
+                        String detail = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
+                        call.reject("MiHttp request failed: " + prefix + ex.getClass().getSimpleName() + ": " + detail, ex);
+                        return;
                     } catch (Exception ex) {
-                        call.reject("MiHttp request failed: " + ex.getMessage(), ex);
+                        call.reject("MiHttp request failed: " + ex.getClass().getSimpleName() + ": " + ex.getMessage(), ex);
                         return;
                     }
                     call.resolve(result);

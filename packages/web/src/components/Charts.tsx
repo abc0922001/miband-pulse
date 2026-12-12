@@ -275,10 +275,13 @@ export function BaselineLineChart({
   const padY = 16;
 
   const vals = validIndices.map((i) => points[i].value as number);
-  if (mean != null && std != null) {
-    vals.push(mean - std, mean + std);
+  if (mean != null) {
+    vals.push(mean);
+    if (std != null) {
+      vals.push(mean - std, mean + std);
+    }
   }
-  const minV = Math.floor(Math.min(...vals) - 4);
+  const minV = Math.max(0, Math.floor(Math.min(...vals) - 4));
   const maxV = Math.ceil(Math.max(...vals) + 4);
   const spanV = Math.max(10, maxV - minV);
 

@@ -134,6 +134,16 @@ jobs:
             type=semver,pattern={{version}},enable=${{ !contains(github.ref_name, '-') }}
             type=semver,pattern=v{{version}},enable=${{ !contains(github.ref_name, '-') }}
             type=raw,value=${{ github.ref_name }},enable=${{ startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-') }}
+      - name: Resolve Docker app version
+        id: appver
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          else
+            BASE_VER="$(node -p "require('./package.json').version")"
+            SHORT_SHA="${GITHUB_SHA:0:7}"
+            echo "version=${BASE_VER}-nightly+${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          fi
       - name: Build and push multi-arch Docker image
         uses: docker/build-push-action@v7
         with:
@@ -141,7 +151,7 @@ jobs:
           platforms: ${{ github.event_name == 'push' && 'linux/amd64,linux/arm64' || 'linux/amd64' }}
           push: ${{ github.event_name == 'push' }}
           build-args: |
-            APP_VERSION=${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
+            APP_VERSION=${{ steps.appver.outputs.version }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha

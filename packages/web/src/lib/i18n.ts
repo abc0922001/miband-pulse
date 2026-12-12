@@ -129,7 +129,7 @@ export const copy = {
     loadSummaryCalibrating: '已累積 {days}/14 天心率基準：滿 8 天起顯示早期強度倍數，滿 14 天後啟用完整疲勞與進步區間判定。',
     loadSummaryUndertraining: '這週的平均運動量比你近一個月水準少，趁恢復度綠燈或黃燈時多補 1–2 趟有氧運動吧！',
     loadSummaryMaintaining: '這週運動量跟過去一個月基準差不多；想進一步提升心肺體能，可以適度增加中強度有氧。',
-    loadSummaryProductive: '本週運動量比過去一個月穩健提升 1–3 成，是提升心肺耐力又兼顧恢復的黃金節奏！',
+    loadSummaryProductive: '本週運動量維持在近月基準的 1.0–1.35 倍（0–35% 成長），是提升心肺耐力又兼顧恢復的黃金節奏！',
     loadSummaryOverreaching: '這週突然累積了大量高強度運動，建議安排 1–2 天輕鬆恢復日，讓肌肉與關節修復。',
     acute7dLabel: '本週日均',
     acute7dSub: '近 7 天平均',
@@ -145,7 +145,7 @@ export const copy = {
     tipHrv: '心率變異性（HRV）：睡眠時心跳間隔越有彈性（數值越高），代表身體越放鬆、恢復力越好，適合安排進階訓練。',
     tipRhr: '靜息心率（RHR）：睡覺或剛醒來最平靜時的心跳。比平常更低通常表示體力恢復佳；突然偏高可能代表疲勞、熬夜或快感冒。',
     tipTargetStrain: '依照昨晚恢復度幫你算出今天適合的運動負荷範圍（0–100%）。精神好時鼓勵多動，疲勞時提醒適當休息。',
-    tipRecoveryBreakdown: '把今日恢復分數拆開來看：越接近 100% 代表該項目昨晚表現比你平常一個月的基準更好。',
+    tipRecoveryBreakdown: '把今日恢復分數拆開來看：越接近 100% 代表該項目昨晚表現比你近 60 天個人基準更好（睡眠品質則依你的睡眠需求評分）。',
     tipHrCurve: '呈現整天心跳起伏，並依最大心率自動拆出 5 個區間：Z2–Z3 屬於「微喘但還能聊天」的中等有氧區，Z4–Z5 屬於高強度訓練區。',
     tipAcuteLoad: '最近 7 天平均每天累積的心血管負荷點數（依全天心率高低與持續時間指數加權的 Banister TRIMP 分數，並非運動分鐘數）。',
     tipChronicLoad: '過去最多 28 天你每天平均的心血管負荷點數（TRIMP/天），代表目前的體能基礎。用來跟「本週日均」對照看有沒有退步或突然爆量。',
@@ -212,9 +212,9 @@ export const copy = {
     methodWalkingCalibrated: '戶外快走校正',
     cardioFitnessUncalibratedTitle: '完成戶外有氧運動以解鎖推估',
     cardioFitnessCalibrating:
-      '尚無合格的戶外有氧紀錄。佩戴手環完成一次 15 分鐘以上平地戶外跑步（≥ 1.5 km）或戶外快走（≥ 1.6 km、時速 ≥ 5 km/h）後，即可推算 VO₂ max 與體能年齡。',
+      '尚無合格的戶外有氧紀錄。佩戴手環完成一次 15 分鐘以上平地戶外跑步（≥ 1.5 km）或戶外快走（≥ 1.6 km、時速 ≥ 5 km/h，需於「設定」填寫體重）後，即可推算 VO₂ max 與體能年齡。',
     tipCardioFitness:
-      '依近 60 天真實戶外有氧運動推算：有戶外跑步（≥15 分、≥1.5 km）採 ACSM 跑步公式；否則改採戶外快走（≥15 分、≥1.6 km、時速 ≥5 km/h）Rockport 公式，並過濾忘記停錶等異常紀錄，再依同齡常模換算體能年齡。',
+      '依近 60 天真實戶外有氧運動推算：有戶外跑步（≥15 分、≥1.5 km）採 ACSM 跑步公式；否則改採戶外快走（≥15 分、≥1.6 km、時速 ≥5 km/h，需先於設定填寫體重）Rockport 公式，並過濾忘記停錶等異常紀錄，再依同齡常模換算體能年齡。',
     workoutsTitle: '運動紀錄明細',
     todayWorkoutsTitle: '今日運動紀錄',
     workoutsEmpty: '這段期間尚未同步到運動紀錄。佩戴手環紀錄運動後，回到「今日」同步即可顯示。',
@@ -330,7 +330,7 @@ export const copy = {
       '傳送匿名手環型號、版本、語系與同步狀態協助改善相容性。無 Cookie，絕不含小米帳號或健康數據。',
     analyticsDetailsSummary: '查看詳細傳送項目',
     analyticsDetailsBody:
-      '首次啟動傳送匿名安裝計數；設定並同步小米帳號後，每天／每月最多一次傳送隨機安裝 ID、平台、版本、語系／主題、小米區域、手環型號、近 7 天運動次數、是否含夜間 HRV 與安裝天數區間；另於登入、同步錯誤或手動切區時回報不含個資的狀態分類。絕不含小米帳號、序號、MAC 或任何個人健康數值。',
+      '首次啟動傳送匿名安裝計數，版本更新時傳送升級事件（舊版→新版）；設定並同步小米帳號後，每天／每月最多一次傳送隨機安裝 ID、平台、版本、語系／主題、小米區域、手環型號、近 7 天運動次數、是否含夜間 HRV 與安裝天數區間；另於登入、同步錯誤或手動切區時回報不含個資的狀態分類。預設直連 Umami Cloud，僅在連線受阻時自動備援經作者維護的 Cloudflare Workers 中繼轉發相同匿名內容。絕不含小米帳號、序號、MAC 或任何個人健康數值。',
   },
   en: {
     appName: 'MiBand Pulse',
@@ -467,7 +467,7 @@ export const copy = {
     loadSummaryCalibrating: '{days}/14 worn days recorded: early load ratio appears from day 8, with full status grading unlocked at 14 days.',
     loadSummaryUndertraining: 'This week is lighter than your monthly average — add 1–2 easy cardio sessions while recovery looks good.',
     loadSummaryMaintaining: 'Matching your monthly average — add a bit more moderate cardio if you want to build fitness further.',
-    loadSummaryProductive: 'Your weekly activity is steadily 10–35% above your monthly base — ideal pace for sustainable fitness gains!',
+    loadSummaryProductive: 'Your weekly activity is 1.0–1.35× your monthly base (0–35% growth) — ideal pace for sustainable fitness gains!',
     loadSummaryOverreaching: 'Big jump in effort this week — schedule 1–2 easy recovery days so joints and sleep catch up.',
     acute7dLabel: '7D Avg',
     acute7dSub: 'Past 7 days',
@@ -483,7 +483,7 @@ export const copy = {
     tipHrv: 'Heart Rate Variability (HRV): Higher numbers during sleep mean your nervous system is relaxed and well-recovered for harder training.',
     tipRhr: 'Resting Heart Rate (RHR): Your calmest overnight/morning pulse. Lower than your average suggests strong recovery; spikes signal fatigue or stress.',
     tipTargetStrain: 'Recommended daily effort band (0–100%) tailored to your overnight recovery. Encourages harder workouts on green days and rest on red days.',
-    tipRecoveryBreakdown: 'Shows what drove your Recovery score today — higher bars mean better-than-usual numbers vs. your monthly baseline.',
+    tipRecoveryBreakdown: 'Shows what drove your Recovery score today — higher bars mean better-than-usual numbers vs. your rolling 60-day baseline (Sleep Quality is scored against your Sleep Need).',
     tipHrCurve: 'Full-day heart rate timeline split into 5 intensity zones. Zones 2–3 (60–80% Max HR) are conversational aerobic effort; Zones 4–5 are high-intensity work.',
     tipAcuteLoad: 'Your average daily cardiovascular load score (Banister TRIMP points weighted by all-day heart rate intensity and duration — not workout minutes).',
     tipChronicLoad: 'Your personal rolling 28-day average daily TRIMP points baseline — used as the yardstick for your current week.',
@@ -550,9 +550,9 @@ export const copy = {
     methodWalkingCalibrated: 'Brisk walk calibrated',
     cardioFitnessUncalibratedTitle: 'Record outdoor cardio to unlock',
     cardioFitnessCalibrating:
-      'No qualifying outdoor cardio yet. Track a 15+ min flat outdoor run (≥ 1.5 km) or brisk outdoor walk (≥ 1.6 km, ≥ 5 km/h) with your band to unlock VO₂ max and Fitness Age.',
+      'No qualifying outdoor cardio yet. Track a 15+ min flat outdoor run (≥ 1.5 km) or brisk outdoor walk (≥ 1.6 km, ≥ 5 km/h; requires weight in Settings) with your band to unlock VO₂ max and Fitness Age.',
     tipCardioFitness:
-      'Calibrated from real outdoor cardio in the past 60 days: uses ACSM for flat outdoor runs (≥15 min, ≥1.5 km) or Rockport for brisk outdoor walks (≥15 min, ≥1.6 km, ≥5 km/h), filters forgotten-timer sessions, and maps VO₂ max to FRIEND norms for Fitness Age.',
+      'Calibrated from real outdoor cardio in the past 60 days: uses ACSM for flat outdoor runs (≥15 min, ≥1.5 km) or Rockport for brisk outdoor walks (≥15 min, ≥1.6 km, ≥5 km/h; requires weight in Settings), filters forgotten-timer sessions, and maps VO₂ max to FRIEND norms for Fitness Age.',
     workoutsTitle: 'Workout Log',
     todayWorkoutsTitle: 'Workouts',
     workoutsEmpty: 'No recorded workouts in this window yet. Track a session on your Mi Band and sync from Today.',
@@ -668,7 +668,7 @@ export const copy = {
       'Sends anonymous wearable model, app version, language & sync health to improve compatibility. Cookieless — never any Mi account or health data.',
     analyticsDetailsSummary: 'View collected fields',
     analyticsDetailsBody:
-      'Sends an anonymous install count on first launch; after Xiaomi setup & sync finish, sends at most one daily/monthly heartbeat with a random install ID, platform, version, language/theme, Mi region, wearable model, 7-day workout count, whether overnight HRV is present, and install-age bucket, plus coarse login/sync error categories and manual region switches. Never includes Mi account, serial/MAC, or raw health data.',
+      'Sends an anonymous install count on first launch and an app_updated event when upgrading versions; after Xiaomi setup & sync finish, sends at most one daily/monthly heartbeat with a random install ID, platform, version, language/theme, Mi region, wearable model, 7-day workout count, whether overnight HRV is present, and install-age bucket, plus coarse login/sync error categories and manual region switches. Sends directly to Umami Cloud first and only falls back to an author-hosted Cloudflare Workers relay with the identical anonymous payload when unreachable. Never includes Mi account, serial/MAC, or raw health data.',
   },
 } as const;
 

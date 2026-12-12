@@ -107,7 +107,9 @@ export class PulseDatabase implements PulseDataReader {
         PRIMARY KEY (user_id, key),
         FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
       );
-      CREATE INDEX IF NOT EXISTS idx_user_kv_key_value ON user_kv(key, value);
+      DROP INDEX IF EXISTS idx_user_kv_key_value;
+      CREATE INDEX IF NOT EXISTS idx_user_kv_token_hash
+        ON user_kv(value) WHERE key = 'personal_api_token_hash';
     `);
 
     const hrCols = this.db.prepare('PRAGMA table_info(heart_rate_samples)').all() as Array<{
@@ -426,12 +428,17 @@ export class PulseDatabase implements PulseDataReader {
     };
   }
 
+  getLastTelemetryVersion(): string | null {
+    this.getInstanceInfo();
+    return this.getKv('telemetry_version');
+  }
+
   /**
    * Records delivered instance-wide heartbeat periods after Umami accepts them.
    */
   ackTelemetryPeriods(
     periods: { day: string; month: string },
-    acked: { install?: boolean; daily?: boolean; monthly?: boolean },
+    acked: { install?: boolean; daily?: boolean; monthly?: boolean; appVersion?: string },
   ): void {
     this.getInstanceInfo();
     this.db.exec('BEGIN IMMEDIATE;');
@@ -445,10 +452,25 @@ export class PulseDatabase implements PulseDataReader {
       if (acked.monthly) {
         this.setKv('telemetry_monthly', periods.month);
       }
+      if (acked.appVersion && acked.appVersion.trim()) {
+        this.setKv('telemetry_version', acked.appVersion.trim().slice(0, 64));
+      }
       this.db.exec('COMMIT;');
     } catch (err) {
       this.db.exec('ROLLBACK;');
       throw err;
+    }
+  }
+
+  /**
+   * Resets any stale 'syncing' status left behind by a previous process crash or SIGTERM.
+   */
+  resetStaleSyncingStatuses(): void {
+    for (const user of this.listUsers()) {
+      const status = this.getSyncStatus(user.id);
+      if (status.lastSyncStatus === 'syncing') {
+        this.saveSyncStatus({ ...status, lastSyncStatus: 'idle' }, user.id);
+      }
     }
   }
 
@@ -595,6 +617,9 @@ export class PulseDatabase implements PulseDataReader {
     if (!displayName) {
       throw new Error('Display name is required.');
     }
+    if (displayName.length > 64) {
+      throw new Error('Display name must be 64 characters or fewer.');
+    }
     if (this.getUserByUsername(username)) {
       throw new Error(`Username "${username}" is already taken.`);
     }
@@ -647,6 +672,9 @@ export class PulseDatabase implements PulseDataReader {
       const trimmed = patch.displayName.trim();
       if (!trimmed) {
         throw new Error('Display name cannot be empty.');
+      }
+      if (trimmed.length > 64) {
+        throw new Error('Display name must be 64 characters or fewer.');
       }
       nextDisplayName = trimmed;
     }

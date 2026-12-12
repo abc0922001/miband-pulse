@@ -59,7 +59,7 @@
 - **7 天效期**：Apple 規定免費 Apple ID 簽署的 App 每 7 天需續簽一次（使用 **AltStore** 搭配電腦端 AltServer，連上同一個 Wi-Fi 即可自動在背景續簽）。
 - **最多 3 個側載 App**：單一免費 Apple ID 同時最多啟用 3 個側載 App（包含 AltStore 本身，亦可用 LiveContainer 避開）。
 - **升級新版不掉資料**：App 內建自動檢查更新提示；只要**使用同一套側載工具與同一個 Apple ID** 直接匯入新版 `.ipa` 覆蓋安裝，本機 SQLite 歷史資料與 Keychain 小米登入狀態都會完整保留。
-- **不想每週續簽？** 如果家裡有 NAS、樹莓派或常開機電腦，改用 [Docker 自架伺服器 + iPhone Safari PWA](../README.zh-TW.md#方式二自架伺服器使用-docker--docker-compose) 完全沒有 7 天限制，還支援全家人多帳號與 iOS 捷徑寫入 Apple Health。
+- **不想每週續簽？** 如果家裡有 NAS、樹莓派或常開機電腦，改用 [Docker 自架伺服器 + iPhone Safari PWA](../README.zh-TW.md#選配自架伺服器docker--nodejs) 完全沒有 7 天限制，還支援全家人多帳號與 iOS 捷徑寫入 Apple Health。
 
 ### 開發者自行以 Xcode 編譯（選用）
 
@@ -131,7 +131,7 @@ Open [GitHub Releases](https://github.com/chiehmin/miband-pulse/releases/latest)
 - **7-day refresh:** Apps signed with a free Apple ID expire every 7 days unless refreshed (**AltStore** + AltServer automatically refreshes them over Wi-Fi on the same network).
 - **3-app limit:** Free Apple IDs allow up to 3 active sideloaded apps at once (including AltStore itself; LiveContainer works around this).
 - **Upgrades keep your data:** MiBand Pulse checks GitHub Releases automatically and offers a direct `.ipa` download button in-app. As long as you re-sign and install the new `.ipa` using the **same sideloading tool and same Apple ID**, your on-device SQLite history and Keychain login remain intact.
-- **Prefer zero maintenance on iPhone?** If you have a NAS, Raspberry Pi, or always-on computer, [Option 2: Self-Hosted Docker Server + Safari PWA](../README.md#option-2-self-hosted-with-docker--docker-compose) never expires and unlocks family accounts plus Apple Health HRV export via iOS Shortcuts.
+- **Prefer zero maintenance on iPhone?** If you have a NAS, Raspberry Pi, or always-on computer, [Optional: Self-Hosted Server + Safari PWA](../README.md#optional-self-hosted-server-docker--nodejs) never expires and unlocks family accounts plus Apple Health HRV export via iOS Shortcuts.
 
 ### Building Locally with Xcode (Optional)
 

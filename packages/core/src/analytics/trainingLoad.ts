@@ -220,7 +220,9 @@ export function calculateTargetStrain(input: {
     currentStrainPct < minPct ? 'below' : currentStrainPct > maxPct ? 'above' : 'in_zone';
 
   let adviceCode: TargetAdviceCode;
-  if (progressStatus === 'above') {
+  if (recoveryZone === 'pending') {
+    adviceCode = 'awaiting_sleep';
+  } else if (progressStatus === 'above') {
     adviceCode = 'above_target';
   } else if (progressStatus === 'in_zone' && recoveryZone !== 'red') {
     adviceCode = 'in_zone_done';
@@ -234,8 +236,6 @@ export function calculateTargetStrain(input: {
     adviceCode = 'green_push';
   } else if (recoveryZone === 'yellow') {
     adviceCode = 'yellow_steady';
-  } else if (recoveryZone === 'pending') {
-    adviceCode = 'awaiting_sleep';
   } else {
     adviceCode = 'calibrating_moderate';
   }

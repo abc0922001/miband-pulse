@@ -2,16 +2,22 @@ import { describe, expect, it } from 'vitest';
 import {
   buildDailyOverview,
   buildTrends,
+  calculateBmrKcal,
   calculateCardioFitness,
   calculateDailyStrain,
   calculateHrEnergy,
   calculateRecovery,
   calculateSleepAnalysis,
+  calculateTargetStrain,
   calculateTrainingLoad,
   dedupeStoredSleepRows,
   DEFAULT_USER_PROFILE,
+  estimateMaxHr,
+  normalizeMiRegion,
+  parseRestingHeartRateSamples,
   parseSleepSessions,
   parseSportRecords,
+  parseStepsRecords,
   PulseDataReader,
   StoredSleepRow,
   StoredWorkoutRow,
@@ -480,5 +486,164 @@ describe('Core physiology & data-correctness fixes (#17)', () => {
     expect(perWindowCalls).toBe(0);
     expect(batchedCalls).toBeGreaterThanOrEqual(1);
     expect(trends.workouts[0].spo2Avg).toBe(98);
+  });
+
+  it('preserves split-night sleep segments under spanning mirrors and prevents short HRV fragments from truncating full nights', () => {
+    const base = 1765300000; // 23:00
+    // Two disjoint wearable segments (120m + 270m) + spanning phone summary (420m)
+    const parsedSplit = parseSleepSessions([
+      {
+        sid: 'miwear.band.10',
+        key: 'watch_night_sleep',
+        time: base,
+        value: JSON.stringify({
+          bedtime: base,
+          wake_up_time: base + 120 * 60,
+          duration: 120,
+          sleep_deep_duration: 30,
+          sleep_light_duration: 70,
+          sleep_rem_duration: 20,
+        }),
+      },
+      {
+        sid: 'miwear.band.10',
+        key: 'watch_night_sleep',
+        time: base + 150 * 60,
+        value: JSON.stringify({
+          bedtime: base + 150 * 60,
+          wake_up_time: base + 420 * 60,
+          duration: 270,
+          sleep_deep_duration: 60,
+          sleep_light_duration: 150,
+          sleep_rem_duration: 60,
+        }),
+      },
+      {
+        sid: 'mihlth.xiaomi.fitness.phone',
+        key: 'sleep',
+        time: base,
+        value: JSON.stringify({
+          bedtime: base,
+          wake_up_time: base + 420 * 60,
+          duration: 420,
+          avg_hrv: 62,
+        }),
+      },
+    ]);
+    expect(parsedSplit).toHaveLength(2);
+    expect(parsedSplit[0].durationMin + parsedSplit[1].durationMin).toBe(390);
+    expect(parsedSplit[0].avgHrvMs).toBe(62);
+
+    // Short HRV fragment (120m) overlapping a 420m staged night must donate HRV, NOT truncate to 120m
+    const deduped = dedupeStoredSleepRows([
+      makeSleepRow({
+        date: '2026-12-10',
+        startTime: base,
+        endTime: base + 420 * 60,
+        durationMin: 420,
+        avgHrvMs: null,
+      }),
+      makeSleepRow({
+        date: '2026-12-10',
+        startTime: base + 60 * 60,
+        endTime: base + 180 * 60,
+        durationMin: 120,
+        avgHrvMs: 68,
+        hrvAnalysisTimeSec: base + 180 * 60,
+      }),
+    ]);
+    expect(deduped).toHaveLength(1);
+    expect(deduped[0].durationMin).toBe(420);
+    expect(deduped[0].avgHrvMs).toBe(68);
+    expect(deduped[0].hrvAnalysisTimeSec).toBe(base + 180 * 60);
+  });
+
+  it('guards NaN/Infinity inputs, physiological HR/RHR bounds, calibrating/pending target strain, hourly steps dedupe, and EU regions', () => {
+    expect(estimateMaxHr(Number.NaN)).toBe(187);
+    expect(calculateBmrKcal({ age: Number.NaN, sex: 'male', heightCm: 175, weightKg: 70 })).toBe(1649);
+    expect(calculateBmrKcal({ age: 30, sex: 'male', heightCm: Number.NaN, weightKg: 70 })).toBeNull();
+    const energy = calculateHrEnergy(
+      [{ timestamp: 1765330000, bpm: 145 }, { timestamp: 1765330600, bpm: 145 }],
+      { age: Number.NaN, sex: 'male', heightCm: 175, weightKg: 70 },
+      55,
+    );
+    expect(energy).not.toBeNull();
+    expect(Number.isFinite(energy!.activeKcal)).toBe(true);
+
+    // Day-1/2 Recovery with < 3 baseline days emits zone='calibrating' -> 'calibrating_moderate'
+    const day1 = calculateRecovery({
+      hrvMs: 60,
+      restingHrBpm: 54,
+      sleepScore: 85,
+      baselineHrvValues: [],
+      baselineRhrValues: [],
+    });
+    expect(day1.zone).toBe('calibrating');
+    const load = calculateTrainingLoad([]);
+    expect(
+      calculateTargetStrain({
+        recoveryScore: day1.score,
+        recoveryZone: day1.zone,
+        currentStrainPct: 10,
+        trainingLoad: load,
+      }).adviceCode,
+    ).toBe('calibrating_moderate');
+
+    // Pending recovery must stay 'awaiting_sleep' even if morning strain already hit 45% or 65%
+    expect(
+      calculateTargetStrain({
+        recoveryScore: null,
+        recoveryZone: 'pending',
+        currentStrainPct: 45,
+        trainingLoad: load,
+      }).adviceCode,
+    ).toBe('awaiting_sleep');
+    expect(
+      calculateTargetStrain({
+        recoveryScore: null,
+        recoveryZone: 'pending',
+        currentStrainPct: 65,
+        trainingLoad: load,
+      }).adviceCode,
+    ).toBe('awaiting_sleep');
+
+    // Hourly steps: off-wrist 0 wearable row keeps phone steps; distinct wearable sids do not double-count
+    const h = 1765332000;
+    const steps = parseStepsRecords(
+      [
+        { sid: 'miwear.band.10', key: 'steps', time: h + 60, value: JSON.stringify({ steps: 0, time: h + 60 }) },
+        { sid: 'mihlth.xiaomi.fitness.phone', key: 'steps', time: h + 120, value: JSON.stringify({ steps: 1200, time: h + 120 }) },
+        { sid: 'miwear.band.a', key: 'steps', time: h + 3700, value: JSON.stringify({ steps: 800, time: h + 3700 }) },
+        { sid: 'miwear.band.b', key: 'steps', time: h + 3760, value: JSON.stringify({ steps: 500, time: h + 3760 }) },
+      ],
+      'Asia/Taipei',
+    );
+    expect(steps[0].steps).toBe(1200);
+    expect(steps[1].steps).toBe(800);
+
+    // Sensor sentinel 255 bpm filtered on workouts; out-of-range RHR (26, 145) rejected
+    const workouts = parseSportRecords([
+      {
+        sid: 'miwear.band.10',
+        key: 'outdoor_running',
+        time: h,
+        value: JSON.stringify({ start_time: h, duration: 1200, avg_hrm: 255, max_hrm: 255, min_hrm: 20 }),
+      },
+    ]);
+    expect(workouts[0].avgHr).toBeNull();
+    expect(workouts[0].maxHr).toBeNull();
+    expect(workouts[0].minHr).toBeNull();
+
+    const rhr = parseRestingHeartRateSamples([
+      { sid: 'miwear.band.10', key: 'resting_heart_rate', time: h, value: JSON.stringify({ bpm: 26, time: h }) },
+      { sid: 'mihlth.xiaomi.fitness.phone', key: 'resting_heart_rate', time: h + 60, value: JSON.stringify({ bpm: 62, time: h + 60 }) },
+      { sid: 'miwear.band.10', key: 'resting_heart_rate', time: h + 30, value: JSON.stringify({ bpm: 54, time: h + 30 }) },
+    ]);
+    expect(rhr).toHaveLength(1);
+    expect(rhr[0].bpm).toBe(54);
+
+    expect(normalizeMiRegion('se')).toBe('de');
+    expect(normalizeMiRegion('ch')).toBe('de');
+    expect(normalizeMiRegion('pt')).toBe('de');
   });
 });

@@ -245,4 +245,86 @@ describe('Hono API, Bearer Auth & CORS', () => {
 
     db.close();
   });
+
+  it('isolates stale Bearer token bursts from login rate-limit, rate-limits password changes, clamps trends days, and resets stale syncing on logout', async () => {
+    const { app, db } = createTestServer('super-secret-pass', 'static-tok-123');
+
+    // 12 parallel stale Bearer requests on /api/* must NOT lock out POST /api/auth/login
+    for (let i = 0; i < 12; i++) {
+      const r = await app.request('/api/dashboard/today', {
+        headers: { Authorization: 'Bearer expired_token_value' },
+      });
+      expect(r.status).toBe(401);
+    }
+    const loginRes = await app.request('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: 'super-secret-pass' }),
+    });
+    expect(loginRes.status).toBe(200);
+    const { token } = (await loginRes.json()) as { token: string };
+
+    // Rate-limit brute-forcing currentPassword on PUT /api/account
+    for (let i = 0; i < 10; i++) {
+      const badPw = await app.request('/api/account', {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ currentPassword: 'wrong', newPassword: 'new-password-123' }),
+      });
+      expect(badPw.status).toBe(403);
+    }
+    const throttledPw = await app.request('/api/account', {
+      method: 'PUT',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ currentPassword: 'wrong', newPassword: 'new-password-123' }),
+    });
+    expect(throttledPw.status).toBe(429);
+
+    // Unclamped/fractional ?days= values normalize to identical ETag & clamped window
+    const t999 = await app.request('/api/dashboard/trends?days=999', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const t90 = await app.request('/api/dashboard/trends?days=90', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(t999.status).toBe(200);
+    expect(t999.headers.get('etag')).toBe(t90.headers.get('etag'));
+
+    // Display name > 64 chars rejected
+    const longName = await app.request('/api/account', {
+      method: 'PUT',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ displayName: 'x'.repeat(65) }),
+    });
+    expect(longName.status).toBe(400);
+
+    // POST /api/mi/logout resets stuck 'syncing' status back to 'idle'
+    db.saveSyncStatus({
+      lastSyncAt: null,
+      lastSyncStatus: 'syncing',
+      lastSyncError: null,
+      lastAttemptAt: 1000,
+      consecutiveFailures: 0,
+      authExpired: false,
+      deviceModel: null,
+      lastCounts: null,
+    });
+    const logoutRes = await app.request('/api/mi/logout', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(logoutRes.status).toBe(200);
+    expect(db.getSyncStatus().lastSyncStatus).toBe('idle');
+
+    db.close();
+  });
 });

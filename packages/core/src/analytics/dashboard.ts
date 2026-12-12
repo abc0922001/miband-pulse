@@ -349,6 +349,10 @@ function medianRecoverySpo2(overnightVals: number[]): number | null {
   return Math.round(med * 10) / 10;
 }
 
+function isValidPhysiologicalRhr(bpm: number | null | undefined): bpm is number {
+  return bpm != null && Number.isFinite(bpm) && bpm >= 30 && bpm <= 130;
+}
+
 function resolveRestingHr(
   date: string,
   explicitRhrMap: Map<string, number>,
@@ -356,10 +360,10 @@ function resolveRestingHr(
   hrSamples: HeartRateSample[],
 ): number | null {
   const explicit = explicitRhrMap.get(date);
-  if (explicit != null) return explicit;
+  if (isValidPhysiologicalRhr(explicit)) return explicit;
   // Pick the longest overnight sleep episode (>= 3h total, including split nights) with valid average HR.
   const overnightHr = getOvernightEpisodeAvgHr(sessions);
-  if (overnightHr != null) {
+  if (isValidPhysiologicalRhr(overnightHr)) {
     return overnightHr;
   }
   // Require >= 6 hours of elapsed HR coverage (independent of 1m/10m/30m sampling rate or
@@ -385,7 +389,7 @@ function resolveRestingHr(
         .map((m) => Math.round(m.sum / m.count))
         .sort((a, b) => a - b);
       const p10 = sortedBpms[Math.floor(sortedBpms.length * 0.1)];
-      return p10 ?? null;
+      return isValidPhysiologicalRhr(p10) ? p10 : null;
     }
   }
   return null;
@@ -1177,7 +1181,8 @@ export function buildTrends(
   userId = DEFAULT_USER_ID,
   timeZone = 'Asia/Taipei',
 ): TrendsResponse {
-  const clampedDays = Math.min(90, Math.max(7, Math.round(days)));
+  const safeDays = Number.isFinite(days) ? Math.round(days) : 30;
+  const clampedDays = Math.min(90, Math.max(7, safeDays));
   const profile = db.getUserProfile(userId);
   const dates = buildDateList(endDate, clampedDays);
   const fetchStart = shiftIsoDate(dates[0], -60);
@@ -1277,7 +1282,8 @@ export async function buildTrendsAsync(
   userId = DEFAULT_USER_ID,
   timeZone = 'Asia/Taipei',
 ): Promise<TrendsResponse> {
-  const clampedDays = Math.min(90, Math.max(7, Math.round(days)));
+  const safeDays = Number.isFinite(days) ? Math.round(days) : 30;
+  const clampedDays = Math.min(90, Math.max(7, safeDays));
   const dates = buildDateList(endDate, clampedDays);
   const fetchStart = shiftIsoDate(dates[0], -60);
   const sleepFetchStart = shiftIsoDate(fetchStart, -1);

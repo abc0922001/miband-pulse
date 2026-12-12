@@ -107,6 +107,22 @@ export function findApkAsset(assets) {
   );
 }
 
+function compareSemverDesc(aVer, bVer) {
+  const parse = (v) =>
+    String(v || '0.0.0')
+      .replace(/^[vV]/, '')
+      .split(/[-+]/)[0]
+      .split('.')
+      .map((n) => Number.parseInt(n, 10) || 0);
+  const pa = parse(aVer);
+  const pb = parse(bVer);
+  for (let i = 0; i < 3; i++) {
+    const diff = (pb[i] ?? 0) - (pa[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
 /**
  * Extracts direct download URLs for the latest published Android APK and iOS IPA
  * from GitHub Releases (preferring stable releases over prereleases).
@@ -138,7 +154,11 @@ export function extractLatestReleaseMeta(releases, repo = DEFAULT_REPO) {
 
   const stable = published.filter((r) => !r.prerelease);
   const pool = stable.length > 0 ? stable : published;
-  pool.sort((a, b) => parseReleaseTimestamp(b.publishedAt) - parseReleaseTimestamp(a.publishedAt));
+  pool.sort(
+    (a, b) =>
+      compareSemverDesc(a.version, b.version) ||
+      parseReleaseTimestamp(b.publishedAt) - parseReleaseTimestamp(a.publishedAt),
+  );
 
   const latestApkRel = pool.find((r) => r.apk) ?? null;
   const latestIpaRel = pool.find((r) => r.ipa) ?? null;
@@ -197,8 +217,12 @@ export function buildAltStoreSource(releases, repo = DEFAULT_REPO) {
   const stable = validReleases.filter((r) => !r.prerelease);
   const chosen = stable.length > 0 ? stable : validReleases;
 
-  // Deduplicate by version (keep newest published entry) and sort newest-first.
-  chosen.sort((a, b) => parseReleaseTimestamp(b.date) - parseReleaseTimestamp(a.date));
+  // Deduplicate by version (keep newest published entry) and sort by SemVer descending (timestamp tie-breaker).
+  chosen.sort(
+    (a, b) =>
+      compareSemverDesc(a.version, b.version) ||
+      parseReleaseTimestamp(b.date) - parseReleaseTimestamp(a.date),
+  );
   const seenVersions = new Set();
   const versions = [];
   for (const item of chosen) {
@@ -495,6 +519,30 @@ async function fetchReleasesWithRetry(fetchImpl, repo, token, maxAttempts = 3) {
  * retrieved so a transient API error never overwrites production `altstore-source.json` with
  * an empty version list.
  */
+async function fetchNightlyReleaseByTag(fetchImpl, repo, token) {
+  const headers = {
+    Accept: 'application/vnd.github+json',
+    'User-Agent': 'MiBand-Pulse-AltStore-Generator',
+  };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  const url = `https://api.github.com/repos/${repo}/releases/tags/nightly`;
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 15_000) : null;
+  try {
+    const res = await fetchImpl(url, { headers, signal: controller?.signal });
+    if (res.status === 404) return null;
+    if (!res.ok) return null;
+    const data = await res.json();
+    return data && typeof data === 'object' ? data : null;
+  } catch {
+    return null;
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
+}
+
 export async function generateAltStoreSourceFile(outputPath, options = {}) {
   const repo = options.repo || process.env.ALTSTORE_REPO || DEFAULT_REPO;
   const token = options.token || process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '';
@@ -522,9 +570,21 @@ export async function generateAltStoreSourceFile(outputPath, options = {}) {
 
   const manifest = buildAltStoreSource(releases, repo);
   const latestRelease = extractLatestReleaseMeta(releases, repo);
-  const nightlyManifest = buildNightlyAltStoreSourceFromReleases(releases, {
+  let nightlyPool = releases;
+  if (
+    options.nightlyOutputPath &&
+    !releases.some((r) => r && !r.draft && String(r.tag_name ?? '') === 'nightly')
+  ) {
+    // Rolling `nightly` keeps its original `created_at`, so once >100 newer releases exist
+    // it falls off `/releases?per_page=100`; fetch `/releases/tags/nightly` directly as fallback.
+    const directNightly = await fetchNightlyReleaseByTag(fetchImpl, repo, token);
+    if (directNightly) {
+      nightlyPool = [...releases, directNightly];
+    }
+  }
+  const nightlyManifest = buildNightlyAltStoreSourceFromReleases(nightlyPool, {
     repo,
-    fallbackVersion: latestRelease.version || '0.2.2',
+    fallbackVersion: latestRelease.version || '0.0.0',
   });
   mkdirSync(dirname(outputPath), { recursive: true });
   writeFileSync(outputPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');

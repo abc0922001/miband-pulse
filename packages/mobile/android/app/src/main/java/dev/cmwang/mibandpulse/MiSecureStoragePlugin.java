@@ -14,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.InvalidKeyException;
 import java.security.KeyStore;
 import java.security.KeyStoreException;
+import java.security.ProviderException;
 import java.security.UnrecoverableKeyException;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
@@ -158,7 +159,8 @@ public class MiSecureStoragePlugin extends Plugin {
         } catch (
             UnrecoverableKeyException
             | InvalidKeyException
-            | KeyStoreException keyEx
+            | KeyStoreException
+            | ProviderException keyEx
         ) {
             // Recover once if Android Keystore invalidated the alias (e.g. lockscreen/OS upgrade),
             // wiping stale undecryptable entries and retrying with a freshly generated hardware key.

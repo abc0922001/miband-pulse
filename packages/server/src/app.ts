@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,7 +10,7 @@ import { getConnInfo } from '@hono/node-server/conninfo';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { AppConfig } from './config.js';
 import { AuthMethod, BearerAuthManager, extractBearerFromHeader } from './auth/bearer.js';
-import { hashPassword, MAX_PASSWORD_LENGTH } from './auth/password.js';
+import { hashPasswordAsync, MAX_PASSWORD_LENGTH } from './auth/password.js';
 import {
   ALL_MI_REGIONS,
   buildDailyOverview,
@@ -42,11 +43,13 @@ function resolveServiceVersion(): string {
   } catch {
     // Fallback below if package.json cannot be read
   }
-  return '0.2.1';
+  return '0.0.0';
 }
 
 const SERVICE_VERSION = resolveServiceVersion();
 const CHALLENGE_TTL_MS = 15 * 60 * 1000;
+const MAX_CHALLENGES = 256;
+const MAX_CHALLENGES_PER_USER = 5;
 
 export interface CreateAppContext {
   config: AppConfig;
@@ -129,11 +132,23 @@ function resolveClientIpKey(c: Context<AppEnv>, trustProxy: boolean): string {
 export function createApp(ctx: CreateAppContext): Hono<AppEnv> {
   const { config, db, auth, scheduler, staticWebDir } = ctx;
   const app = new Hono<AppEnv>();
+  const bootNonce = crypto.randomBytes(4).toString('hex');
   const challengeOwners = new Map<string, { userId: string; createdAt: number }>();
+
+  app.onError((err, c) => {
+    console.error('[MiBand Pulse] Unhandled route error:', err instanceof Error ? err.message : String(err));
+    return c.json({ error: 'Internal server error.' }, 500);
+  });
 
   // Bounded LRU cache for computed dashboard & trends payloads keyed by user dataVersion.
   const MAX_RESPONSE_CACHE = 64;
   const responseCache = new Map<string, { etag: string; body: string }>();
+  const purgeUserCache = (targetUserId: string) => {
+    const marker = `:${targetUserId}:`;
+    for (const key of responseCache.keys()) {
+      if (key.includes(marker)) responseCache.delete(key);
+    }
+  };
   const getOrComputeCached = (
     cacheKey: string,
     etag: string,
@@ -178,6 +193,24 @@ export function createApp(ctx: CreateAppContext): Hono<AppEnv> {
     for (const [id, entry] of challengeOwners.entries()) {
       if (entry.createdAt < cutoff) challengeOwners.delete(id);
     }
+  };
+
+  const recordChallengeOwner = (challengeId: string, userId: string) => {
+    pruneChallenges();
+    const userIds: string[] = [];
+    for (const [id, entry] of challengeOwners.entries()) {
+      if (entry.userId === userId) userIds.push(id);
+    }
+    while (userIds.length >= MAX_CHALLENGES_PER_USER) {
+      const oldest = userIds.shift();
+      if (oldest) challengeOwners.delete(oldest);
+    }
+    while (challengeOwners.size >= MAX_CHALLENGES) {
+      const oldestKey = challengeOwners.keys().next().value;
+      if (!oldestKey) break;
+      challengeOwners.delete(oldestKey);
+    }
+    challengeOwners.set(challengeId, { userId, createdAt: Date.now() });
   };
 
   // HTTP gzip/deflate compression for API JSON & static PWA assets
@@ -297,7 +330,7 @@ export function createApp(ctx: CreateAppContext): Hono<AppEnv> {
     const authRequired = auth.isAuthRequired();
     const clientKey = resolveClientIpKey(c, Boolean(config.trustProxy));
     if (authRequired && token) {
-      const limit = auth.checkRateLimit(clientKey);
+      const limit = auth.checkBearerRateLimit(clientKey);
       if (!limit.allowed) {
         return c.json(
           { error: `Too many failed attempts. Retry in ${limit.retryAfterSec}s.` },
@@ -310,8 +343,8 @@ export function createApp(ctx: CreateAppContext): Hono<AppEnv> {
     const resolved =
       rawResolved && rawResolved.authMethod !== 'personal_token' ? rawResolved : null;
     if (authRequired && token) {
-      if (!resolved) auth.recordFailedAttempt(clientKey);
-      else auth.clearAttempts(clientKey);
+      if (!resolved) auth.recordFailedBearerAttempt(clientKey);
+      else auth.clearBearerAttempts(clientKey);
     }
     const activeUser = resolved ? db.getUserById(resolved.userId) : null;
     const userCount = db.countUsers();
@@ -387,7 +420,7 @@ export function createApp(ctx: CreateAppContext): Hono<AppEnv> {
     }
 
     if (password) {
-      const authenticated = auth.authenticateUser(username, password);
+      const authenticated = await auth.authenticateUserAsync(username, password);
       if (authenticated) {
         auth.clearAttempts(clientKey);
         const issued = auth.issueSessionToken(authenticated);
@@ -414,7 +447,7 @@ export function createApp(ctx: CreateAppContext): Hono<AppEnv> {
     const authRequired = auth.isAuthRequired();
     const clientKey = resolveClientIpKey(c, Boolean(config.trustProxy));
     if (authRequired && token) {
-      const limit = auth.checkRateLimit(clientKey);
+      const limit = auth.checkBearerRateLimit(clientKey);
       if (!limit.allowed) {
         return c.json(
           { error: `Too many failed attempts. Retry in ${limit.retryAfterSec}s.` },
@@ -425,9 +458,12 @@ export function createApp(ctx: CreateAppContext): Hono<AppEnv> {
     const resolved = auth.resolveToken(token);
     if (!resolved) {
       if (authRequired && token) {
-        auth.recordFailedAttempt(clientKey);
+        auth.recordFailedBearerAttempt(clientKey);
       }
       return c.json({ error: 'Unauthorized. Provide a valid Bearer token.' }, 401);
+    }
+    if (authRequired && token) {
+      auth.clearBearerAttempts(clientKey);
     }
     // Personal API tokens (mpk_*) are strictly scoped to read-only export endpoints (iOS Shortcuts).
     if (
@@ -480,18 +516,23 @@ export function createApp(ctx: CreateAppContext): Hono<AppEnv> {
 
   app.post('/api/telemetry/claim', (c) => {
     const day = formatDateInTz(Math.floor(Date.now() / 1000), config.timeZone);
+    const month = day.slice(0, 7);
     const instance = db.getInstanceInfo();
-    const claims = db.getPendingTelemetryPeriods({ day, month: day.slice(0, 7) });
+    const claims = db.getPendingTelemetryPeriods({ day, month });
+    const lastVersion = db.getLastTelemetryVersion();
     return c.json({
       ok: true,
       instanceId: instance.id,
       instanceCreatedAt: instance.createdAt,
+      periodDay: day,
+      periodMonth: month,
+      lastVersion,
       claims,
     });
   });
 
   app.post('/api/telemetry/ack', async (c) => {
-    const day = formatDateInTz(Math.floor(Date.now() / 1000), config.timeZone);
+    const fallbackDay = formatDateInTz(Math.floor(Date.now() / 1000), config.timeZone);
     const parsedBody = await readJsonObject(c, { allowEmpty: true });
     if (!parsedBody.ok) {
       return c.json({ error: 'Invalid telemetry payload.' }, 400);
@@ -500,13 +541,27 @@ export function createApp(ctx: CreateAppContext): Hono<AppEnv> {
       install?: boolean;
       daily?: boolean;
       monthly?: boolean;
+      day?: unknown;
+      month?: unknown;
+      appVersion?: unknown;
     };
+    const ackDay =
+      typeof body.day === 'string' && isValidIsoCalendarDate(body.day) ? body.day : fallbackDay;
+    const ackMonth =
+      typeof body.month === 'string' && /^\d{4}-\d{2}$/.test(body.month)
+        ? body.month
+        : ackDay.slice(0, 7);
+    const appVersion =
+      typeof body.appVersion === 'string' && body.appVersion.trim()
+        ? body.appVersion.trim().slice(0, 64)
+        : undefined;
     db.ackTelemetryPeriods(
-      { day, month: day.slice(0, 7) },
+      { day: ackDay, month: ackMonth },
       {
         install: Boolean(body.install),
         daily: Boolean(body.daily),
         monthly: Boolean(body.monthly),
+        ...(appVersion ? { appVersion } : {}),
       },
     );
     return c.json({ ok: true });
@@ -578,10 +633,22 @@ export function createApp(ctx: CreateAppContext): Hono<AppEnv> {
       const needsCurrentCheck =
         auth.isAuthRequired() &&
         (Boolean(user.passwordHash) || (user.id === DEFAULT_USER_ID && auth.hasEnvPassword()));
-      if (needsCurrentCheck && !auth.verifyCurrentPasswordForUser(user, currentPassword ?? '')) {
-        return c.json({ error: 'Current password is incorrect.' }, 403);
+      if (needsCurrentCheck) {
+        const clientKey = `pw:${userId}:${resolveClientIpKey(c, Boolean(config.trustProxy))}`;
+        const limit = auth.checkRateLimit(clientKey);
+        if (!limit.allowed) {
+          return c.json(
+            { error: `Too many failed attempts. Retry in ${limit.retryAfterSec}s.` },
+            429,
+          );
+        }
+        if (!(await auth.verifyCurrentPasswordForUserAsync(user, currentPassword ?? ''))) {
+          auth.recordFailedAttempt(clientKey);
+          return c.json({ error: 'Current password is incorrect.' }, 403);
+        }
+        auth.clearAttempts(clientKey);
       }
-      nextPasswordHash = hashPassword(newPassword);
+      nextPasswordHash = await hashPasswordAsync(newPassword);
     }
 
     try {
@@ -616,11 +683,10 @@ export function createApp(ctx: CreateAppContext): Hono<AppEnv> {
       return c.json({ error: 'Admin permission required.' }, 403);
     }
     const users = db.listUsers().map((u) => {
-      const creds = db.loadMiCredentials(u.id);
       const syncStatus = db.getSyncStatus(u.id);
       return {
         ...u,
-        miConnected: creds !== null,
+        miConnected: db.hasMiCredentials(u.id),
         lastSyncAt: syncStatus.lastSyncAt,
       };
     });
@@ -676,7 +742,7 @@ export function createApp(ctx: CreateAppContext): Hono<AppEnv> {
       const created = db.createUser({
         username: username ?? '',
         displayName: displayName ?? '',
-        passwordHash: rawPassword ? hashPassword(rawPassword) : null,
+        passwordHash: rawPassword ? await hashPasswordAsync(rawPassword) : null,
         role: raw.role === 'admin' ? 'admin' : 'member',
       });
       return c.json({ ok: true, user: created }, 201);
@@ -728,8 +794,20 @@ export function createApp(ctx: CreateAppContext): Hono<AppEnv> {
           auth.isAuthRequired() &&
           (Boolean(selfUser.passwordHash) ||
             (selfUser.id === DEFAULT_USER_ID && auth.hasEnvPassword()));
-        if (needsCurrentCheck && !auth.verifyCurrentPasswordForUser(selfUser, currentPassword ?? '')) {
-          return c.json({ error: 'Current password is required to change your own password.' }, 403);
+        if (needsCurrentCheck) {
+          const clientKey = `pw:${userId}:${resolveClientIpKey(c, Boolean(config.trustProxy))}`;
+          const limit = auth.checkRateLimit(clientKey);
+          if (!limit.allowed) {
+            return c.json(
+              { error: `Too many failed attempts. Retry in ${limit.retryAfterSec}s.` },
+              429,
+            );
+          }
+          if (!(await auth.verifyCurrentPasswordForUserAsync(selfUser, currentPassword ?? ''))) {
+            auth.recordFailedAttempt(clientKey);
+            return c.json({ error: 'Current password is required to change your own password.' }, 403);
+          }
+          auth.clearAttempts(clientKey);
         }
       } else if (!auth.isAuthRequired()) {
         const adminRow = db.getUserById(userId);
@@ -743,7 +821,7 @@ export function createApp(ctx: CreateAppContext): Hono<AppEnv> {
           );
         }
       }
-      passwordHash = hashPassword(password);
+      passwordHash = await hashPasswordAsync(password);
     }
 
     if (raw.role === 'member' && auth.isAuthRequired()) {
@@ -802,6 +880,7 @@ export function createApp(ctx: CreateAppContext): Hono<AppEnv> {
         return c.json({ error: 'User not found.' }, 404);
       }
       scheduler.invalidateUserSync(targetId);
+      purgeUserCache(targetId);
       for (const [cid, entry] of challengeOwners.entries()) {
         if (entry.userId === targetId) challengeOwners.delete(cid);
       }
@@ -868,6 +947,14 @@ export function createApp(ctx: CreateAppContext): Hono<AppEnv> {
   app.post('/api/mi/login/password', async (c) => {
     pruneChallenges();
     const userId = c.get('userId');
+    const miLimitKey = `mi:${userId}:${resolveClientIpKey(c, Boolean(config.trustProxy))}`;
+    const miLimit = auth.checkRateLimit(miLimitKey);
+    if (!miLimit.allowed) {
+      return c.json(
+        { error: `Too many failed attempts. Retry in ${miLimit.retryAfterSec}s.` },
+        429,
+      );
+    }
     const parsedBody = await readJsonObject(c);
     if (!parsedBody.ok) {
       return c.json({ error: 'Invalid login payload.' }, 400);
@@ -908,12 +995,13 @@ export function createApp(ctx: CreateAppContext): Hono<AppEnv> {
       }
 
       if (outcome.status === 'challenge') {
-        challengeOwners.set(outcome.challenge.challengeId, { userId, createdAt: Date.now() });
+        recordChallengeOwner(outcome.challenge.challengeId, userId);
         return c.json({ ok: false, challenge: outcome.challenge }, 202);
       }
 
       const region = await discoverRegion(outcome.credentials);
       const saved = { ...outcome.credentials, region };
+      auth.clearAttempts(miLimitKey);
       scheduler.invalidateUserSync(userId);
       db.saveMiCredentials(saved, userId);
       void scheduler.syncInitial(userId);
@@ -924,6 +1012,7 @@ export function createApp(ctx: CreateAppContext): Hono<AppEnv> {
         healthHost: miHealthHost(saved.region),
       });
     } catch (err) {
+      auth.recordFailedAttempt(miLimitKey);
       if (challengeId) {
         challengeOwners.delete(challengeId);
       }
@@ -1001,6 +1090,10 @@ export function createApp(ctx: CreateAppContext): Hono<AppEnv> {
     const userId = c.get('userId');
     scheduler.invalidateUserSync(userId);
     db.clearMiCredentials(userId);
+    const prevStatus = db.getSyncStatus(userId);
+    if (prevStatus.lastSyncStatus === 'syncing') {
+      db.saveSyncStatus({ ...prevStatus, lastSyncStatus: 'idle' }, userId);
+    }
     return c.json({ ok: true });
   });
 
@@ -1036,7 +1129,7 @@ export function createApp(ctx: CreateAppContext): Hono<AppEnv> {
     const ver = db.getDataVersion(userId);
     const syncing = scheduler.isSyncing(userId);
     const cacheKey = `today:${userId}:${today}:${hourBucket}:v${ver}:s${syncing ? 1 : 0}`;
-    const etag = `W/"${cacheKey}"`;
+    const etag = `W/"${bootNonce}:${cacheKey}"`;
     return sendCachedJson(c, cacheKey, etag, () => {
       const overview = buildDailyOverview(db, today, config.timeZone, userId);
       return {
@@ -1060,7 +1153,7 @@ export function createApp(ctx: CreateAppContext): Hono<AppEnv> {
     const ver = db.getDataVersion(userId);
     const syncing = scheduler.isSyncing(userId);
     const cacheKey = `day:${userId}:${date}:${today}:${hourBucket}:v${ver}:s${syncing ? 1 : 0}`;
-    const etag = `W/"${cacheKey}"`;
+    const etag = `W/"${bootNonce}:${cacheKey}"`;
     return sendCachedJson(c, cacheKey, etag, () => {
       const overview = buildDailyOverview(db, date, config.timeZone, userId);
       return {
@@ -1074,13 +1167,14 @@ export function createApp(ctx: CreateAppContext): Hono<AppEnv> {
 
   app.get('/api/dashboard/trends', (c) => {
     const userId = c.get('userId');
-    const days = Number(c.req.query('days') ?? 30) || 30;
+    const rawDays = Number(c.req.query('days') ?? 30);
+    const days = Math.min(90, Math.max(7, Number.isFinite(rawDays) && rawDays > 0 ? Math.round(rawDays) : 30));
     const nowSec = Math.floor(Date.now() / 1000);
     const today = formatDateInTz(nowSec, config.timeZone);
     const hourBucket = Math.floor(nowSec / 3600);
     const ver = db.getDataVersion(userId);
     const cacheKey = `trends:${userId}:${days}:${today}:${hourBucket}:v${ver}`;
-    const etag = `W/"${cacheKey}"`;
+    const etag = `W/"${bootNonce}:${cacheKey}"`;
     return sendCachedJson(c, cacheKey, etag, () =>
       buildTrends(db, days, today, userId, config.timeZone),
     );

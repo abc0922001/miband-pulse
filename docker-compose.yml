@@ -6,8 +6,12 @@ services:
     # build: .
     container_name: miband-pulse
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     ports:
-      - "3000:3000"
+      # Bound to loopback by default so Open Mode isn't exposed on LAN/internet.
+      # Set BIND_HOST=0.0.0.0 (with API_AUTH_PASSWORD) when exposing directly or put behind a reverse proxy.
+      - "${BIND_HOST:-127.0.0.1}:${PORT:-3000}:3000"
     environment:
       - TZ=${TZ:-Asia/Taipei}
       - PORT=3000
