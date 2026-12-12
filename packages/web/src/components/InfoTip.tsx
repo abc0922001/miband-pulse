@@ -114,7 +114,7 @@ export function InfoTip({ text, align = 'center' }: InfoTipProps) {
         }}
         aria-label={text}
         aria-expanded={open}
-        className="relative inline-flex h-4 w-4 items-center justify-center rounded-full text-zinc-400 transition before:absolute before:-inset-2.5 before:content-[''] hover:text-zinc-700 focus:outline-none dark:text-zinc-500 dark:hover:text-zinc-200"
+        className="relative inline-flex h-4 w-4 items-center justify-center rounded-full text-zinc-400 transition before:absolute before:-inset-2.5 before:content-[''] hover:text-zinc-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:text-zinc-500 dark:hover:text-zinc-200"
       >
         <Info className="h-3.5 w-3.5" />
       </button>

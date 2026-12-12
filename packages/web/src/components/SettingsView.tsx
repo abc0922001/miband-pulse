@@ -690,184 +690,8 @@ export function SettingsView({
 
   return (
     <div className="grid grid-cols-1 gap-4 md:grid-cols-2 md:items-start">
-      {/* Account Card (Server mode only, hidden in Demo) */}
-      {!isStandalone && !IS_DEMO_MODE && activeUser && (
-        <div className="order-3 rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs dark:border-white/8 dark:bg-zinc-900/70 dark:shadow-none md:p-5">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="flex items-center gap-1.5 text-[13px] font-semibold tracking-tight text-zinc-800 dark:text-zinc-200">
-                <User className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                {t.accountSection}
-              </h3>
-              <span
-                className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
-                  activeUser.role === 'admin'
-                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
-                    : 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300'
-                }`}
-              >
-                {activeUser.role === 'admin' ? t.roleAdmin : t.roleMember}
-              </span>
-            </div>
-
-            <div className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-zinc-200/80 bg-zinc-50 px-3.5 py-2.5 dark:border-transparent dark:bg-zinc-950/80">
-              <div className="flex min-w-0 items-center gap-3">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 text-sm font-bold text-emerald-700 dark:text-emerald-400">
-                  {activeUser.displayName.slice(0, 1).toUpperCase()}
-                </div>
-                <div className="min-w-0">
-                  <div className="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                    {activeUser.displayName}
-                  </div>
-                  <div className="truncate font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
-                    @{activeUser.username}
-                  </div>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setEditingAccount((v) => !v);
-                  setChangePassword(false);
-                  setAccCurrentPass('');
-                  setAccNewPass('');
-                  setAccountError(null);
-                  setAccountMessage(null);
-                }}
-                className="flex shrink-0 items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
-              >
-                <UserCog className="h-3.5 w-3.5" />
-                {editingAccount ? t.cancel : t.editAccountBtn}
-              </button>
-            </div>
-
-            {accountError && (
-              <div className="mt-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
-                {accountError}
-              </div>
-            )}
-            {accountMessage && (
-              <div className="mt-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300">
-                {accountMessage}
-              </div>
-            )}
-
-            {editingAccount && (
-              <form onSubmit={handleSaveAccount} className="mt-3 space-y-2.5 border-t border-zinc-200/80 pt-3 dark:border-white/8">
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="mb-1 block text-[11px] text-zinc-600 dark:text-zinc-400">
-                      {t.displayNameLabel}
-                    </label>
-                    <input
-                      type="text"
-                      value={accDisplayName}
-                      onChange={(e) => setAccDisplayName(e.target.value)}
-                      className="h-9 w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-600 dark:focus:border-emerald-400/60 dark:focus:bg-zinc-950"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[11px] text-zinc-600 dark:text-zinc-400">
-                      {t.accountUsernameLabel}
-                    </label>
-                    <input
-                      type="text"
-                      value={accUsername}
-                      autoCapitalize="none"
-                      autoCorrect="off"
-                      onChange={(e) => setAccUsername(e.target.value)}
-                      className="h-9 w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 font-mono text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-600 dark:focus:border-emerald-400/60 dark:focus:bg-zinc-950"
-                    />
-                  </div>
-                </div>
-
-                <label className="flex cursor-pointer items-center gap-2 pt-0.5 text-xs text-zinc-600 dark:text-zinc-300">
-                  <input
-                    type="checkbox"
-                    checked={changePassword}
-                    onChange={(e) => {
-                      setChangePassword(e.target.checked);
-                      if (!e.target.checked) {
-                        setAccCurrentPass('');
-                        setAccNewPass('');
-                      }
-                    }}
-                    className="h-3.5 w-3.5 rounded border-zinc-300 accent-emerald-600 dark:border-white/20 dark:accent-emerald-400"
-                  />
-                  <span>{t.changePasswordToggle}</span>
-                </label>
-
-                {changePassword && (
-                  <div className="space-y-2.5">
-                    {needsCurrentPassword && (
-                      <div>
-                        <label className="mb-1 block text-[11px] text-zinc-600 dark:text-zinc-400">
-                          {t.currentPasswordLabel}
-                        </label>
-                        <div className="relative">
-                          <input
-                            type={showAccCurrentPass ? 'text' : 'password'}
-                            required={Boolean(accNewPass)}
-                            value={accCurrentPass}
-                            onChange={(e) => setAccCurrentPass(e.target.value)}
-                            className="h-9 w-full rounded-xl border border-zinc-200 bg-zinc-50 pl-3 pr-9 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-600 dark:focus:border-emerald-400/60 dark:focus:bg-zinc-950"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => setShowAccCurrentPass((v) => !v)}
-                            aria-label={showAccCurrentPass ? t.hideToken : t.showToken}
-                            className="absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-zinc-400 hover:text-zinc-700 dark:text-zinc-500 dark:hover:text-zinc-200"
-                          >
-                            {showAccCurrentPass ? (
-                              <EyeOff className="h-3.5 w-3.5" />
-                            ) : (
-                              <Eye className="h-3.5 w-3.5" />
-                            )}
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                    <div>
-                      <label className="mb-1 block text-[11px] text-zinc-600 dark:text-zinc-400">
-                        {t.newPasswordLabel}
-                      </label>
-                      <div className="relative">
-                        <input
-                          type={showAccNewPass ? 'text' : 'password'}
-                          minLength={accNewPass ? 4 : undefined}
-                          value={accNewPass}
-                          onChange={(e) => setAccNewPass(e.target.value)}
-                          className="h-9 w-full rounded-xl border border-zinc-200 bg-zinc-50 pl-3 pr-9 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-600 dark:focus:border-emerald-400/60 dark:focus:bg-zinc-950"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowAccNewPass((v) => !v)}
-                          aria-label={showAccNewPass ? t.hideToken : t.showToken}
-                          className="absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-zinc-400 hover:text-zinc-700 dark:text-zinc-500 dark:hover:text-zinc-200"
-                        >
-                          {showAccNewPass ? (
-                            <EyeOff className="h-3.5 w-3.5" />
-                          ) : (
-                            <Eye className="h-3.5 w-3.5" />
-                          )}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                )}
-                <button
-                  type="submit"
-                  disabled={accountBusy}
-                  className="w-full rounded-xl bg-zinc-900 py-2 text-xs font-semibold text-white hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-white"
-                >
-                  {t.saveAccountBtn}
-                </button>
-              </form>
-            )}
-          </div>
-        )}
-
         {/* Mi Fitness Account Card */}
-        <div className="order-1 rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs dark:border-white/8 dark:bg-zinc-900/70 dark:shadow-none md:p-5">
+        <div className="rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs dark:border-white/8 dark:bg-zinc-900/70 dark:shadow-none md:p-5">
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-[13px] font-semibold tracking-tight text-zinc-800 dark:text-zinc-200">
               {t.miAccountSection}
@@ -1189,187 +1013,419 @@ export function SettingsView({
           )}
         </div>
 
-        {/* Standalone On-Device Storage & Maintenance (Mobile app — placed lower as rare maintenance) */}
-        {isStandalone ? (
-          <div className="order-6 rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs dark:border-white/8 dark:bg-zinc-900/70 dark:shadow-none md:col-span-2 md:p-5">
+        {/* Physiology Profile & Daily Goals (prioritized right at top alongside Mi Account) */}
+        {profile ? (
+          <form
+            onSubmit={handleSaveProfile}
+            className="space-y-3 rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs dark:border-white/8 dark:bg-zinc-900/70 dark:shadow-none md:p-5"
+          >
+            <h3 className="flex items-center gap-1.5 text-[13px] font-semibold tracking-tight text-zinc-800 dark:text-zinc-200">
+              <Sliders className="h-3.5 w-3.5 text-indigo-500 dark:text-indigo-400" />
+              {t.profileSection}
+            </h3>
+
+            {profileError && (
+              <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
+                {profileError}
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 items-end gap-3">
+              <div>
+                <label className="mb-1 block text-xs leading-snug text-zinc-600 dark:text-zinc-400">
+                  {t.age}
+                </label>
+                <input
+                  type="number"
+                  min={10}
+                  max={110}
+                  value={ageDraft}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setAgeDraft(val);
+                    const n = Number(val);
+                    if (val.trim() !== '' && Number.isFinite(n)) {
+                      setProfile({ ...profile, age: n });
+                    }
+                  }}
+                  onBlur={() => {
+                    const clamped = Math.min(110, Math.max(10, Math.round(Number(ageDraft) || 30)));
+                    setAgeDraft(String(clamped));
+                    setProfile({ ...profile, age: clamped });
+                  }}
+                  className="h-10 w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 text-sm text-zinc-900 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:focus:border-emerald-400/60 dark:focus:bg-zinc-950"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs leading-snug text-zinc-600 dark:text-zinc-400">
+                  {t.sex}
+                </label>
+                <div className="relative">
+                  <select
+                    value={profile.sex}
+                    onChange={(e) =>
+                      setProfile({
+                        ...profile,
+                        sex: e.target.value as UserProfileSettings['sex'],
+                      })
+                    }
+                    className="h-10 w-full appearance-none rounded-xl border border-zinc-200 bg-zinc-50 pl-3 pr-10 text-sm text-zinc-900 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:focus:border-emerald-400/60 dark:focus:bg-zinc-950"
+                  >
+                    <option value="male">{t.male}</option>
+                    <option value="female">{t.female}</option>
+                    <option value="other">{t.other}</option>
+                  </select>
+                  <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 items-end gap-3">
+              <div>
+                <label className="mb-1 block text-xs leading-snug text-zinc-600 dark:text-zinc-400">
+                  {t.heightCmLabel}
+                </label>
+                <input
+                  type="number"
+                  min={100}
+                  max={250}
+                  value={profile.heightCm ?? ''}
+                  onChange={(e) =>
+                    setProfile({
+                      ...profile,
+                      heightCm: e.target.value ? Number(e.target.value) : null,
+                    })
+                  }
+                  placeholder="175 cm"
+                  className="h-10 w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-600 dark:focus:border-emerald-400/60 dark:focus:bg-zinc-950"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs leading-snug text-zinc-600 dark:text-zinc-400">
+                  {t.weightKgLabel}
+                </label>
+                <input
+                  type="number"
+                  min={30}
+                  max={250}
+                  step="0.1"
+                  value={profile.weightKg ?? ''}
+                  onChange={(e) =>
+                    setProfile({
+                      ...profile,
+                      weightKg: e.target.value ? Number(e.target.value) : null,
+                    })
+                  }
+                  placeholder="70 kg"
+                  className="h-10 w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-600 dark:focus:border-emerald-400/60 dark:focus:bg-zinc-950"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs text-zinc-600 dark:text-zinc-400">
+                {t.customMaxHr}
+              </label>
+              <input
+                type="number"
+                min={120}
+                max={230}
+                value={profile.customMaxHr ?? ''}
+                onChange={(e) =>
+                  setProfile({
+                    ...profile,
+                    customMaxHr: e.target.value ? Number(e.target.value) : null,
+                  })
+                }
+                placeholder={`${Math.round(208 - 0.7 * profile.age)} bpm`}
+                className="h-10 w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-600 dark:focus:border-emerald-400/60 dark:focus:bg-zinc-950"
+              />
+            </div>
+
+            <div className={`grid items-end gap-3 ${IS_DEMO_MODE ? 'grid-cols-1' : 'grid-cols-2'}`}>
+              <div>
+                <label className="mb-1 block text-xs leading-snug text-zinc-600 dark:text-zinc-400">
+                  {t.baseSleepNeed}
+                </label>
+                <div className="relative">
+                  <select
+                    value={profile.baseSleepNeedMin}
+                    onChange={(e) =>
+                      setProfile({ ...profile, baseSleepNeedMin: Number(e.target.value) || 450 })
+                    }
+                    className="h-10 w-full appearance-none rounded-xl border border-zinc-200 bg-zinc-50 pl-3 pr-10 text-sm text-zinc-900 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:focus:border-emerald-400/60 dark:focus:bg-zinc-950"
+                  >
+                    {Array.from({ length: 19 }, (_, idx) => 330 + idx * 15).map((min) => (
+                      <option key={min} value={min}>
+                        {Math.floor(min / 60)}h {String(min % 60).padStart(2, '0')}m
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
+                </div>
+              </div>
+              {!IS_DEMO_MODE && (
+                <div>
+                  <label className="mb-1 block text-xs leading-snug text-zinc-600 dark:text-zinc-400">
+                    {t.syncInterval}
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={1440}
+                    value={syncIntervalDraft}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setSyncIntervalDraft(val);
+                      const n = Number(val);
+                      if (val.trim() !== '' && Number.isFinite(n)) {
+                        setProfile({ ...profile, syncIntervalMinutes: n });
+                      }
+                    }}
+                    onBlur={() => {
+                      const clamped = Math.min(
+                        1440,
+                        Math.max(
+                          0,
+                          Math.round(
+                            syncIntervalDraft.trim() === '' ? 0 : Number(syncIntervalDraft) || 0,
+                          ),
+                        ),
+                      );
+                      setSyncIntervalDraft(String(clamped));
+                      setProfile({ ...profile, syncIntervalMinutes: clamped });
+                    }}
+                    className="h-10 w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 text-sm text-zinc-900 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:focus:border-emerald-400/60 dark:focus:bg-zinc-950"
+                  />
+                </div>
+              )}
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs text-zinc-600 dark:text-zinc-400">
+                {t.stepGoalLabel}
+              </label>
+              <div className="relative">
+                <select
+                  value={profile.stepGoal ?? 8000}
+                  onChange={(e) =>
+                    setProfile({ ...profile, stepGoal: Number(e.target.value) || 8000 })
+                  }
+                  className="h-10 w-full appearance-none rounded-xl border border-zinc-200 bg-zinc-50 pl-3 pr-10 text-sm text-zinc-900 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:focus:border-emerald-400/60 dark:focus:bg-zinc-950"
+                >
+                  {Array.from({ length: 35 }, (_, idx) => 3000 + idx * 500).map((n) => (
+                    <option key={n} value={n}>
+                      {n.toLocaleString()} {t.stepsUnit}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={profileSaving}
+              className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-zinc-900 py-2.5 text-xs font-semibold text-white hover:bg-zinc-800 disabled:opacity-60 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-white"
+            >
+              {profileSaving ? (
+                <>
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                  {t.saving}
+                </>
+              ) : savedNotice ? (
+                <>
+                  <Check className="h-4 w-4 text-emerald-400 dark:text-emerald-600" />
+                  {t.saved}
+                </>
+              ) : (
+                t.saveProfile
+              )}
+            </button>
+          </form>
+        ) : initialLoading ? (
+          <div className="h-80 animate-pulse rounded-2xl border border-zinc-200/90 bg-white p-5 dark:border-white/8 dark:bg-zinc-900/70" />
+        ) : null}
+
+      {/* Account Card (Server mode only, hidden in Demo) */}
+      {!isStandalone && !IS_DEMO_MODE && activeUser && (
+        <div className="rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs dark:border-white/8 dark:bg-zinc-900/70 dark:shadow-none md:p-5">
             <div className="flex items-center justify-between gap-2">
               <h3 className="flex items-center gap-1.5 text-[13px] font-semibold tracking-tight text-zinc-800 dark:text-zinc-200">
-                <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                {t.standaloneSection}
+                <User className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                {t.accountSection}
               </h3>
-              <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
-                {localAdapter.platform === 'ios'
-                  ? 'iOS'
-                  : localAdapter.platform === 'android'
-                    ? 'Android'
-                    : t.standaloneBadge}
+              <span
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                  activeUser.role === 'admin'
+                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                    : 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300'
+                }`}
+              >
+                {activeUser.role === 'admin' ? t.roleAdmin : t.roleMember}
               </span>
             </div>
-            <p className="mt-2 text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">
-              {t.standaloneStorageSummary}
-            </p>
-            <details className="group mt-1.5 text-[11px] text-zinc-500 dark:text-zinc-400">
-              <summary className="inline-flex cursor-pointer list-none select-none items-center gap-1 font-medium text-zinc-600 hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-zinc-100 [&::-webkit-details-marker]:hidden">
-                <span>{t.standaloneDetailsSummary}</span>
-                <ChevronDown className="h-3.5 w-3.5 transition-transform group-open:rotate-180" />
-              </summary>
-              <p className="mt-1.5 rounded-lg bg-zinc-50 px-2.5 py-2 leading-relaxed text-zinc-600 dark:bg-zinc-950/70 dark:text-zinc-400">
-                {t.standaloneStorageHint}
-              </p>
-            </details>
-            {cacheError && (
-              <div className="mt-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
-                {cacheError}
-              </div>
-            )}
-            {cacheMessage && (
-              <div className="mt-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300">
-                {cacheMessage}
-              </div>
-            )}
-            {localAdapter.clearLocalData && (
-              confirmClearCache ? (
-                <div className="mt-3 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3">
-                  <p className="text-xs leading-relaxed text-rose-800 dark:text-rose-200">
-                    {t.clearLocalCacheConfirm}
-                  </p>
-                  <div className="mt-2.5 flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={busy || syncBusy || bgSyncing}
-                      onClick={() => void handleClearLocalCache()}
-                      className="flex-1 rounded-lg bg-rose-600 py-1.5 text-xs font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
-                    >
-                      {t.clearLocalCacheBtn}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => setConfirmClearCache(false)}
-                      className="flex-1 rounded-lg border border-zinc-200 bg-white py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-300"
-                    >
-                      {t.cancel}
-                    </button>
+
+            <div className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-zinc-200/80 bg-zinc-50 px-3.5 py-2.5 dark:border-transparent dark:bg-zinc-950/80">
+              <div className="flex min-w-0 items-center gap-3">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 text-sm font-bold text-emerald-700 dark:text-emerald-400">
+                  {activeUser.displayName.slice(0, 1).toUpperCase()}
+                </div>
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                    {activeUser.displayName}
+                  </div>
+                  <div className="truncate font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
+                    @{activeUser.username}
                   </div>
                 </div>
-              ) : (
-                <button
-                  type="button"
-                  disabled={busy || syncBusy || bgSyncing}
-                  onClick={() => setConfirmClearCache(true)}
-                  className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-100 disabled:opacity-50 dark:border-white/10 dark:bg-zinc-950/70 dark:text-zinc-300 dark:hover:bg-zinc-800"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  {t.clearLocalCacheBtn}
-                </button>
-              )
-            )}
-          </div>
-        ) : !IS_DEMO_MODE ? (
-          <div className="order-5 rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs dark:border-white/8 dark:bg-zinc-900/70 dark:shadow-none md:col-span-2 md:p-5">
-            <h3 className="flex items-center gap-1.5 text-[13px] font-semibold tracking-tight text-zinc-800 dark:text-zinc-200">
-              <Smartphone className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-              {t.shortcutsSection}
-            </h3>
-            <p className="mt-1.5 text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">
-              {t.shortcutsHint}
-            </p>
-            <div className="mt-2 overflow-x-auto whitespace-nowrap rounded-xl border border-zinc-200/80 bg-zinc-50 px-3 py-2 font-mono text-[11px] text-emerald-700 dark:border-transparent dark:bg-zinc-950 dark:text-emerald-300">
-              GET {exportUrl}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingAccount((v) => !v);
+                  setChangePassword(false);
+                  setAccCurrentPass('');
+                  setAccNewPass('');
+                  setAccountError(null);
+                  setAccountMessage(null);
+                }}
+                className="flex shrink-0 items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+              >
+                <UserCog className="h-3.5 w-3.5" />
+                {editingAccount ? t.cancel : t.editAccountBtn}
+              </button>
             </div>
 
-            {shortcutsError && (
-              <div className="mt-2.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
-                {shortcutsError}
+            {accountError && (
+              <div className="mt-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
+                {accountError}
+              </div>
+            )}
+            {accountMessage && (
+              <div className="mt-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300">
+                {accountMessage}
               </div>
             )}
 
-            {personalToken && (
-              <div className="mt-3 space-y-2">
-                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                  <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
-                    {t.personalTokenLabel}
-                  </span>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setShowPersonalToken((v) => !v)}
-                      className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-zinc-200 bg-white px-2.5 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
-                    >
-                      {showPersonalToken ? (
-                        <>
-                          <EyeOff className="h-3.5 w-3.5" /> {t.hideTokenBtn}
-                        </>
-                      ) : (
-                        <>
-                          <Eye className="h-3.5 w-3.5" /> {t.showTokenBtn}
-                        </>
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleCopyPersonalToken()}
-                      className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-zinc-200 bg-white px-2.5 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
-                    >
-                      <Copy className="h-3.5 w-3.5" />
-                      {copiedToken ? t.copiedBtn : t.copyTokenBtn}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmRotateToken((v) => !v)}
-                      className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 text-[11px] font-medium text-amber-700 hover:bg-amber-500/20 dark:border-amber-400/30 dark:text-amber-300"
-                    >
-                      <RefreshCw className="h-3.5 w-3.5" /> {t.rotateTokenBtn}
-                    </button>
+            {editingAccount && (
+              <form onSubmit={handleSaveAccount} className="mt-3 space-y-2.5 border-t border-zinc-200/80 pt-3 dark:border-white/8">
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="mb-1 block text-[11px] text-zinc-600 dark:text-zinc-400">
+                      {t.displayNameLabel}
+                    </label>
+                    <input
+                      type="text"
+                      value={accDisplayName}
+                      onChange={(e) => setAccDisplayName(e.target.value)}
+                      className="h-9 w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-600 dark:focus:border-emerald-400/60 dark:focus:bg-zinc-950"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] text-zinc-600 dark:text-zinc-400">
+                      {t.accountUsernameLabel}
+                    </label>
+                    <input
+                      type="text"
+                      value={accUsername}
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      onChange={(e) => setAccUsername(e.target.value)}
+                      className="h-9 w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 font-mono text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-600 dark:focus:border-emerald-400/60 dark:focus:bg-zinc-950"
+                    />
                   </div>
                 </div>
-                {confirmRotateToken && (
-                  <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3">
-                    <p className="text-xs leading-relaxed text-amber-900 dark:text-amber-200">
-                      {t.rotateTokenConfirm}
-                    </p>
-                    <div className="mt-2.5 flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => void handleRotatePersonalToken()}
-                        className="flex-1 rounded-lg bg-amber-500 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-amber-400"
-                      >
-                        {t.rotateTokenBtn}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmRotateToken(false)}
-                        className="flex-1 rounded-lg border border-zinc-200 bg-white py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-300"
-                      >
-                        {t.cancel}
-                      </button>
+
+                <label className="flex cursor-pointer items-center gap-2 pt-0.5 text-xs text-zinc-600 dark:text-zinc-300">
+                  <input
+                    type="checkbox"
+                    checked={changePassword}
+                    onChange={(e) => {
+                      setChangePassword(e.target.checked);
+                      if (!e.target.checked) {
+                        setAccCurrentPass('');
+                        setAccNewPass('');
+                      }
+                    }}
+                    className="h-3.5 w-3.5 rounded border-zinc-300 accent-emerald-600 dark:border-white/20 dark:accent-emerald-400"
+                  />
+                  <span>{t.changePasswordToggle}</span>
+                </label>
+
+                {changePassword && (
+                  <div className="space-y-2.5">
+                    {needsCurrentPassword && (
+                      <div>
+                        <label className="mb-1 block text-[11px] text-zinc-600 dark:text-zinc-400">
+                          {t.currentPasswordLabel}
+                        </label>
+                        <div className="relative">
+                          <input
+                            type={showAccCurrentPass ? 'text' : 'password'}
+                            required={Boolean(accNewPass)}
+                            value={accCurrentPass}
+                            onChange={(e) => setAccCurrentPass(e.target.value)}
+                            className="h-9 w-full rounded-xl border border-zinc-200 bg-zinc-50 pl-3 pr-9 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-600 dark:focus:border-emerald-400/60 dark:focus:bg-zinc-950"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowAccCurrentPass((v) => !v)}
+                            aria-label={showAccCurrentPass ? t.hideToken : t.showToken}
+                            className="absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-zinc-400 hover:text-zinc-700 dark:text-zinc-500 dark:hover:text-zinc-200"
+                          >
+                            {showAccCurrentPass ? (
+                              <EyeOff className="h-3.5 w-3.5" />
+                            ) : (
+                              <Eye className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                    <div>
+                      <label className="mb-1 block text-[11px] text-zinc-600 dark:text-zinc-400">
+                        {t.newPasswordLabel}
+                      </label>
+                      <div className="relative">
+                        <input
+                          type={showAccNewPass ? 'text' : 'password'}
+                          minLength={accNewPass ? 4 : undefined}
+                          value={accNewPass}
+                          onChange={(e) => setAccNewPass(e.target.value)}
+                          className="h-9 w-full rounded-xl border border-zinc-200 bg-zinc-50 pl-3 pr-9 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-600 dark:focus:border-emerald-400/60 dark:focus:bg-zinc-950"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowAccNewPass((v) => !v)}
+                          aria-label={showAccNewPass ? t.hideToken : t.showToken}
+                          className="absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-zinc-400 hover:text-zinc-700 dark:text-zinc-500 dark:hover:text-zinc-200"
+                        >
+                          {showAccNewPass ? (
+                            <EyeOff className="h-3.5 w-3.5" />
+                          ) : (
+                            <Eye className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                      </div>
                     </div>
                   </div>
                 )}
-                <div className="overflow-x-auto whitespace-nowrap rounded-xl border border-zinc-200/80 bg-zinc-50 px-3 py-2 font-mono text-[11px] text-zinc-700 dark:border-transparent dark:bg-zinc-950 dark:text-zinc-300">
-                  {showPersonalToken
-                    ? personalToken
-                    : `${personalToken.slice(0, 8)}••••••••••••••••${personalToken.slice(-4)}`}
-                </div>
-              </div>
+                <button
+                  type="submit"
+                  disabled={accountBusy}
+                  className="w-full rounded-xl bg-zinc-900 py-2 text-xs font-semibold text-white hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-white"
+                >
+                  {t.saveAccountBtn}
+                </button>
+              </form>
             )}
           </div>
-        ) : null}
-
-        {!isStandalone && authRequired && (
-          <button
-            type="button"
-            onClick={onLock}
-            className="order-8 flex w-full items-center justify-center gap-1.5 rounded-2xl border border-zinc-200/90 bg-white py-3 text-xs font-medium text-zinc-700 shadow-xs hover:border-rose-500/40 hover:text-rose-600 dark:border-white/10 dark:bg-zinc-900/70 dark:text-zinc-300 dark:shadow-none dark:hover:text-rose-300 md:col-span-2"
-          >
-            <LogOut className="h-3.5 w-3.5" />
-            {t.lockSession}
-          </button>
         )}
 
         {/* Family Members (Server Admin only, hidden in Demo) */}
         {isAdmin && !IS_DEMO_MODE && (
-          <div className="order-4 rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs dark:border-white/8 dark:bg-zinc-900/70 dark:shadow-none md:p-5">
+          <div className="rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs dark:border-white/8 dark:bg-zinc-900/70 dark:shadow-none md:p-5">
             <div className="flex items-center justify-between gap-2">
               <h3 className="flex items-center gap-1.5 text-[13px] font-semibold tracking-tight text-zinc-800 dark:text-zinc-200">
                 <Users className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400" />
@@ -1629,242 +1685,175 @@ export function SettingsView({
           </div>
         )}
 
-        {/* Physiology Profile & Daily Goals (prioritized right at top alongside Mi Account) */}
-        {profile ? (
-          <form
-            onSubmit={handleSaveProfile}
-            className="order-2 space-y-3 rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs dark:border-white/8 dark:bg-zinc-900/70 dark:shadow-none md:p-5"
-          >
+        {/* Standalone On-Device Storage & Maintenance (Mobile app — placed lower as rare maintenance) */}
+        {isStandalone ? (
+          <div className="rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs dark:border-white/8 dark:bg-zinc-900/70 dark:shadow-none md:col-span-2 md:p-5">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="flex items-center gap-1.5 text-[13px] font-semibold tracking-tight text-zinc-800 dark:text-zinc-200">
+                <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                {t.standaloneSection}
+              </h3>
+              <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                {localAdapter.platform === 'ios'
+                  ? 'iOS'
+                  : localAdapter.platform === 'android'
+                    ? 'Android'
+                    : t.standaloneBadge}
+              </span>
+            </div>
+            <p className="mt-2 text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">
+              {t.standaloneStorageSummary}
+            </p>
+            <details className="group mt-1.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+              <summary className="inline-flex cursor-pointer list-none select-none items-center gap-1 font-medium text-zinc-600 hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-zinc-100 [&::-webkit-details-marker]:hidden">
+                <span>{t.standaloneDetailsSummary}</span>
+                <ChevronDown className="h-3.5 w-3.5 transition-transform group-open:rotate-180" />
+              </summary>
+              <p className="mt-1.5 rounded-lg bg-zinc-50 px-2.5 py-2 leading-relaxed text-zinc-600 dark:bg-zinc-950/70 dark:text-zinc-400">
+                {t.standaloneStorageHint}
+              </p>
+            </details>
+            {cacheError && (
+              <div className="mt-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
+                {cacheError}
+              </div>
+            )}
+            {cacheMessage && (
+              <div className="mt-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300">
+                {cacheMessage}
+              </div>
+            )}
+            {localAdapter.clearLocalData && (
+              confirmClearCache ? (
+                <div className="mt-3 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3">
+                  <p className="text-xs leading-relaxed text-rose-800 dark:text-rose-200">
+                    {t.clearLocalCacheConfirm}
+                  </p>
+                  <div className="mt-2.5 flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={busy || syncBusy || bgSyncing}
+                      onClick={() => void handleClearLocalCache()}
+                      className="flex-1 rounded-lg bg-rose-600 py-1.5 text-xs font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
+                    >
+                      {t.clearLocalCacheBtn}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setConfirmClearCache(false)}
+                      className="flex-1 rounded-lg border border-zinc-200 bg-white py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-300"
+                    >
+                      {t.cancel}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={busy || syncBusy || bgSyncing}
+                  onClick={() => setConfirmClearCache(true)}
+                  className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-100 disabled:opacity-50 dark:border-white/10 dark:bg-zinc-950/70 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  {t.clearLocalCacheBtn}
+                </button>
+              )
+            )}
+          </div>
+        ) : !IS_DEMO_MODE ? (
+          <div className="rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs dark:border-white/8 dark:bg-zinc-900/70 dark:shadow-none md:col-span-2 md:p-5">
             <h3 className="flex items-center gap-1.5 text-[13px] font-semibold tracking-tight text-zinc-800 dark:text-zinc-200">
-              <Sliders className="h-3.5 w-3.5 text-indigo-500 dark:text-indigo-400" />
-              {t.profileSection}
+              <Smartphone className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+              {t.shortcutsSection}
             </h3>
+            <p className="mt-1.5 text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">
+              {t.shortcutsHint}
+            </p>
+            <div className="mt-2 overflow-x-auto whitespace-nowrap rounded-xl border border-zinc-200/80 bg-zinc-50 px-3 py-2 font-mono text-[11px] text-emerald-700 dark:border-transparent dark:bg-zinc-950 dark:text-emerald-300">
+              GET {exportUrl}
+            </div>
 
-            {profileError && (
-              <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
-                {profileError}
+            {shortcutsError && (
+              <div className="mt-2.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
+                {shortcutsError}
               </div>
             )}
 
-            <div className="grid grid-cols-2 items-end gap-3">
-              <div>
-                <label className="mb-1 block text-xs leading-snug text-zinc-600 dark:text-zinc-400">
-                  {t.age}
-                </label>
-                <input
-                  type="number"
-                  min={10}
-                  max={110}
-                  value={ageDraft}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setAgeDraft(val);
-                    const n = Number(val);
-                    if (val.trim() !== '' && Number.isFinite(n)) {
-                      setProfile({ ...profile, age: n });
-                    }
-                  }}
-                  onBlur={() => {
-                    const clamped = Math.min(110, Math.max(10, Math.round(Number(ageDraft) || 30)));
-                    setAgeDraft(String(clamped));
-                    setProfile({ ...profile, age: clamped });
-                  }}
-                  className="h-10 w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 text-sm text-zinc-900 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:focus:border-emerald-400/60 dark:focus:bg-zinc-950"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs leading-snug text-zinc-600 dark:text-zinc-400">
-                  {t.sex}
-                </label>
-                <div className="relative">
-                  <select
-                    value={profile.sex}
-                    onChange={(e) =>
-                      setProfile({
-                        ...profile,
-                        sex: e.target.value as UserProfileSettings['sex'],
-                      })
-                    }
-                    className="h-10 w-full appearance-none rounded-xl border border-zinc-200 bg-zinc-50 pl-3 pr-10 text-sm text-zinc-900 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:focus:border-emerald-400/60 dark:focus:bg-zinc-950"
-                  >
-                    <option value="male">{t.male}</option>
-                    <option value="female">{t.female}</option>
-                    <option value="other">{t.other}</option>
-                  </select>
-                  <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
+            {personalToken && (
+              <div className="mt-3 space-y-2">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                  <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                    {t.personalTokenLabel}
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setShowPersonalToken((v) => !v)}
+                      className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-zinc-200 bg-white px-2.5 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                    >
+                      {showPersonalToken ? (
+                        <>
+                          <EyeOff className="h-3.5 w-3.5" /> {t.hideTokenBtn}
+                        </>
+                      ) : (
+                        <>
+                          <Eye className="h-3.5 w-3.5" /> {t.showTokenBtn}
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyPersonalToken()}
+                      className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-zinc-200 bg-white px-2.5 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                      {copiedToken ? t.copiedBtn : t.copyTokenBtn}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmRotateToken((v) => !v)}
+                      className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 text-[11px] font-medium text-amber-700 hover:bg-amber-500/20 dark:border-amber-400/30 dark:text-amber-300"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" /> {t.rotateTokenBtn}
+                    </button>
+                  </div>
+                </div>
+                {confirmRotateToken && (
+                  <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3">
+                    <p className="text-xs leading-relaxed text-amber-900 dark:text-amber-200">
+                      {t.rotateTokenConfirm}
+                    </p>
+                    <div className="mt-2.5 flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleRotatePersonalToken()}
+                        className="flex-1 rounded-lg bg-amber-500 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-amber-400"
+                      >
+                        {t.rotateTokenBtn}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmRotateToken(false)}
+                        className="flex-1 rounded-lg border border-zinc-200 bg-white py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-300"
+                      >
+                        {t.cancel}
+                      </button>
+                    </div>
+                  </div>
+                )}
+                <div className="overflow-x-auto whitespace-nowrap rounded-xl border border-zinc-200/80 bg-zinc-50 px-3 py-2 font-mono text-[11px] text-zinc-700 dark:border-transparent dark:bg-zinc-950 dark:text-zinc-300">
+                  {showPersonalToken
+                    ? personalToken
+                    : `${personalToken.slice(0, 8)}••••••••••••••••${personalToken.slice(-4)}`}
                 </div>
               </div>
-            </div>
-
-            <div className="grid grid-cols-2 items-end gap-3">
-              <div>
-                <label className="mb-1 block text-xs leading-snug text-zinc-600 dark:text-zinc-400">
-                  {t.heightCmLabel}
-                </label>
-                <input
-                  type="number"
-                  min={100}
-                  max={250}
-                  value={profile.heightCm ?? ''}
-                  onChange={(e) =>
-                    setProfile({
-                      ...profile,
-                      heightCm: e.target.value ? Number(e.target.value) : null,
-                    })
-                  }
-                  placeholder="175 cm"
-                  className="h-10 w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-600 dark:focus:border-emerald-400/60 dark:focus:bg-zinc-950"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs leading-snug text-zinc-600 dark:text-zinc-400">
-                  {t.weightKgLabel}
-                </label>
-                <input
-                  type="number"
-                  min={30}
-                  max={250}
-                  step="0.1"
-                  value={profile.weightKg ?? ''}
-                  onChange={(e) =>
-                    setProfile({
-                      ...profile,
-                      weightKg: e.target.value ? Number(e.target.value) : null,
-                    })
-                  }
-                  placeholder="70 kg"
-                  className="h-10 w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-600 dark:focus:border-emerald-400/60 dark:focus:bg-zinc-950"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs text-zinc-600 dark:text-zinc-400">
-                {t.customMaxHr}
-              </label>
-              <input
-                type="number"
-                min={120}
-                max={230}
-                value={profile.customMaxHr ?? ''}
-                onChange={(e) =>
-                  setProfile({
-                    ...profile,
-                    customMaxHr: e.target.value ? Number(e.target.value) : null,
-                  })
-                }
-                placeholder={`${Math.round(208 - 0.7 * profile.age)} bpm`}
-                className="h-10 w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-600 dark:focus:border-emerald-400/60 dark:focus:bg-zinc-950"
-              />
-            </div>
-
-            <div className={`grid items-end gap-3 ${IS_DEMO_MODE ? 'grid-cols-1' : 'grid-cols-2'}`}>
-              <div>
-                <label className="mb-1 block text-xs leading-snug text-zinc-600 dark:text-zinc-400">
-                  {t.baseSleepNeed}
-                </label>
-                <div className="relative">
-                  <select
-                    value={profile.baseSleepNeedMin}
-                    onChange={(e) =>
-                      setProfile({ ...profile, baseSleepNeedMin: Number(e.target.value) || 450 })
-                    }
-                    className="h-10 w-full appearance-none rounded-xl border border-zinc-200 bg-zinc-50 pl-3 pr-10 text-sm text-zinc-900 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:focus:border-emerald-400/60 dark:focus:bg-zinc-950"
-                  >
-                    {Array.from({ length: 19 }, (_, idx) => 330 + idx * 15).map((min) => (
-                      <option key={min} value={min}>
-                        {Math.floor(min / 60)}h {String(min % 60).padStart(2, '0')}m
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
-                </div>
-              </div>
-              {!IS_DEMO_MODE && (
-                <div>
-                  <label className="mb-1 block text-xs leading-snug text-zinc-600 dark:text-zinc-400">
-                    {t.syncInterval}
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    max={1440}
-                    value={syncIntervalDraft}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setSyncIntervalDraft(val);
-                      const n = Number(val);
-                      if (val.trim() !== '' && Number.isFinite(n)) {
-                        setProfile({ ...profile, syncIntervalMinutes: n });
-                      }
-                    }}
-                    onBlur={() => {
-                      const clamped = Math.min(
-                        1440,
-                        Math.max(
-                          0,
-                          Math.round(
-                            syncIntervalDraft.trim() === '' ? 0 : Number(syncIntervalDraft) || 0,
-                          ),
-                        ),
-                      );
-                      setSyncIntervalDraft(String(clamped));
-                      setProfile({ ...profile, syncIntervalMinutes: clamped });
-                    }}
-                    className="h-10 w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 text-sm text-zinc-900 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:focus:border-emerald-400/60 dark:focus:bg-zinc-950"
-                  />
-                </div>
-              )}
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs text-zinc-600 dark:text-zinc-400">
-                {t.stepGoalLabel}
-              </label>
-              <div className="relative">
-                <select
-                  value={profile.stepGoal ?? 8000}
-                  onChange={(e) =>
-                    setProfile({ ...profile, stepGoal: Number(e.target.value) || 8000 })
-                  }
-                  className="h-10 w-full appearance-none rounded-xl border border-zinc-200 bg-zinc-50 pl-3 pr-10 text-sm text-zinc-900 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:focus:border-emerald-400/60 dark:focus:bg-zinc-950"
-                >
-                  {Array.from({ length: 35 }, (_, idx) => 3000 + idx * 500).map((n) => (
-                    <option key={n} value={n}>
-                      {n.toLocaleString()} {t.stepsUnit}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              disabled={profileSaving}
-              className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-zinc-900 py-2.5 text-xs font-semibold text-white hover:bg-zinc-800 disabled:opacity-60 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-white"
-            >
-              {profileSaving ? (
-                <>
-                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                  {t.saving}
-                </>
-              ) : savedNotice ? (
-                <>
-                  <Check className="h-4 w-4 text-emerald-400 dark:text-emerald-600" />
-                  {t.saved}
-                </>
-              ) : (
-                t.saveProfile
-              )}
-            </button>
-          </form>
-        ) : initialLoading ? (
-          <div className="order-2 h-80 animate-pulse rounded-2xl border border-zinc-200/90 bg-white p-5 dark:border-white/8 dark:bg-zinc-900/70" />
+            )}
+          </div>
         ) : null}
 
       {/* Version & Update Check Card */}
-      <div className="order-7 rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs dark:border-white/8 dark:bg-zinc-900/70 dark:shadow-none md:col-span-2 md:p-5">
+      <div className="rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs dark:border-white/8 dark:bg-zinc-900/70 dark:shadow-none md:col-span-2 md:p-5">
         <div className="flex items-center justify-between gap-2">
           <h3 className="flex min-w-0 items-center gap-1.5 text-[13px] font-semibold tracking-tight text-zinc-800 dark:text-zinc-200">
             <Download className="h-3.5 w-3.5 shrink-0 text-cyan-600 dark:text-cyan-400" />
@@ -2042,8 +2031,19 @@ export function SettingsView({
         )}
       </div>
 
+        {!isStandalone && authRequired && (
+          <button
+            type="button"
+            onClick={onLock}
+            className="flex w-full items-center justify-center gap-1.5 rounded-2xl border border-zinc-200/90 bg-white py-3 text-xs font-medium text-zinc-700 shadow-xs hover:border-rose-500/40 hover:text-rose-600 dark:border-white/10 dark:bg-zinc-900/70 dark:text-zinc-300 dark:shadow-none dark:hover:text-rose-300 md:col-span-2"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            {t.lockSession}
+          </button>
+        )}
+
       {SHOW_DONATE && (
-        <div className="order-9 rounded-2xl border border-amber-500/25 bg-gradient-to-br from-amber-500/[0.06] via-white to-white p-4 shadow-xs dark:border-amber-400/20 dark:from-amber-400/[0.07] dark:via-zinc-900/75 dark:to-zinc-900/70 dark:shadow-none md:col-span-2 md:flex md:items-center md:justify-between md:gap-5 md:p-5">
+        <div className="rounded-2xl border border-amber-500/25 bg-gradient-to-br from-amber-500/[0.06] via-white to-white p-4 shadow-xs dark:border-amber-400/20 dark:from-amber-400/[0.07] dark:via-zinc-900/75 dark:to-zinc-900/70 dark:shadow-none md:col-span-2 md:flex md:items-center md:justify-between md:gap-5 md:p-5">
           <div className="min-w-0">
             <h3 className="flex items-center gap-1.5 text-[13px] font-semibold tracking-tight text-zinc-800 dark:text-zinc-100">
               <Coffee className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
@@ -2069,7 +2069,7 @@ export function SettingsView({
         </div>
       )}
 
-      <AppFooter className="order-10 pt-2 md:col-span-2" lang={lang} hideDonate={SHOW_DONATE} />
+      <AppFooter className="pt-2 md:col-span-2" lang={lang} hideDonate={SHOW_DONATE} />
     </div>
   );
 }

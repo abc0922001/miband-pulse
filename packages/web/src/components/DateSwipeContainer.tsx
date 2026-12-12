@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 
 interface DateSwipeContainerProps {
@@ -250,45 +251,51 @@ export function DateSwipeContainer({
 
   return (
     <div ref={containerRef} className="relative overflow-x-clip">
-      {/* Left floating edge pill when swiping right to previous day */}
-      {draggingPrev && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none fixed left-3 top-1/2 z-30 -translate-y-1/2"
-        >
+      {/* Left floating edge pill when swiping right to previous day (portaled so parent transforms never trap fixed positioning) */}
+      {draggingPrev &&
+        typeof document !== 'undefined' &&
+        createPortal(
           <div
-            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1.5 text-[11px] font-semibold shadow-md backdrop-blur-md transition-colors ${
-              readyPrev
-                ? 'border-emerald-500/40 bg-emerald-500 text-white dark:border-emerald-400/40 dark:bg-emerald-400 dark:text-zinc-950'
-                : 'border-zinc-200/90 bg-white/90 text-zinc-700 dark:border-white/15 dark:bg-zinc-900/90 dark:text-zinc-200'
-            }`}
+            aria-hidden="true"
+            className="pointer-events-none fixed left-3 top-1/2 z-30 -translate-y-1/2"
           >
-            <ChevronLeft className="h-3.5 w-3.5" />
-            <span>{prevLabel}</span>
-          </div>
-        </div>
-      )}
-
-      {/* Right floating edge pill when swiping left to next day (or boundary hint on Today) */}
-      {draggingNext && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none fixed right-3 top-1/2 z-30 -translate-y-1/2"
-        >
-          <div
-            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1.5 text-[11px] font-semibold shadow-md backdrop-blur-md transition-colors ${
-              !canGoNext
-                ? 'border-zinc-200/90 bg-white/85 text-zinc-400 dark:border-white/10 dark:bg-zinc-900/85 dark:text-zinc-500'
-                : readyNext
+            <div
+              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1.5 text-[11px] font-semibold shadow-md backdrop-blur-md transition-colors ${
+                readyPrev
                   ? 'border-emerald-500/40 bg-emerald-500 text-white dark:border-emerald-400/40 dark:bg-emerald-400 dark:text-zinc-950'
                   : 'border-zinc-200/90 bg-white/90 text-zinc-700 dark:border-white/15 dark:bg-zinc-900/90 dark:text-zinc-200'
-            }`}
+              }`}
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+              <span>{prevLabel}</span>
+            </div>
+          </div>,
+          document.body,
+        )}
+
+      {/* Right floating edge pill when swiping left to next day (or boundary hint on Today) */}
+      {draggingNext &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            aria-hidden="true"
+            className="pointer-events-none fixed right-3 top-1/2 z-30 -translate-y-1/2"
           >
-            <span>{canGoNext ? nextLabel : atLatestLabel}</span>
-            {canGoNext && <ChevronRight className="h-3.5 w-3.5" />}
-          </div>
-        </div>
-      )}
+            <div
+              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1.5 text-[11px] font-semibold shadow-md backdrop-blur-md transition-colors ${
+                !canGoNext
+                  ? 'border-zinc-200/90 bg-white/85 text-zinc-400 dark:border-white/10 dark:bg-zinc-900/85 dark:text-zinc-500'
+                  : readyNext
+                    ? 'border-emerald-500/40 bg-emerald-500 text-white dark:border-emerald-400/40 dark:bg-emerald-400 dark:text-zinc-950'
+                    : 'border-zinc-200/90 bg-white/90 text-zinc-700 dark:border-white/15 dark:bg-zinc-900/90 dark:text-zinc-200'
+              }`}
+            >
+              <span>{canGoNext ? nextLabel : atLatestLabel}</span>
+              {canGoNext && <ChevronRight className="h-3.5 w-3.5" />}
+            </div>
+          </div>,
+          document.body,
+        )}
 
       <div
         style={

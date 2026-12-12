@@ -6,8 +6,19 @@ export const GITHUB_RELEASES_URL = 'https://github.com/chiehmin/miband-pulse/rel
 export const AUTO_CHECK_INTERVAL_MS = 12 * 60 * 60 * 1000;
 
 const CACHE_KEY = 'miband_pulse_update_cache_v2';
+const BACKOFF_KEY = 'miband_pulse_update_backoff_v1';
 const DISMISSED_KEY = 'miband_pulse_update_dismissed_v1';
 const REQUEST_TIMEOUT_MS = 8_000;
+const DEFAULT_ERROR_BACKOFF_MS = 30 * 60 * 1000;
+
+let inFlightUpdateCheck: Promise<UpdateCheckResult> | null = null;
+
+function callUpdateFetch(fetchFn: typeof fetch, input: string, init: RequestInit): Promise<Response> {
+  if (typeof globalThis.fetch === 'function' && fetchFn === globalThis.fetch) {
+    return globalThis.fetch(input, init);
+  }
+  return fetchFn(input, init);
+}
 
 export interface ReleaseInfo {
   version: string;
@@ -34,6 +45,7 @@ export interface UpdateCheckResult {
 interface CachedReleaseEntry {
   checkedAt: number;
   latest: ReleaseInfo;
+  etag?: string;
 }
 
 interface ParsedSemver {
@@ -268,7 +280,7 @@ export async function getCurrentAppVersion(): Promise<string> {
       // fall through to build version
     }
   }
-  return envVer || '0.2.1';
+  return envVer || '0.0.0';
 }
 
 export function getCachedUpdateResult(currentVersion: string): UpdateCheckResult | null {
@@ -292,9 +304,9 @@ export async function checkForAppUpdate(options?: {
   const nowMs = options?.nowMs ?? Date.now();
   const currentVersion = options?.currentVersionOverride ?? (await getCurrentAppVersion());
 
+  const cached = readCache();
   if (!options?.force) {
-    const cached = readCache();
-    if (cached && nowMs - cached.checkedAt < AUTO_CHECK_INTERVAL_MS) {
+    if (cached && nowMs >= cached.checkedAt && nowMs - cached.checkedAt < AUTO_CHECK_INTERVAL_MS) {
       return {
         currentVersion,
         latest: cached.latest,
@@ -303,39 +315,96 @@ export async function checkForAppUpdate(options?: {
         fromCache: true,
       };
     }
+    const backoffUntil = Number(readStorage(BACKOFF_KEY) ?? 0);
+    if (Number.isFinite(backoffUntil) && backoffUntil > nowMs && backoffUntil - nowMs <= 24 * 60 * 60 * 1000) {
+      if (cached) {
+        return {
+          currentVersion,
+          latest: cached.latest,
+          hasUpdate: hasStableUpdate(cached.latest.version, currentVersion),
+          checkedAt: cached.checkedAt,
+          fromCache: true,
+        };
+      }
+      throw new Error('GitHub release check temporarily backed off');
+    }
+    if (inFlightUpdateCheck && !options?.fetchImpl) {
+      return inFlightUpdateCheck;
+    }
   }
 
-  const fetchFn = options?.fetchImpl ?? fetch;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const run = (async (): Promise<UpdateCheckResult> => {
+    const fetchFn = options?.fetchImpl ?? fetch;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
-  try {
-    const res = await fetchFn(GITHUB_LATEST_RELEASE_API, {
-      method: 'GET',
-      headers: {
+    try {
+      const headers: Record<string, string> = {
         Accept: 'application/vnd.github+json',
-      },
-      signal: controller.signal,
+      };
+      if (cached?.etag) {
+        headers['If-None-Match'] = cached.etag;
+      }
+      const res = await callUpdateFetch(fetchFn, GITHUB_LATEST_RELEASE_API, {
+        method: 'GET',
+        headers,
+        signal: controller.signal,
+      });
+      if (res.status === 304 && cached) {
+        const refreshed: CachedReleaseEntry = { ...cached, checkedAt: nowMs };
+        writeStorage(CACHE_KEY, JSON.stringify(refreshed));
+        writeStorage(BACKOFF_KEY, '0');
+        return {
+          currentVersion,
+          latest: cached.latest,
+          hasUpdate: hasStableUpdate(cached.latest.version, currentVersion),
+          checkedAt: nowMs,
+          fromCache: true,
+        };
+      }
+      if (!res.ok) {
+        const resetSec = Number(res.headers?.get?.('x-ratelimit-reset') ?? 0);
+        const backoffUntil =
+          res.status === 403 && Number.isFinite(resetSec) && resetSec * 1000 > nowMs
+            ? Math.min(resetSec * 1000, nowMs + 60 * 60 * 1000)
+            : nowMs + DEFAULT_ERROR_BACKOFF_MS;
+        writeStorage(BACKOFF_KEY, String(backoffUntil));
+        throw new Error(`GitHub release check failed (HTTP ${res.status})`);
+      }
+      const payload = (await res.json()) as unknown;
+      const latest = parseGitHubRelease(payload);
+      if (!latest) {
+        throw new Error('Could not parse latest release metadata');
+      }
+
+      const etag = res.headers?.get?.('etag')?.trim() || undefined;
+      writeStorage(
+        CACHE_KEY,
+        JSON.stringify({ checkedAt: nowMs, latest, ...(etag ? { etag } : {}) } satisfies CachedReleaseEntry),
+      );
+      writeStorage(BACKOFF_KEY, '0');
+
+      return {
+        currentVersion,
+        latest,
+        hasUpdate: hasStableUpdate(latest.version, currentVersion),
+        checkedAt: nowMs,
+        fromCache: false,
+      };
+    } catch (err) {
+      if (!readStorage(BACKOFF_KEY) || Number(readStorage(BACKOFF_KEY)) <= nowMs) {
+        writeStorage(BACKOFF_KEY, String(nowMs + DEFAULT_ERROR_BACKOFF_MS));
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  })();
+
+  if (!options?.fetchImpl) {
+    inFlightUpdateCheck = run.finally(() => {
+      if (inFlightUpdateCheck === run) inFlightUpdateCheck = null;
     });
-    if (!res.ok) {
-      throw new Error(`GitHub release check failed (HTTP ${res.status})`);
-    }
-    const payload = (await res.json()) as unknown;
-    const latest = parseGitHubRelease(payload);
-    if (!latest) {
-      throw new Error('Could not parse latest release metadata');
-    }
-
-    writeStorage(CACHE_KEY, JSON.stringify({ checkedAt: nowMs, latest } satisfies CachedReleaseEntry));
-
-    return {
-      currentVersion,
-      latest,
-      hasUpdate: hasStableUpdate(latest.version, currentVersion),
-      checkedAt: nowMs,
-      fromCache: false,
-    };
-  } finally {
-    clearTimeout(timer);
   }
+  return run;
 }

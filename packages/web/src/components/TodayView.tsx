@@ -87,14 +87,15 @@ export function TodayView({
           ? 'bg-rose-500/15 text-rose-700 dark:bg-rose-500/15 dark:text-rose-400'
           : 'bg-zinc-500/15 text-zinc-600 dark:bg-zinc-500/15 dark:text-zinc-400';
 
-  const zoneText =
-    data?.recovery.zone === 'green'
+  const zoneText = !data
+    ? '—'
+    : data.recovery.zone === 'green'
       ? t.zoneGreen
-      : data?.recovery.zone === 'yellow'
+      : data.recovery.zone === 'yellow'
         ? t.zoneYellow
-        : data?.recovery.zone === 'red'
+        : data.recovery.zone === 'red'
           ? t.zoneRed
-          : data?.recovery.zone === 'pending'
+          : data.recovery.zone === 'pending'
             ? t.zonePending
             : t.zoneCalibrating;
 
@@ -163,11 +164,11 @@ export function TodayView({
             selectedDate={selectedDate}
             todayDate={todayDate}
             isToday={isToday}
-            label={
-              isToday
-                ? `${t.today} · ${(selectedDate || data?.date || '').slice(5)}`
-                : (selectedDate || data?.date) || '—'
-            }
+            label={(() => {
+              const datePart = (selectedDate || data?.date || '').slice(5);
+              if (isToday) return datePart ? `${t.today} · ${datePart}` : t.today;
+              return selectedDate || data?.date || '—';
+            })()}
             dayZones={dayZones}
             onSelectDate={onSelectDate}
             onGoToday={onGoToday}
@@ -801,19 +802,25 @@ export function TodayView({
               <span>{t.dailyBurnTitle}</span>
               <InfoTip text={t.tipDailyBurn} align="left" />
             </h3>
-            {data.bmrCalories == null ? (
-              <button
-                type="button"
-                onClick={onGoSettings}
-                className="text-[11px] font-medium text-emerald-600 hover:underline dark:text-emerald-400"
-              >
-                {t.setBodyMetricsHint} →
-              </button>
-            ) : data.caloriesSource === 'heart_rate' || data.caloriesSource === 'device' ? (
-              <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[10px] font-medium text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
-                {data.caloriesSource === 'heart_rate' ? t.caloriesFromHr : t.caloriesFromDevice}
-              </span>
-            ) : null}
+            <div className="flex items-center gap-2">
+              {(data.caloriesSource === 'heart_rate' || data.caloriesSource === 'device') && (
+                <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[10px] font-medium text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
+                  {data.caloriesSource === 'heart_rate' ? t.caloriesFromHr : t.caloriesFromDevice}
+                </span>
+              )}
+              {data.bmrCalories == null && (
+                <button
+                  type="button"
+                  onClick={onGoSettings}
+                  className="text-[11px] font-medium text-emerald-600 hover:underline dark:text-emerald-400"
+                >
+                  {data.caloriesSource === 'heart_rate'
+                    ? (lang === 'zh-TW' ? '設定身高以估計 BMR' : 'Add height for BMR')
+                    : t.setBodyMetricsHint}{' '}
+                  →
+                </button>
+              )}
+            </div>
           </div>
 
           {data.bmrCalories != null && data.totalCalories != null ? (

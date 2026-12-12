@@ -170,4 +170,73 @@ describe('appUpdate semver & GitHub Release parsing', () => {
     expect(res.hasUpdate).toBe(false);
     expect(res.currentVersion).toBe('0.2.1-nightly+974d716');
   });
+
+  it('uses If-None-Match ETag (304) and backs off after HTTP 403 rate limit', async () => {
+    const store = new Map<string, string>();
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => store.set(k, v),
+        removeItem: (k: string) => store.delete(k),
+      },
+      configurable: true,
+      writable: true,
+    });
+
+    const seenIfNoneMatch: Array<string | null> = [];
+    let mode: '200' | '304' | '403' = '200';
+    const mockFetch: typeof fetch = async (_url, init) => {
+      const hdrs = (init?.headers ?? {}) as Record<string, string>;
+      seenIfNoneMatch.push(hdrs['If-None-Match'] ?? null);
+      if (mode === '304') return new Response(null, { status: 304 });
+      if (mode === '403') return new Response('rate limited', { status: 403 });
+      return new Response(
+        JSON.stringify({
+          tag_name: 'v0.2.2',
+          html_url: 'https://github.com/chiehmin/miband-pulse/releases/tag/v0.2.2',
+          assets: [],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json', etag: '"rel-022"' } },
+      );
+    };
+
+    const t0 = 1_700_000_000_000;
+    const r1 = await checkForAppUpdate({
+      force: true,
+      currentVersionOverride: '0.2.2',
+      fetchImpl: mockFetch,
+      nowMs: t0,
+    });
+    expect(r1.latest.version).toBe('0.2.2');
+
+    // After cache expires (>12h), sends If-None-Match and refreshes on 304
+    mode = '304';
+    const r2 = await checkForAppUpdate({
+      currentVersionOverride: '0.2.2',
+      fetchImpl: mockFetch,
+      nowMs: t0 + 13 * 3600_000,
+    });
+    expect(r2.fromCache).toBe(true);
+    expect(seenIfNoneMatch[1]).toBe('"rel-022"');
+
+    // On 403 after cache expiry, backs off so an immediate non-forced retry doesn't re-hit GitHub
+    mode = '403';
+    store.delete('miband_pulse_update_cache_v2');
+    await expect(
+      checkForAppUpdate({
+        currentVersionOverride: '0.2.2',
+        fetchImpl: mockFetch,
+        nowMs: t0 + 26 * 3600_000,
+      }),
+    ).rejects.toThrow(/403/);
+    const countBeforeBackoff = seenIfNoneMatch.length;
+    await expect(
+      checkForAppUpdate({
+        currentVersionOverride: '0.2.2',
+        fetchImpl: mockFetch,
+        nowMs: t0 + 26 * 3600_000 + 5_000,
+      }),
+    ).rejects.toThrow(/backed off/);
+    expect(seenIfNoneMatch.length).toBe(countBeforeBackoff);
+  });
 });

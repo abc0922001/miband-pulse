@@ -10,6 +10,8 @@ import {
   HeartbeatSnapshot,
   installAgeBucket,
   isAnalyticsEnabled,
+  normalizeAnalyticsVersion,
+  resetAnalyticsFallbackCacheForTests,
   sanitizeAnalyticsDeviceModel,
   setAnalyticsEnabled,
   trackHeartbeat,
@@ -105,6 +107,7 @@ describe('Umami cookieless anonymous app analytics', () => {
 
   beforeEach(() => {
     storage.clear();
+    resetAnalyticsFallbackCacheForTests();
     Object.defineProperty(globalThis, 'localStorage', {
       value: storage,
       configurable: true,
@@ -180,10 +183,19 @@ describe('Umami cookieless anonymous app analytics', () => {
     expect((next[1].data as Record<string, unknown>).install_age).toBe('1-7d');
   });
 
-  it('treats devices upgrading from the pre-UUID ping as existing users (no install event)', async () => {
+  it('treats devices upgrading from the pre-UUID ping as existing users (app_updated, no install event)', async () => {
     storage.setItem('miband_pulse_analytics_last_ping_v1', String(NOW - 5 * DAY));
     const calls: Call[] = [];
-    expect(await heartbeat(createMockFetch(calls), NOW)).toEqual(['daily_active', 'monthly_active']);
+    expect(await heartbeat(createMockFetch(calls), NOW)).toEqual([
+      'app_updated',
+      'daily_active',
+      'monthly_active',
+    ]);
+    const events = umamiEvents(calls);
+    expect(events[1]).toMatchObject({
+      name: 'app_updated',
+      data: { mode: 'mobile', platform: 'android', from_version: 'legacy', version: '0.2.0' },
+    });
   });
 
   it('uses the server-issued instance UUID and acks only after Umami accepts', async () => {
@@ -1020,5 +1032,113 @@ describe('Umami cookieless anonymous app analytics', () => {
     expect(html).toContain('window.__mpUmamiFallbackLoaded');
     expect(html).toContain('https://mp-edge.chiehmin18.workers.dev/np/x.js');
     expect(html).toContain('https://mp-edge.chiehmin18.workers.dev/np');
+  });
+
+  it('normalizes Nightly versions to X.Y.Z-nightly and emits app_updated once per version transition', async () => {
+    expect(normalizeAnalyticsVersion('0.2.2-nightly+91.ce72315')).toBe('0.2.2-nightly');
+    expect(normalizeAnalyticsVersion('v0.2.2-nightly+abc1234')).toBe('0.2.2-nightly');
+    expect(normalizeAnalyticsVersion('v0.2.2')).toBe('0.2.2');
+
+    const calls: Call[] = [];
+    const fetchImpl = createMockFetch(calls);
+
+    // 1. Fresh install on 0.2.2 emits install (no app_updated)
+    const s1 = await trackHeartbeat({
+      lang: 'zh-TW',
+      theme: 'dark',
+      getSnapshot: async () => snapshot,
+      force: true,
+      nowMs: NOW,
+      versionOverride: '0.2.2',
+      fetchImpl,
+    });
+    expect(s1).toEqual(['install', 'daily_active', 'monthly_active']);
+
+    // 2. Same-day upgrade to 0.2.2-nightly+91.ce72315 emits app_updated immediately with normalized version
+    calls.length = 0;
+    const s2 = await trackHeartbeat({
+      lang: 'zh-TW',
+      theme: 'dark',
+      getSnapshot: async () => snapshot,
+      force: true,
+      nowMs: NOW + 60_000,
+      versionOverride: '0.2.2-nightly+91.ce72315',
+      fetchImpl,
+    });
+    expect(s2).toEqual(['app_updated']);
+    const upd1 = umamiEvents(calls).find((e) => e.name === 'app_updated');
+    expect(upd1).toMatchObject({
+      name: 'app_updated',
+      data: {
+        mode: 'mobile',
+        platform: 'android',
+        from_version: '0.2.2',
+        version: '0.2.2-nightly',
+      },
+    });
+
+    // 3. Consecutive Nightly build on the same base (0.2.2-nightly+92.def5678) does NOT re-fire app_updated
+    calls.length = 0;
+    const s3 = await trackHeartbeat({
+      lang: 'zh-TW',
+      theme: 'dark',
+      getSnapshot: async () => snapshot,
+      force: true,
+      nowMs: NOW + 120_000,
+      versionOverride: '0.2.2-nightly+92.def5678',
+      fetchImpl,
+    });
+    expect(s3).toEqual([]);
+
+    // 4. Upgrading from 0.2.2-nightly to stable 0.2.3 emits app_updated with from_version='0.2.2-nightly'
+    calls.length = 0;
+    const s4 = await trackHeartbeat({
+      lang: 'zh-TW',
+      theme: 'dark',
+      getSnapshot: async () => snapshot,
+      force: true,
+      nowMs: NOW + 180_000,
+      versionOverride: '0.2.3',
+      fetchImpl,
+    });
+    expect(s4).toEqual(['app_updated']);
+    const upd2 = umamiEvents(calls).find((e) => e.name === 'app_updated');
+    expect(upd2).toMatchObject({
+      name: 'app_updated',
+      data: {
+        mode: 'mobile',
+        platform: 'android',
+        from_version: '0.2.2-nightly',
+        version: '0.2.3',
+      },
+    });
+  });
+
+  it('keeps fallback proxy sticky across calls in the same session after primary fails', async () => {
+    const attemptedUrls: string[] = [];
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input);
+      attemptedUrls.push(url);
+      if (url === UMAMI_ENDPOINT) throw new TypeError('Failed to fetch');
+      return new Response(JSON.stringify({ cache: 'tok_sticky' }), { status: 200 });
+    };
+
+    const ok1 = await trackMiLoginResult(
+      { status: 'success', step: 'password', region: 'sg' },
+      { force: true, versionOverride: '0.2.2-nightly+91.ce72315', fetchImpl },
+    );
+    const ok2 = await trackMiRegionChanged('cn', 'sg', {
+      force: true,
+      versionOverride: '0.2.2-nightly+91.ce72315',
+      fetchImpl,
+    });
+    expect(ok1).toBe(true);
+    expect(ok2).toBe(true);
+    // Primary failed once on first call; second call skipped primary and hit fallback directly.
+    expect(attemptedUrls).toEqual([
+      UMAMI_ENDPOINT,
+      UMAMI_FALLBACK_ENDPOINT,
+      UMAMI_FALLBACK_ENDPOINT,
+    ]);
   });
 });
