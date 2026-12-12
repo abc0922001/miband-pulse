@@ -33,6 +33,9 @@ function createTestServer() {
 type ClaimResponse = {
   instanceId: string;
   instanceCreatedAt: number;
+  periodDay: string;
+  periodMonth: string;
+  lastVersion: string | null;
   claims: { install: boolean; daily: boolean; monthly: boolean };
 };
 
@@ -63,11 +66,18 @@ describe('Anonymous instance telemetry claims', () => {
     expect(retry.instanceId).toBe(first.instanceId);
     expect(retry.claims).toEqual({ install: true, daily: true, monthly: true });
 
-    // After ack: second browser sees nothing pending
+    // After ack: second browser sees nothing pending and persisted appVersion
     const ackRes = await app.request('/api/telemetry/ack', {
       method: 'POST',
       headers,
-      body: JSON.stringify({ install: true, daily: true, monthly: true }),
+      body: JSON.stringify({
+        install: true,
+        daily: true,
+        monthly: true,
+        day: first.periodDay,
+        month: first.periodMonth,
+        appVersion: '0.2.2',
+      }),
     });
     expect(ackRes.status).toBe(200);
 
@@ -76,6 +86,8 @@ describe('Anonymous instance telemetry claims', () => {
     ).json()) as ClaimResponse;
     expect(second.instanceId).toBe(first.instanceId);
     expect(second.instanceCreatedAt).toBe(first.instanceCreatedAt);
+    expect(second.periodDay).toBe(first.periodDay);
+    expect(second.lastVersion).toBe('0.2.2');
     expect(second.claims).toEqual({ install: false, daily: false, monthly: false });
   });
 
