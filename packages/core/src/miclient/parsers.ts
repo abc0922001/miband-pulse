@@ -123,27 +123,36 @@ export function parseRestingHeartRateSamples(
   entries: RawFitnessEntry[],
   timeZone = 'Asia/Taipei',
 ): RestingHrSample[] {
-  const byDate = new Map<string, RestingHrSample>();
+  const byDate = new Map<string, { sample: RestingHrSample; phone: boolean }>();
   for (const entry of entries) {
     try {
       const obj = JSON.parse(entry.value) as Record<string, unknown>;
       const bpm = numField(obj, 'bpm', 'hr');
       const ts = numField(obj, 'date_time', 'time') ?? entry.time;
-      if (bpm == null || bpm < 25 || bpm > 150 || !isValidEpochSec(ts)) continue;
+      if (bpm == null || bpm < 30 || bpm > 130 || !isValidEpochSec(ts)) continue;
       const date = formatDateInTz(ts, timeZone);
+      const phone = isPhoneStream(entry.sid);
       const existing = byDate.get(date);
-      if (!existing || ts >= existing.timestamp) {
-        byDate.set(date, {
-          timestamp: Math.floor(ts),
-          date,
-          bpm: Math.round(bpm),
-        });
+      const sample: RestingHrSample = {
+        timestamp: Math.floor(ts),
+        date,
+        bpm: Math.round(bpm),
+      };
+      // Prefer wearable RHR over phone stream for the same date; break ties by latest timestamp.
+      if (
+        !existing ||
+        (existing.phone && !phone) ||
+        (existing.phone === phone && ts >= existing.sample.timestamp)
+      ) {
+        byDate.set(date, { sample, phone });
       }
     } catch {
       // skip malformed row
     }
   }
-  return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
+  return [...byDate.values()]
+    .map((v) => v.sample)
+    .sort((a, b) => a.date.localeCompare(b.date));
 }
 
 function fillAwakeGaps(rawStages: SleepStage[]): SleepStage[] {
@@ -169,7 +178,6 @@ export function parseSleepSessions(entries: RawFitnessEntry[]): SleepSession[] {
   interface Candidate {
     session: SleepSession;
     phone: boolean;
-    rich: boolean;
   }
   const candidates: Candidate[] = [];
 
@@ -270,12 +278,6 @@ export function parseSleepSessions(entries: RawFitnessEntry[]): SleepSession[] {
         rawAvgHr != null && rawAvgHr >= 25 && rawAvgHr <= 220 ? Math.round(rawAvgHr) : null;
       const tzIn15Min = numField(obj, 'timezone', 'tz');
 
-      const rich =
-        deepMin + lightMin + remMin > 0 ||
-        avgHr != null ||
-        avgHrvMs != null ||
-        rawStages.some((s) => s.stage >= 2 && s.stage <= 4);
-
       candidates.push({
         session: {
           startTime,
@@ -300,55 +302,34 @@ export function parseSleepSessions(entries: RawFitnessEntry[]): SleepSession[] {
           tzIn15Min,
         },
         phone: isPhoneStream(entry.sid),
-        rich,
       });
     } catch {
       // skip malformed sleep row
     }
   }
 
-  // Cluster all candidate sessions so overlapping wearable rows beat phone mirrors inside
-  // each cluster without wiping phone sleep on days the wearable wasn't worn.
   if (candidates.length === 0) return [];
-  const sortedPool = [...candidates].sort((a, b) => a.session.startTime - b.session.startTime);
-  const clusters: Array<Array<{ session: SleepSession; phone: boolean; rich: boolean }>> = [];
 
-  for (const item of sortedPool) {
-    let matchedCluster: Array<{ session: SleepSession; phone: boolean; rich: boolean }> | null =
-      null;
-    for (const cluster of clusters) {
-      const overlaps = cluster.some(({ session: other }) => {
-        const overlapSec =
-          Math.min(item.session.endTime, other.endTime) -
-          Math.max(item.session.startTime, other.startTime);
-        if (overlapSec <= 0) return false;
-        const minSpan = Math.max(
-          1,
-          Math.min(item.session.endTime - item.session.startTime, other.endTime - other.startTime),
-        );
-        return (
-          overlapSec / minSpan >= 0.5 ||
-          Math.abs(item.session.startTime - other.startTime) <= 300
-        );
-      });
-      if (overlaps) {
-        matchedCluster = cluster;
-        break;
-      }
-    }
-    if (matchedCluster) {
-      matchedCluster.push(item);
-    } else {
-      clusters.push([item]);
-    }
-  }
+  const sleepOverlaps = (a: SleepSession, b: SleepSession): boolean => {
+    const overlapSec = Math.min(a.endTime, b.endTime) - Math.max(a.startTime, b.startTime);
+    if (overlapSec <= 0) return false;
+    const minSpan = Math.max(1, Math.min(a.endTime - a.startTime, b.endTime - b.startTime));
+    return overlapSec / minSpan >= 0.5 || Math.abs(a.startTime - b.startTime) <= 300;
+  };
 
-  const merged: SleepSession[] = clusters.map((cluster) => {
+  const donateSignals = (target: SleepSession, donor: SleepSession): void => {
+    if (target.avgHrvMs == null && donor.avgHrvMs != null) target.avgHrvMs = donor.avgHrvMs;
+    if (target.minHrvMs == null && donor.minHrvMs != null) target.minHrvMs = donor.minHrvMs;
+    if (target.maxHrvMs == null && donor.maxHrvMs != null) target.maxHrvMs = donor.maxHrvMs;
+    if (target.hrvAnalysisTimeSec == null && donor.hrvAnalysisTimeSec != null) {
+      target.hrvAnalysisTimeSec = donor.hrvAnalysisTimeSec;
+    }
+    if (target.avgHr == null && donor.avgHr != null) target.avgHr = donor.avgHr;
+  };
+
+  const mergeCluster = (cluster: Candidate[]): SleepSession => {
     const ranked = [...cluster].sort((a, b) => {
       if (a.phone !== b.phone) return a.phone ? 1 : -1;
-      const aHasHrv = a.session.avgHrvMs != null ? 1 : 0;
-      const bHasHrv = b.session.avgHrvMs != null ? 1 : 0;
-      if (aHasHrv !== bHasHrv) return bHasHrv - aHasHrv;
       const aHasStages =
         a.session.deepMin + a.session.lightMin + a.session.remMin > 0 || a.session.stages.length > 0
           ? 1
@@ -358,19 +339,23 @@ export function parseSleepSessions(entries: RawFitnessEntry[]): SleepSession[] {
           ? 1
           : 0;
       if (aHasStages !== bHasStages) return bHasStages - aHasStages;
+      // When durations differ materially (> 15%), never let a short HRV fragment truncate a full night.
+      const maxDur = Math.max(a.session.durationMin, b.session.durationMin, 1);
+      const durDiffRatio = Math.abs(a.session.durationMin - b.session.durationMin) / maxDur;
+      if (durDiffRatio > 0.15) return b.session.durationMin - a.session.durationMin;
+      const aDetailed = a.session.stages.length > 0 ? 1 : 0;
+      const bDetailed = b.session.stages.length > 0 ? 1 : 0;
+      if (aDetailed !== bDetailed) return bDetailed - aDetailed;
+      const aHasHrv = a.session.avgHrvMs != null ? 1 : 0;
+      const bHasHrv = b.session.avgHrvMs != null ? 1 : 0;
+      if (aHasHrv !== bHasHrv) return bHasHrv - aHasHrv;
       return b.session.durationMin - a.session.durationMin;
     });
 
     const primary = { ...ranked[0].session };
     for (let i = 1; i < ranked.length; i++) {
       const donor = ranked[i].session;
-      if (primary.avgHrvMs == null && donor.avgHrvMs != null) primary.avgHrvMs = donor.avgHrvMs;
-      if (primary.minHrvMs == null && donor.minHrvMs != null) primary.minHrvMs = donor.minHrvMs;
-      if (primary.maxHrvMs == null && donor.maxHrvMs != null) primary.maxHrvMs = donor.maxHrvMs;
-      if (primary.hrvAnalysisTimeSec == null && donor.hrvAnalysisTimeSec != null) {
-        primary.hrvAnalysisTimeSec = donor.hrvAnalysisTimeSec;
-      }
-      if (primary.avgHr == null && donor.avgHr != null) primary.avgHr = donor.avgHr;
+      donateSignals(primary, donor);
       if (
         primary.deepMin + primary.lightMin + primary.remMin === 0 &&
         donor.deepMin + donor.lightMin + donor.remMin > 0
@@ -389,9 +374,99 @@ export function parseSleepSessions(entries: RawFitnessEntry[]): SleepSession[] {
       if (primary.stages.length === 0 && donor.stages.length > 0) primary.stages = donor.stages;
     }
     return primary;
-  });
+  };
 
-  return merged.sort((a, b) => a.startTime - b.startTime);
+  const clusterGroup = (items: Candidate[]): SleepSession[] => {
+    if (items.length === 0) return [];
+    // Detect spanning summaries that bridge >= 2 disjoint shorter segments covering >= 50% of its span,
+    // so split-night segments are preserved instead of transitively collapsed into one row.
+    const sorted = [...items].sort((a, b) => a.session.startTime - b.session.startTime);
+    const spanningIdx = new Set<number>();
+    for (let i = 0; i < sorted.length; i++) {
+      const s = sorted[i].session;
+      const sSpan = Math.max(1, s.endTime - s.startTime);
+      const covered = sorted
+        .map((c, idx) => ({ c, idx }))
+        .filter(
+          ({ c, idx }) =>
+            idx !== i &&
+            c.session.endTime - c.session.startTime < sSpan &&
+            Math.min(s.endTime, c.session.endTime) - Math.max(s.startTime, c.session.startTime) > 0,
+        );
+      if (covered.length < 2) continue;
+      const disjoint: SleepSession[] = [];
+      for (const { c } of covered) {
+        if (!disjoint.some((d) => sleepOverlaps(d, c.session))) {
+          disjoint.push(c.session);
+        }
+      }
+      if (disjoint.length < 2) continue;
+      let coveredSec = 0;
+      for (const seg of disjoint) {
+        coveredSec += Math.max(
+          0,
+          Math.min(s.endTime, seg.endTime) - Math.max(s.startTime, seg.startTime),
+        );
+      }
+      if (coveredSec / sSpan >= 0.5) {
+        spanningIdx.add(i);
+      }
+    }
+
+    const clusters: Candidate[][] = [];
+    for (let i = 0; i < sorted.length; i++) {
+      if (spanningIdx.has(i)) continue;
+      const item = sorted[i];
+      let matchedCluster: Candidate[] | null = null;
+      for (const cluster of clusters) {
+        if (cluster.some(({ session: other }) => sleepOverlaps(item.session, other))) {
+          matchedCluster = cluster;
+          break;
+        }
+      }
+      if (matchedCluster) matchedCluster.push(item);
+      else clusters.push([item]);
+    }
+
+    const mergedGroup = clusters.map(mergeCluster);
+    for (const idx of spanningIdx) {
+      const donor = sorted[idx].session;
+      for (const seg of mergedGroup) {
+        if (Math.min(seg.endTime, donor.endTime) - Math.max(seg.startTime, donor.startTime) > 0) {
+          donateSignals(seg, donor);
+        }
+      }
+    }
+    return mergedGroup;
+  };
+
+  // Cluster wearable rows first so a spanning phone mirror can never bridge disjoint wearable segments.
+  const wearableSessions = clusterGroup(candidates.filter((c) => !c.phone));
+  const survivingPhone: Candidate[] = [];
+  for (const pc of candidates.filter((c) => c.phone)) {
+    const p = pc.session;
+    const pSpan = Math.max(1, p.endTime - p.startTime);
+    let coveredSec = 0;
+    const overlappingWearables: SleepSession[] = [];
+    for (const w of wearableSessions) {
+      const ov = Math.min(p.endTime, w.endTime) - Math.max(p.startTime, w.startTime);
+      if (ov > 0 || Math.abs(p.startTime - w.startTime) <= 300) {
+        coveredSec += Math.max(0, ov);
+        overlappingWearables.push(w);
+      }
+    }
+    if (
+      overlappingWearables.length > 0 &&
+      (coveredSec / pSpan >= 0.5 ||
+        overlappingWearables.some((w) => Math.abs(p.startTime - w.startTime) <= 300))
+    ) {
+      for (const w of overlappingWearables) donateSignals(w, p);
+    } else {
+      survivingPhone.push(pc);
+    }
+  }
+  const phoneSessions = clusterGroup(survivingPhone);
+  return [...wearableSessions, ...phoneSessions].sort((a, b) => a.startTime - b.startTime);
 }
 
 export function parseSpO2Samples(entries: RawFitnessEntry[]): SpO2Sample[] {
@@ -415,11 +490,11 @@ function aggregateHourlyMetric(
   fieldNames: string[],
   timeZone?: string,
 ): Array<{ timestamp: number; total: number }> {
-  // Prefer hardware wearable entries per local-hour bucket so phone mirror streams
-  // never inflate band hours, while non-wearable hours/days still keep phone data.
+  // Partition hardware wearable streams by `sid` per local-hour bucket so distinct non-phone
+  // sources don't double-count, and an off-wrist `0` heartbeat never wipes real phone steps.
   const buckets = new Map<
     number,
-    { wearable: Map<number, number>; phone: Map<number, number> }
+    { wearableBySid: Map<string, Map<number, number>>; phone: Map<number, number> }
   >();
 
   for (const entry of entries) {
@@ -432,11 +507,20 @@ function aggregateHourlyMetric(
       const hourTs = floorToLocalHourSec(t, timeZone);
       let bucket = buckets.get(hourTs);
       if (!bucket) {
-        bucket = { wearable: new Map(), phone: new Map() };
+        bucket = { wearableBySid: new Map(), phone: new Map() };
         buckets.set(hourTs, bucket);
       }
-      const target = isPhoneStream(entry.sid) ? bucket.phone : bucket.wearable;
-      target.set(t, Math.max(target.get(t) ?? 0, Math.round(val)));
+      if (isPhoneStream(entry.sid)) {
+        bucket.phone.set(t, Math.max(bucket.phone.get(t) ?? 0, Math.round(val)));
+      } else {
+        const sidKey = (entry.sid ?? '').trim();
+        let stream = bucket.wearableBySid.get(sidKey);
+        if (!stream) {
+          stream = new Map();
+          bucket.wearableBySid.set(sidKey, stream);
+        }
+        stream.set(t, Math.max(stream.get(t) ?? 0, Math.round(val)));
+      }
     } catch {
       // skip malformed row
     }
@@ -444,9 +528,15 @@ function aggregateHourlyMetric(
 
   const out: Array<{ timestamp: number; total: number }> = [];
   for (const [hourTs, bucket] of buckets.entries()) {
-    const chosen = bucket.wearable.size > 0 ? bucket.wearable : bucket.phone;
-    let total = 0;
-    for (const v of chosen.values()) total += v;
+    let bestWearableTotal = 0;
+    for (const stream of bucket.wearableBySid.values()) {
+      let sum = 0;
+      for (const v of stream.values()) sum += v;
+      if (sum > bestWearableTotal) bestWearableTotal = sum;
+    }
+    let phoneTotal = 0;
+    for (const v of bucket.phone.values()) phoneTotal += v;
+    const total = bestWearableTotal > 0 ? bestWearableTotal : phoneTotal;
     out.push({ timestamp: hourTs, total });
   }
   return out.sort((a, b) => a.timestamp - b.timestamp);
@@ -539,9 +629,9 @@ export function parseSportRecords(rawList: RawSportRecord[]): WorkoutRecord[] {
         durationSec,
         distanceM: distanceRaw != null && distanceRaw > 0 ? Math.round(distanceRaw) : null,
         calories: caloriesRaw != null && caloriesRaw > 0 ? Math.round(caloriesRaw) : null,
-        avgHr: avgHrRaw != null && avgHrRaw > 0 ? Math.round(avgHrRaw) : null,
-        maxHr: maxHrRaw != null && maxHrRaw > 0 ? Math.round(maxHrRaw) : null,
-        minHr: minHrRaw != null && minHrRaw > 0 ? Math.round(minHrRaw) : null,
+        avgHr: avgHrRaw != null && avgHrRaw >= 25 && avgHrRaw <= 240 ? Math.round(avgHrRaw) : null,
+        maxHr: maxHrRaw != null && maxHrRaw >= 25 && maxHrRaw <= 240 ? Math.round(maxHrRaw) : null,
+        minHr: minHrRaw != null && minHrRaw >= 25 && minHrRaw <= 240 ? Math.round(minHrRaw) : null,
         avgPaceSecPerKm: avgPaceRaw != null && avgPaceRaw > 0 ? Math.round(avgPaceRaw) : null,
         maxSpeedKmh: maxSpeedRaw != null && maxSpeedRaw > 0 ? Math.round(maxSpeedRaw * 10) / 10 : null,
         steps: stepsRaw != null && stepsRaw > 0 ? Math.round(stepsRaw) : null,

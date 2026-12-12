@@ -12,7 +12,7 @@ import {
   parseSportRecords,
   parseStepsRecords,
 } from '../miclient/parsers.js';
-import { MiCredentials } from '../miclient/types.js';
+import { MiCredentials, normalizeMiRegion } from '../miclient/types.js';
 import { ParsedSyncBatch } from '../storage/types.js';
 
 const INCREMENTAL_OVERLAP_SEC = 6 * 3600;
@@ -146,6 +146,7 @@ export async function pullMiFitnessBatch(
       'heart_rate',
       client.fetchAllByTimeChunked('heart_rate', hrStartSec, nowSec, {
         chunkSec: 86_400,
+        overlapSec: 300,
         concurrency: 4,
       }),
       [],
@@ -162,7 +163,7 @@ export async function pullMiFitnessBatch(
       'watch_night_sleep',
       client.fetchAllByTime('watch_night_sleep', lowFreqStartSec, nowSec),
       [],
-      false,
+      true,
     ),
     runStream(
       'watch_daytime_sleep',
@@ -186,6 +187,7 @@ export async function pullMiFitnessBatch(
       'spo2',
       client.fetchAllByTimeChunked('spo2', hrStartSec, nowSec, {
         chunkSec: 3 * 86_400,
+        overlapSec: 300,
         concurrency: 4,
       }),
       [],
@@ -195,6 +197,7 @@ export async function pullMiFitnessBatch(
       'steps',
       client.fetchAllByTimeChunked('steps', hourlyQueryStartSec, nowSec, {
         chunkSec: 3 * 86_400,
+        overlapSec: 3600,
         concurrency: 4,
       }),
       [],
@@ -204,6 +207,7 @@ export async function pullMiFitnessBatch(
       'calories',
       client.fetchAllByTimeChunked('calories', hourlyQueryStartSec, nowSec, {
         chunkSec: 3 * 86_400,
+        overlapSec: 3600,
         concurrency: 4,
       }),
       [],
@@ -242,6 +246,10 @@ export async function pullMiFitnessBatch(
     );
   }
 
+  const failedStreams = outcomes
+    .filter((o) => !o.critical && o.error != null && o.name !== 'device_model')
+    .map((o) => ({ name: o.name, error: o.error?.message ?? 'unknown error' }));
+
   return {
     heartRate: parseHeartRateSamples([...hrMain.value, ...hrSingle.value]),
     restingHr: parseRestingHeartRateSamples([...restingByTime.value, ...restingLatest.value], timeZone),
@@ -255,6 +263,7 @@ export async function pullMiFitnessBatch(
     ),
     workouts: parseSportRecords(sportRaw.value),
     deviceModel: deviceModel.value,
+    ...(failedStreams.length > 0 ? { failedStreams } : {}),
   };
 }
 
@@ -295,21 +304,25 @@ export async function pullMiFitnessWithAutoRefresh(
     }
   }
 
-  const total =
+  // Exclude arbitrarily old unbounded `resting_latest` records when deciding whether the
+  // current regional shard has any data in the requested window.
+  const windowStartSec = Math.floor(Date.now() / 1000) - days * 86_400;
+  const recentRestingCount = batch.restingHr.filter((r) => r.timestamp >= windowStartSec).length;
+  const recentTotal =
     batch.heartRate.length +
     batch.sleep.length +
-    batch.restingHr.length +
+    recentRestingCount +
     batch.spo2.length +
     batch.steps.length +
     batch.calories.length +
     batch.workouts.length;
 
-  // Only probe other regions on full (non-incremental) syncs returning zero records;
+  // Only probe other regions on full (non-incremental) syncs returning zero recent records;
   // an incremental sync shortly after a prior sync can legitimately have 0 new records.
-  if (total === 0 && !options.sinceSec) {
+  if (recentTotal === 0 && !options.sinceSec) {
     const detected = await discoverRegion(activeCreds, transport);
-    if (detected !== activeCreds.region) {
-      activeCreds = { ...activeCreds, region: detected };
+    if (normalizeMiRegion(detected) !== normalizeMiRegion(activeCreds.region)) {
+      activeCreds = { ...activeCreds, region: normalizeMiRegion(detected) };
       credentialsUpdated = true;
       await options.onCredentialsRefreshed?.(activeCreds);
       batch = await pullMiFitnessBatch(activeCreds, days, timeZone, transport, options);

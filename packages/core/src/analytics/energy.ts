@@ -24,8 +24,18 @@ export interface HrEnergyResult {
  * Returns null when height or weight is missing.
  */
 export function calculateBmrKcal(profile: EnergyProfile): number | null {
-  if (profile.heightCm == null || profile.weightKg == null) return null;
-  const base = 10 * profile.weightKg + 6.25 * profile.heightCm - 5 * profile.age;
+  if (
+    profile.heightCm == null ||
+    profile.weightKg == null ||
+    !Number.isFinite(profile.heightCm) ||
+    !Number.isFinite(profile.weightKg) ||
+    profile.heightCm <= 0 ||
+    profile.weightKg <= 0
+  ) {
+    return null;
+  }
+  const safeAge = Number.isFinite(profile.age) ? Math.min(100, Math.max(12, profile.age)) : 30;
+  const base = 10 * profile.weightKg + 6.25 * profile.heightCm - 5 * safeAge;
   if (profile.sex === 'male') return Math.round(base + 5);
   if (profile.sex === 'female') return Math.round(base - 161);
   return Math.round(base - 78);
@@ -82,15 +92,30 @@ export function calculateHrEnergy(
   calibratedVo2Max?: number | null,
   sleepIntervals?: SleepInterval[],
 ): HrEnergyResult | null {
-  if (profile.weightKg == null || samples.length === 0) return null;
+  if (
+    profile.weightKg == null ||
+    !Number.isFinite(profile.weightKg) ||
+    profile.weightKg <= 0 ||
+    samples.length === 0
+  ) {
+    return null;
+  }
   const weight = profile.weightKg;
-  const maxHr = estimateMaxHr(profile.age, profile.customMaxHr);
-  const rhr = restingHr && restingHr >= 30 && restingHr <= 110 ? restingHr : 60;
+  const safeAge = Number.isFinite(profile.age) ? Math.min(100, Math.max(12, profile.age)) : 30;
+  const maxHr = estimateMaxHr(safeAge, profile.customMaxHr);
+  const rhr =
+    restingHr != null && Number.isFinite(restingHr) && restingHr >= 30 && restingHr <= 110
+      ? restingHr
+      : 60;
   const flexHr = Math.round(rhr + 0.25 * Math.max(40, maxHr - rhr));
 
   const fallbackHeight = profile.sex === 'female' ? 158 : 170;
+  const safeHeight =
+    profile.heightCm != null && Number.isFinite(profile.heightCm) && profile.heightCm > 0
+      ? profile.heightCm
+      : fallbackHeight;
   const bmrDay =
-    calculateBmrKcal({ ...profile, heightCm: profile.heightCm ?? fallbackHeight }) ?? 1500;
+    calculateBmrKcal({ ...profile, age: safeAge, heightCm: safeHeight }) ?? 1500;
   const bmrPerMin = bmrDay / 1440;
 
   let isStrictlyIncreasing = true;
@@ -158,7 +183,7 @@ export function calculateHrEnergy(
     const ee = keytelKcalPerMin(
       Math.min(effectiveBpm, maxHr + 5),
       weight,
-      profile.age,
+      safeAge,
       profile.sex,
       calibratedVo2Max,
     );

@@ -34,10 +34,16 @@ export interface StrainOptions {
  * Tanaka formula (2001): HRmax = 208 - 0.7 * age
  */
 export function estimateMaxHr(age: number, customMaxHr?: number | null): number {
-  if (customMaxHr && customMaxHr >= 120 && customMaxHr <= 230) {
-    return customMaxHr;
+  if (
+    customMaxHr != null &&
+    Number.isFinite(customMaxHr) &&
+    customMaxHr >= 120 &&
+    customMaxHr <= 230
+  ) {
+    return Math.round(customMaxHr);
   }
-  return Math.round(208 - 0.7 * Math.min(100, Math.max(12, age)));
+  const safeAge = Number.isFinite(age) ? age : 30;
+  return Math.round(208 - 0.7 * Math.min(100, Math.max(12, safeAge)));
 }
 
 /**

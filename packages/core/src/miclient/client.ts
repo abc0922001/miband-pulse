@@ -245,9 +245,10 @@ export class MiDataClient {
     key: string,
     startSec: number,
     endSec: number,
-    options: { chunkSec?: number; concurrency?: number } = {},
+    options: { chunkSec?: number; concurrency?: number; overlapSec?: number } = {},
   ): Promise<RawFitnessEntry[]> {
     const chunkSec = Math.max(3600, Math.floor(options.chunkSec ?? 86_400));
+    const overlapSec = Math.max(0, Math.min(Math.floor(chunkSec / 2), Math.floor(options.overlapSec ?? 0)));
     const concurrency = Math.max(1, Math.min(6, Math.floor(options.concurrency ?? 4)));
     const s = Math.floor(startSec);
     const e = Math.floor(endSec);
@@ -257,7 +258,8 @@ export class MiDataClient {
 
     const chunks: Array<[number, number]> = [];
     for (let cursor = e; cursor > s; cursor -= chunkSec) {
-      chunks.push([Math.max(s, cursor - chunkSec), cursor]);
+      const chunkStart = Math.max(s, cursor - chunkSec - overlapSec);
+      chunks.push([chunkStart, cursor]);
     }
 
     const buckets: RawFitnessEntry[][] = new Array(chunks.length);
