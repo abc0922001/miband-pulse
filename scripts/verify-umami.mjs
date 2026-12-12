@@ -24,7 +24,10 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PROD_WEBSITE_ID = 'ce747077-7657-4d7a-bb01-34db0f8cce28';
 const UMAMI_ENDPOINT = process.env.UMAMI_ENDPOINT || 'https://gateway.umami.is/api/send';
+const UMAMI_FALLBACK_ENDPOINT =
+  process.env.UMAMI_FALLBACK_ENDPOINT || 'https://mp-edge.chiehmin18.workers.dev/np/api/send';
 const DEFAULT_HOSTNAME = 'chiehmin.github.io';
+const FETCH_TIMEOUT_MS = 10_000;
 
 function parseArgs(argv) {
   const args = {
@@ -46,11 +49,12 @@ function readPackageVersion() {
   return String(pkg.version || '0.0.0');
 }
 
-async function checkCorsPreflights() {
+async function checkCorsPreflightsForEndpoint(endpoint, label) {
   const origins = ['https://localhost', 'capacitor://localhost', 'http://localhost:3000'];
   for (const origin of origins) {
-    const res = await fetch(UMAMI_ENDPOINT, {
+    const res = await fetch(endpoint, {
       method: 'OPTIONS',
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       headers: {
         Origin: origin,
         'Access-Control-Request-Method': 'POST',
@@ -60,24 +64,34 @@ async function checkCorsPreflights() {
     });
     assert.ok(
       res.status >= 200 && res.status < 300,
-      `Expected 2xx OPTIONS preflight for ${origin}, got ${res.status}`,
+      `Expected 2xx OPTIONS preflight on ${label} for ${origin}, got ${res.status}`,
     );
     const allowOrigin = res.headers.get('access-control-allow-origin');
     const allowMethods = (res.headers.get('access-control-allow-methods') || '').toUpperCase();
     const allowHeaders = (res.headers.get('access-control-allow-headers') || '').toLowerCase();
     assert.ok(
       allowOrigin === '*' || allowOrigin === origin,
-      `Unexpected Access-Control-Allow-Origin for ${origin}: ${allowOrigin}`,
+      `Unexpected Access-Control-Allow-Origin on ${label} for ${origin}: ${allowOrigin}`,
     );
-    assert.ok(allowMethods.includes('POST'), `POST missing from Allow-Methods for ${origin}`);
+    assert.ok(
+      allowMethods.includes('POST'),
+      `POST missing from Allow-Methods on ${label} for ${origin}`,
+    );
     assert.ok(
       allowHeaders === '*' ||
         (allowHeaders.includes('x-umami-website-id') &&
           allowHeaders.includes('x-umami-hostname') &&
           allowHeaders.includes('x-umami-cache')),
-      `Required Umami headers rejected in Allow-Headers for ${origin}: ${allowHeaders}`,
+      `Required Umami headers rejected in Allow-Headers on ${label} for ${origin}: ${allowHeaders}`,
     );
-    console.log(`[PASS] CORS preflight OK for ${origin} (HTTP ${res.status})`);
+    console.log(`[PASS] ${label} CORS preflight OK for ${origin} (HTTP ${res.status})`);
+  }
+}
+
+async function checkCorsPreflights() {
+  await checkCorsPreflightsForEndpoint(UMAMI_ENDPOINT, 'primary');
+  if (UMAMI_FALLBACK_ENDPOINT && UMAMI_FALLBACK_ENDPOINT !== UMAMI_ENDPOINT) {
+    await checkCorsPreflightsForEndpoint(UMAMI_FALLBACK_ENDPOINT, 'fallback');
   }
 }
 

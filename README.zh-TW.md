@@ -72,7 +72,7 @@
 不需要 NAS、Docker 或後端主機，直接在手機安裝即可使用。手機本機 SQLite 會保存近 120 天高頻心率／血氧與一年份睡眠／運動紀錄，小米登入憑證加密存放於 **Android Keystore（AES-256-GCM）／ iOS 僅限本機 Keychain**。
 
 ### Android（`.apk`）
-- 👉 **[前往 GitHub Releases 下載最新正式簽章 Android APK](https://github.com/chiehmin/miband-pulse/releases/latest)**
+- 👉 **[前往 GitHub Releases 下載最新正式簽章 Android APK](https://github.com/chiehmin/miband-pulse/releases/latest)** · ✨ **[一鍵加入 Obtainium 正式版自動更新](https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fapp%2F%257B%2522id%2522%253A%2522dev.cmwang.mibandpulse%2522%252C%2522url%2522%253A%2522https%253A%252F%252Fgithub.com%252Fchiehmin%252Fmiband-pulse%2522%252C%2522author%2522%253A%2522chiehmin%2522%252C%2522name%2522%253A%2522MiBand%2520Pulse%2522%252C%2522additionalSettings%2522%253A%2522%257B%255C%2522includePrereleases%255C%2522%253Afalse%252C%255C%2522fallbackToOlderReleases%255C%2522%253Atrue%252C%255C%2522apkFilterRegEx%255C%2522%253A%255C%2522miband-pulse-%255B0-9%255D%252B%255C%255C%255C%255C.%255B0-9%255D%252B%255C%255C%255C%255C.%255B0-9%255D%252B-android%255C%255C%255C%255C.apk%2524%255C%2522%257D%2522%257D)**
 - 採用固定簽章金鑰，未來新版會於 App 內自動提醒並直接覆蓋升級，不遺失歷史資料與登入狀態。
 
 ### iOS（`.ipa` 透過 AltStore 側載）
@@ -116,7 +116,7 @@ services:
     pull_policy: always
     restart: unless-stopped
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     environment:
       - TZ=Asia/Taipei
       - API_AUTH_PASSWORD=
@@ -136,7 +136,7 @@ services:
 
 - **健康資料零中繼伺服器：** 你的小米憑證與所有健康／運動數據僅直接連線至小米官方伺服器（`account.xiaomi.com`、`sts-hlth.io.mi.com`、`*.hlth.io.mi.com`）。手機版 `MiHttpPlugin` 亦強制 HTTPS 與小米域名白名單，跨主機重新導向會自動剝離認證標頭。
 - **靜態加密儲存：** 小米登入後的 Session 憑證在手機端存於 **Android Keystore（AES-256-GCM）／ iOS 僅限本機 Keychain**（排除雲端備份），自架版則以 **AES-256-GCM** 加密存入 SQLite；小米登入密碼絕不寫入硬碟。
-- **可關閉的匿名使用統計：** 為了統計實際活躍的安裝數，App 會向 [Umami](https://umami.is/) 傳送匿名心跳：首次安裝送一次 `install`，待小米帳號設定與同步完成後，每天最多一次 `daily_active`、每月最多一次 `monthly_active`，並附上**在本機隨機產生的安裝 ID**（自架伺服器則由所有瀏覽器共用同一組隨機 instance ID）。`daily_active` 內容包含平台、版本、介面語系／主題、小米區域、經白名單解析的手環市售型號名稱（如 `Xiaomi Smart Band 11 NFC`，未收錄時退回公開型號代碼 `miwear.watch.*`，絕不含序號／MAC／自訂名稱）、近 7 天運動次數、是否有夜間 HRV，以及安裝天數區間；單次事件包含小米登入步驟結果（成功／驗證／錯誤分類）、去重後的同步錯誤分類與手動切換區域。不使用 Cookie，絕不含任何小米帳號、Email、裝置序號或個人健康數值；App 也會自動檢查 GitHub Releases 新版。你可隨時於 **「設定」** 中一鍵關閉匿名統計。
+- **可關閉的匿名使用統計：** 為了統計實際活躍的安裝與升級數，App 會向 [Umami](https://umami.is/) 傳送匿名心跳：首次安裝送一次 `install`、跨版本升級時送一次 `app_updated`（含 `from_version` → `version`），待小米帳號設定與同步完成後，每天最多一次 `daily_active`、每月最多一次 `monthly_active`，並附上**在本機隨機產生的安裝 ID**（自架伺服器則由所有瀏覽器共用同一組隨機 instance ID）。`daily_active` 內容包含平台、正規化版號（如 `0.2.2` 或 `0.2.2-nightly`）、介面語系／主題、小米區域、經白名單解析的手環市售型號名稱（如 `Xiaomi Smart Band 11 NFC`，未收錄時退回公開型號代碼 `miwear.watch.*`，絕不含序號／MAC／自訂名稱）、近 7 天運動次數、是否有夜間 HRV，以及安裝天數區間；單次事件包含小米登入步驟結果（成功／驗證／錯誤分類）、去重後的同步錯誤分類與手動切換區域。請求預設直連 Umami Cloud，僅在網路受阻時自動改經作者維護的 Cloudflare Workers 中繼（`mp-edge.chiehmin18.workers.dev`）轉發完全相同的匿名內容。不使用 Cookie，絕不含任何小米帳號、Email、裝置序號或個人健康數值；App 也會自動檢查 GitHub Releases 新版。你可隨時於 **「設定」** 中一鍵關閉匿名統計。
 
 ---
 

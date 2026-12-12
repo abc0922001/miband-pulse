@@ -39,6 +39,8 @@ jobs:
           node-version: "24"
           cache: "npm"
       - run: npm ci
+      - name: Verify landing-page & distribution link contracts
+        run: npx vitest run scripts/obtainium-links.test.mjs scripts/generate-altstore-source.test.mjs
       - name: Build Nightly Web Demo (from main)
         run: |
           BASE_VER="$(node -p "require('./package.json').version")"
@@ -46,7 +48,7 @@ jobs:
           VITE_APP_VERSION="${BASE_VER}-nightly+${SHORT_SHA}" npm run build:demo:nightly -w @miband-pulse/web
       - name: Build Stable Web Demo (from latest v* release tag, fallback to main)
         run: |
-          LATEST_TAG="$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1 || true)"
+          LATEST_TAG="$(git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)"
           BUILT_STABLE=0
           if [ -n "${LATEST_TAG}" ]; then
             echo "Building stable /demo/ from release tag ${LATEST_TAG}..."

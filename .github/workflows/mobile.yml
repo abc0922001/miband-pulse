@@ -29,6 +29,8 @@ jobs:
   android:
     name: Build Android APK
     runs-on: ubuntu-latest
+    outputs:
+      signing_mode: ${{ steps.sign.outputs.signing_mode }}
     steps:
       - uses: actions/checkout@v7
 
@@ -64,7 +66,7 @@ jobs:
         run: |
           BASE_VERSION="$(node -p "require('./package.json').version")"
           SHORT_SHA="${GITHUB_SHA:0:7}"
-          if [[ "${GITHUB_REF_NAME}" == v* ]]; then
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VERSION_NAME="${GITHUB_REF_NAME#v}"
             ANDROID_VERSION_NAME="${VERSION_NAME}"
           else
@@ -77,7 +79,7 @@ jobs:
           ARTIFACT_VERSION="${VERSION_NAME/+/.}"
           # Compute monotonic SemVer-based versionCode (major*10000000 + minor*100000 + patch*1000 + run)
           # so workflow renames or repo transfers never drop versionCode below previously installed APKs.
-          CORE_VER="${VERSION_NAME%%-*}"
+          CORE_VER="${VERSION_NAME%%[-+]*}"
           IFS='.' read -r V_MAJ V_MIN V_PAT <<< "$CORE_VER"
           V_MAJ="${V_MAJ:-0}"
           V_MIN="${V_MIN:-0}"
@@ -234,7 +236,7 @@ jobs:
         run: |
           BASE_VERSION="$(node -p "require('./package.json').version")"
           SHORT_SHA="${GITHUB_SHA:0:7}"
-          if [[ "${GITHUB_REF_NAME}" == v* ]]; then
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VERSION_NAME="${GITHUB_REF_NAME#v}"
           else
             VERSION_NAME="${BASE_VERSION}-nightly+${GITHUB_RUN_NUMBER}.${SHORT_SHA}"
@@ -242,7 +244,7 @@ jobs:
           ARTIFACT_VERSION="${VERSION_NAME/+/.}"
           echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
           echo "artifact_version=${ARTIFACT_VERSION}" >> "$GITHUB_OUTPUT"
-          echo "ios_marketing_version=${VERSION_NAME%%-*}" >> "$GITHUB_OUTPUT"
+          echo "ios_marketing_version=${VERSION_NAME%%[-+]*}" >> "$GITHUB_OUTPUT"
           echo "version_code=${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
 
       - name: Build standalone mobile bundle & sync iOS (CocoaPods)
@@ -349,7 +351,10 @@ jobs:
   publish-nightly:
     name: Publish Nightly Preview (APK & IPA)
     needs: [android, android-smoke, ios]
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      needs.android.outputs.signing_mode == 'release-secret'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -427,14 +432,16 @@ jobs:
             # Best-effort tag pointer update (GitHub forbids GITHUB_TOKEN from moving refs onto commits
             # that modify .github/workflows/*, which does not affect release metadata or asset uploads).
             gh api --method PATCH "repos/${REPO}/git/refs/tags/nightly" -f sha="${SHA}" -F force=true >/dev/null 2>&1 || true
-            gh release edit nightly --repo "${REPO}" \
-              --title "${RELEASE_TITLE}" \
-              --notes "${NOTES}" \
-              --prerelease
+            # Upload binaries BEFORE editing release title/notes so release-edited Pages deploys
+            # always read matching new IPA size/timestamps alongside the updated version title.
             gh release upload nightly --repo "${REPO}" --clobber \
               nightly-assets/miband-pulse-nightly-android.apk \
               nightly-assets/miband-pulse-nightly-ios-unsigned.ipa \
               nightly-assets/altstore-nightly-source.json
+            gh release edit nightly --repo "${REPO}" \
+              --title "${RELEASE_TITLE}" \
+              --notes "${NOTES}" \
+              --prerelease
           else
             # Target default branch on initial creation so GITHUB_TOKEN never hits workflow-file ref guards.
             gh release create nightly --repo "${REPO}" \

@@ -27,25 +27,31 @@
       content="Zero-server Android &amp; iOS Mobile App (plus optional Docker self-host) for Xiaomi Mi Band Recovery, Strain, Sleep &amp; VO₂ max."
     />
     <meta name="twitter:image" content="https://cmwang.dev/miband-pulse/og-image.png" />
+    <link rel="canonical" href="https://cmwang.dev/miband-pulse/" />
     <link rel="icon" href="./icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
     <meta name="theme-color" content="#09090b" />
     <script>
       window.__mpUmamiFallback = function () {
-        if (window.__mpUmamiFallbackLoaded) return;
+        clearTimeout(window.__mpUmamiTimer);
+        if (window.__mpUmamiPrimaryLoaded || window.__mpUmamiFallbackLoaded) return;
         window.__mpUmamiFallbackLoaded = true;
         var s = document.createElement('script');
-        s.defer = true;
+        s.async = true;
         s.src = 'https://mp-edge.chiehmin18.workers.dev/np/x.js';
         s.setAttribute('data-website-id', 'ce747077-7657-4d7a-bb01-34db0f8cce28');
         s.setAttribute('data-host-url', 'https://mp-edge.chiehmin18.workers.dev/np');
         document.head.appendChild(s);
       };
+      window.__mpUmamiTimer = setTimeout(function () {
+        window.__mpUmamiFallback();
+      }, 4000);
     </script>
     <script
       defer
       src="https://cloud.umami.is/script.js"
       data-website-id="ce747077-7657-4d7a-bb01-34db0f8cce28"
+      onload="window.__mpUmamiPrimaryLoaded=true;clearTimeout(window.__mpUmamiTimer)"
       onerror="window.__mpUmamiFallback&&window.__mpUmamiFallback()"
     ></script>
     <script>
@@ -1375,7 +1381,7 @@
           <a href="https://github.com/chiehmin/miband-pulse" target="_blank" rel="noopener">GitHub</a>
         </div>
         <div class="nav-actions">
-          <button class="icon-btn" id="themeBtn" aria-label="Toggle theme">
+          <button type="button" class="icon-btn" id="themeBtn" aria-label="Toggle theme">
             <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <circle cx="12" cy="12" r="4" />
               <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
@@ -1384,7 +1390,7 @@
               <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
             </svg>
           </button>
-          <button class="icon-btn" id="langBtn" aria-label="Switch language">
+          <button type="button" class="icon-btn" id="langBtn" aria-label="Switch language">
             <span lang="zh">EN</span><span lang="en">中文</span>
           </button>
         </div>
@@ -1507,7 +1513,7 @@
           <div class="card reveal">
             <h3><span lang="zh">原廠 App 的缺口</span><span lang="en">What's missing today</span></h3>
             <ul class="list neg">
-              <li><span lang="zh">只有步數、睡眠時數這類基本摘要，沒有以個人基準線判讀的恢復度</span><span lang="en">Only basic step & sleep summaries — no baseline-driven readiness</span></li>
+              <li><span lang="zh">只有步數、睡眠時數這類基本摘要，沒有以個人基準線判讀的恢復度</span><span lang="en">Only basic step &amp; sleep summaries — no baseline-driven readiness</span></li>
               <li><span lang="zh">夜間 HRV 量得到，卻沒有被拿來指導訓練</span><span lang="en">Overnight HRV is measured but never turned into training guidance</span></li>
               <li><span lang="zh">沒有運動負荷、每週負荷平衡、最大攝氧量與體能年齡</span><span lang="en">No strain, weekly load balance, VO₂ max or fitness age</span></li>
               <li><span lang="zh">iPhone 上無法把完整數據接到 Apple Health，第三方 App 用不到</span><span lang="en">On iPhone, the full data can't reach Apple Health, so third-party apps can't use it</span></li>
@@ -1516,7 +1522,7 @@
           <div class="card reveal">
             <h3><span lang="zh">MiBand Pulse 補上的部分</span><span lang="en">What MiBand Pulse adds</span></h3>
             <ul class="list">
-              <li><span lang="zh">直接同步小米雲端的心率、HRV、睡眠、血氧、步數與運動紀錄</span><span lang="en">Syncs HR, HRV, sleep, SpO₂, steps & workouts straight from Mi Cloud</span></li>
+              <li><span lang="zh">直接同步小米雲端的心率、HRV、睡眠、血氧、步數與運動紀錄</span><span lang="en">Syncs HR, HRV, sleep, SpO₂, steps &amp; workouts straight from Mi Cloud</span></li>
               <li><span lang="zh">以你自己 30–60 天的基準線計算每日恢復度與負荷</span><span lang="en">Scores every day against your own 30–60 day baseline</span></li>
               <li><span lang="zh">每一個數字都來自公開、有單元測試的公式</span><span lang="en">Every number comes from open, unit-tested formulas</span></li>
               <li><span lang="zh">手機裝 App 即用、資料全程留在本機 SQLite（另有選配的 Docker 自架模式）</span><span lang="en">Runs standalone on your phone with local SQLite (plus optional Docker self-host)</span></li>
@@ -1544,12 +1550,12 @@
           </div>
           <div class="feat reveal" style="--c: var(--cyan)">
             <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.05 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.29 1-3a2.5 2.5 0 0 0 2.5 2.5z" /></svg></div>
-            <h3><span lang="zh">運動負荷與目標</span><span lang="en">Strain & daily target</span></h3>
+            <h3><span lang="zh">運動負荷與目標</span><span lang="en">Strain &amp; daily target</span></h3>
             <p><span lang="zh">以 TRIMP 累積全天心血管負荷，並依恢復度給出今日建議的活動量區間。</span><span lang="en">All-day cardiovascular load via TRIMP, plus a recovery-guided target for today.</span></p>
           </div>
           <div class="feat reveal" style="--c: var(--indigo)">
             <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" /></svg></div>
-            <h3><span lang="zh">睡眠分數與睡眠需求</span><span lang="en">Sleep score & need</span></h3>
+            <h3><span lang="zh">睡眠分數與睡眠需求</span><span lang="en">Sleep score &amp; need</span></h3>
             <p><span lang="zh">依目標睡眠、前一晚睡眠債與昨日負荷動態調整需求，評估時長、深睡/REM 與效率。</span><span lang="en">Dynamic sleep need from your goal, sleep debt and yesterday's strain; scores duration, deep/REM and efficiency.</span></p>
           </div>
           <div class="feat reveal" style="--c: var(--rose)">
@@ -2090,14 +2096,14 @@
               <span lang="en">Show docker-compose.yml &amp; quick command</span>
             </summary>
             <div class="code">
-              <div class="head"><span>docker-compose.yml · docker compose up -d</span><button class="copy" data-copy="compose">Copy</button></div>
+              <div class="head"><span>docker-compose.yml · docker compose up -d</span><button type="button" class="copy" data-copy="compose">Copy</button></div>
 <pre id="compose"><span class="k">services:</span>
   <span class="k">miband-pulse:</span>
     <span class="k">image:</span> <span class="s">ghcr.io/chiehmin/miband-pulse:latest</span>
     <span class="k">pull_policy:</span> always
     <span class="k">restart:</span> unless-stopped
     <span class="k">ports:</span>
-      - <span class="s">"3000:3000"</span>
+      - <span class="s">"127.0.0.1:3000:3000"</span>
     <span class="k">environment:</span>
       - TZ=Asia/Taipei
       - API_AUTH_PASSWORD=
@@ -2150,8 +2156,8 @@
         </div>
 
         <p class="disclaimer">
-          <span lang="zh">MiBand Pulse 是開源的健康與訓練參考工具，並非醫療器材。本專案與小米公司無任何關聯。</span>
-          <span lang="en">MiBand Pulse is an open-source wellness tool, not a medical device. Not affiliated with Xiaomi.</span>
+          <span lang="zh">MiBand Pulse 是開源的健康與訓練參考工具，並非醫療器材。本專案與小米公司無任何關聯。本頁使用無 Cookie 的匿名流量統計（Umami）。</span>
+          <span lang="en">MiBand Pulse is an open-source wellness tool, not a medical device. Not affiliated with Xiaomi. This page uses cookieless anonymous analytics (Umami).</span>
         </p>
       </div>
     </section>
@@ -2242,6 +2248,22 @@
         document.querySelectorAll('.reveal').forEach(function (el) {
           io.observe(el);
         });
+        function syncHashDetails() {
+          var hash = (window.location.hash || '').slice(1);
+          if (!hash) return;
+          if (hash === 'nightly-channel') {
+            var nightlyBox = document.getElementById('nightly-channel');
+            if (nightlyBox && nightlyBox.tagName === 'DETAILS') {
+              nightlyBox.open = true;
+              nightlyBox.classList.add('in');
+            }
+          } else if (hash === 'docker-deploy') {
+            var dockerDetails = document.querySelector('#docker-deploy details.selfhost-details');
+            if (dockerDetails) dockerDetails.open = true;
+          }
+        }
+        syncHashDetails();
+        window.addEventListener('hashchange', syncHashDetails);
         // Keep direct APK / IPA links & version badges fresh from GitHub Releases even between Pages rebuilds.
         function applyReleaseLinks(apkUrl, apkVer, ipaUrl, ipaVer) {
           var apkBtn = document.getElementById('android-apk-btn');
