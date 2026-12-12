@@ -136,6 +136,47 @@ export class MobileSyncManager {
     this.notify();
   }
 
+  /**
+   * Clears persisted authExpired/error flags right after a successful re-login so an
+   * interrupted post-login sync can never leave auto-sync permanently disabled on disk.
+   */
+  async resetAuthStatus(): Promise<void> {
+    this.cachedAuthExpired = false;
+    this.cachedHasCreds = true;
+    await this.enqueueDbOp(async () => {
+      const prev = await this.store.getSyncStatus();
+      await this.store.saveSyncStatus({
+        ...prev,
+        lastSyncStatus:
+          prev.lastSyncStatus === 'error' || prev.lastSyncStatus === 'syncing'
+            ? 'idle'
+            : prev.lastSyncStatus,
+        lastSyncError: null,
+        consecutiveFailures: 0,
+        authExpired: false,
+      });
+    });
+    this.notify();
+  }
+
+  /**
+   * Marks the account disconnected in memory and clears any stale 'syncing' disk state.
+   */
+  async markDisconnected(): Promise<void> {
+    this.cancelPending();
+    this.cachedHasCreds = false;
+    await this.enqueueDbOp(async () => {
+      const prev = await this.store.getSyncStatus();
+      if (prev.lastSyncStatus === 'syncing') {
+        await this.store.saveSyncStatus({
+          ...prev,
+          lastSyncStatus: 'idle',
+        });
+      }
+    });
+    this.notify();
+  }
+
   notifySettingsChanged(): void {
     void this.refreshCachedSchedule().then(() => this.maybeAutoSync(7));
   }
@@ -237,12 +278,8 @@ export class MobileSyncManager {
         }
 
         try {
-          const backfillPromise = this.syncNow(60, 'backfill');
-          // Backfill has registered `this.inFlight`, so the inter-phase gap is over.
-          if (this.initialSyncGen === expectedGen) this.initialSyncGen = null;
-          await backfillPromise;
+          await this.syncNow(60, 'backfill');
         } catch (err) {
-          if (this.initialSyncGen === expectedGen) this.initialSyncGen = null;
           console.error('[MiBand Pulse Mobile] 60-day background backfill failed:', (err as Error).message);
         }
       } finally {
@@ -294,6 +331,8 @@ export class MobileSyncManager {
         lastSyncStatus: 'syncing',
         lastSyncError: null,
         lastAttemptAt: attemptAt,
+        consecutiveFailures: 0,
+        authExpired: false,
       });
     });
 
@@ -412,8 +451,12 @@ export class MobileSyncManager {
         }
 
         const nowDone = Math.floor(Date.now() / 1000);
+        const hasPartialFailures = (batch.failedStreams?.length ?? 0) > 0;
+        // Do not advance the incremental watermark when non-critical streams failed so the next
+        // sync retries the missed window instead of leaving a permanent historical gap.
+        const nextLastSyncAt = hasPartialFailures ? (prevStatus.lastSyncAt ?? null) : nowDone;
         const doneStatus: SyncStatusInfo = {
-          lastSyncAt: nowDone,
+          lastSyncAt: nextLastSyncAt,
           lastSyncStatus: 'ok',
           lastSyncError: null,
           lastAttemptAt: attemptAt,
@@ -431,7 +474,7 @@ export class MobileSyncManager {
           },
         };
         await this.store.saveSyncStatus(doneStatus);
-        this.cachedLastSyncAt = nowDone;
+        this.cachedLastSyncAt = nextLastSyncAt;
         this.cachedAuthExpired = false;
         return result;
       });

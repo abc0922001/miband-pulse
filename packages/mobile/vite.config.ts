@@ -9,7 +9,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootPkg = JSON.parse(
   fs.readFileSync(path.resolve(__dirname, '../../package.json'), 'utf8'),
 ) as { version?: string };
-const appVersion = (process.env.VITE_APP_VERSION || rootPkg.version || '0.2.1').replace(/^v/i, '');
+const appVersion = (process.env.VITE_APP_VERSION || rootPkg.version || '0.0.0').replace(/^v/i, '');
 
 export default defineConfig({
   base: './',

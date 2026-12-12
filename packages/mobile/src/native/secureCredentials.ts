@@ -44,50 +44,60 @@ export class NativeSecureCredentialStore implements MobileCredentialStore {
     return this.isNative && Capacitor.isPluginAvailable('MiSecureStorage');
   }
 
-  private async getItem(key: string): Promise<string | null> {
+  private async getItem(
+    key: string,
+  ): Promise<{ status: 'ok'; value: string } | { status: 'not_found' } | { status: 'error' }> {
     if (!this.isNative) {
       try {
-        return localStorage.getItem(key);
+        const val = localStorage.getItem(key);
+        return val != null ? { status: 'ok', value: val } : { status: 'not_found' };
       } catch {
-        return null;
+        return { status: 'error' };
       }
     }
 
     if (this.useNativePlugin()) {
       try {
         const { value } = await MiSecureStorage.get({ key });
-        return value ?? null;
+        return value != null ? { status: 'ok', value } : { status: 'not_found' };
       } catch (err) {
         if (!isNotFoundError(err)) {
           console.error(`[MiSecureStorage] Read failed for ${key}:`, err);
-          return null;
+          return { status: 'error' };
         }
       }
       // One-time transparent migration from legacy capacitor-secure-storage-plugin
       if (!this.legacyMigrationChecked.has(key)) {
-        this.legacyMigrationChecked.add(key);
         try {
           const { value } = await SecureStoragePlugin.get({ key });
           if (value) {
             await MiSecureStorage.set({ key, value });
+            this.legacyMigrationChecked.add(key);
             await SecureStoragePlugin.remove({ key }).catch(() => undefined);
-            return value;
+            return { status: 'ok', value };
           }
-        } catch {
-          // Key absent in legacy storage too
+          this.legacyMigrationChecked.add(key);
+        } catch (err) {
+          if (isNotFoundError(err)) {
+            this.legacyMigrationChecked.add(key);
+          } else {
+            console.error(`[MiSecureStorage] Legacy migration failed for ${key}:`, err);
+            return { status: 'error' };
+          }
         }
       }
-      return null;
+      return { status: 'not_found' };
     }
 
     try {
       const { value } = await SecureStoragePlugin.get({ key });
-      return value ?? null;
+      return value != null ? { status: 'ok', value } : { status: 'not_found' };
     } catch (err) {
       if (!isNotFoundError(err)) {
         console.error(`[SecureStorage] Read failed for ${key}:`, err);
+        return { status: 'error' };
       }
-      return null;
+      return { status: 'not_found' };
     }
   }
 
@@ -127,11 +137,16 @@ export class NativeSecureCredentialStore implements MobileCredentialStore {
     if (this.cachedCreds !== undefined) {
       return this.cachedCreds ? { ...this.cachedCreds } : null;
     }
-    const raw = await this.getItem(CREDENTIALS_KEY);
-    if (!raw) {
+    const res = await this.getItem(CREDENTIALS_KEY);
+    if (res.status === 'error') {
+      // Transient Keychain/Keystore error (e.g. pre-unlock wake): do NOT cache logged-out state.
+      return null;
+    }
+    if (res.status === 'not_found' || !res.value) {
       this.cachedCreds = null;
       return null;
     }
+    const raw = res.value;
     try {
       const parsed = JSON.parse(raw) as Partial<MiCredentials>;
       if (!parsed.userId || !parsed.ssecurity || !parsed.serviceToken) {
@@ -173,7 +188,11 @@ export class NativeSecureCredentialStore implements MobileCredentialStore {
     if (this.cachedDeviceId !== undefined) {
       return this.cachedDeviceId;
     }
-    const id = await this.getItem(DEVICE_ID_KEY);
+    const res = await this.getItem(DEVICE_ID_KEY);
+    if (res.status === 'error') {
+      return null;
+    }
+    const id = res.status === 'ok' ? res.value : null;
     this.cachedDeviceId = id;
     return id;
   }

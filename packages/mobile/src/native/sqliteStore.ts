@@ -744,17 +744,18 @@ export class InMemoryHealthStore implements MobileHealthStore {
     }
     for (const s of batch.sleep) {
       const existing = this.sleep.get(s.startTime);
+      const hasStages = s.deepMin + s.lightMin + s.remMin > 0;
       this.sleep.set(s.startTime, {
         startTime: s.startTime,
         endTime: s.endTime,
         date: formatDateInTz(s.endTime, timeZone),
-        durationMin: s.durationMin,
-        deepMin: s.deepMin,
-        lightMin: s.lightMin,
-        remMin: s.remMin,
-        awakeMin: s.awakeMin,
-        efficiency: s.efficiency,
-        stages: s.stages,
+        durationMin: s.durationMin > 0 ? s.durationMin : (existing?.durationMin ?? 0),
+        deepMin: hasStages ? s.deepMin : (existing?.deepMin ?? 0),
+        lightMin: hasStages ? s.lightMin : (existing?.lightMin ?? 0),
+        remMin: hasStages ? s.remMin : (existing?.remMin ?? 0),
+        awakeMin: hasStages ? s.awakeMin : (existing?.awakeMin ?? s.awakeMin),
+        efficiency: s.efficiency > 0 ? s.efficiency : (existing?.efficiency ?? 0),
+        stages: s.stages.length > 0 ? s.stages : (existing?.stages ?? []),
         avgHrvMs: s.avgHrvMs ?? existing?.avgHrvMs ?? null,
         minHrvMs: s.minHrvMs ?? existing?.minHrvMs ?? null,
         maxHrvMs: s.maxHrvMs ?? existing?.maxHrvMs ?? null,
