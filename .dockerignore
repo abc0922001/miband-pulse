@@ -5,6 +5,8 @@
 data
 _site
 docs
+infra
+.cloudflare
 packages/mobile/*
 !packages/mobile/package.json
 *.db
