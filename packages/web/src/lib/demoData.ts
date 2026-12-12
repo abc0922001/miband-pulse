@@ -230,28 +230,27 @@ function buildDemoCardioFitness(member: DemoMemberState): CardioFitnessResult {
     superiorMin: round1(normAtAge * 1.2),
   };
 
-  if (member.user.id === 'demo-alex') {
-    return {
-      vo2Max: 47.4,
-      rating: 'excellent',
-      fitnessAge: 26,
-      actualAge: member.profile.age,
-      ageDelta: 26 - member.profile.age,
-      method: 'running_calibrated',
-      calibratedRunsCount: 3,
-      maxHrUsed: 208 - Math.round(0.7 * member.profile.age),
-      restingHrUsed: member.rhrMean,
-      normRange,
-    };
-  }
+  const vo2Max = member.user.id === 'demo-alex' ? 47.4 : 41.2;
+  const rating: CardioFitnessResult['rating'] =
+    vo2Max >= normRange.superiorMin
+      ? 'superior'
+      : vo2Max >= normRange.excellentMin
+        ? 'excellent'
+        : vo2Max >= normRange.goodMin
+          ? 'good'
+          : vo2Max >= normRange.fairMin
+            ? 'fair'
+            : 'poor';
+  const rawFitnessAge = Math.round((normParams.intercept - vo2Max) / normParams.slope);
+  const fitnessAge = Math.max(18, Math.min(80, rawFitnessAge));
   return {
-    vo2Max: 41.2,
-    rating: 'excellent',
-    fitnessAge: 24,
+    vo2Max,
+    rating,
+    fitnessAge,
     actualAge: member.profile.age,
-    ageDelta: 24 - member.profile.age,
+    ageDelta: fitnessAge - member.profile.age,
     method: 'running_calibrated',
-    calibratedRunsCount: 2,
+    calibratedRunsCount: member.user.id === 'demo-alex' ? 3 : 2,
     maxHrUsed: 208 - Math.round(0.7 * member.profile.age),
     restingHrUsed: member.rhrMean,
     normRange,

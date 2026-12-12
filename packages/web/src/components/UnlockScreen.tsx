@@ -59,6 +59,10 @@ export function UnlockScreen({
         onUnlocked({ token: '', authRequired: false, user: probe.user });
         return;
       }
+      if (probe.hasPasswordAuth === false && authMode === 'password') {
+        setAuthMode('token');
+        throw new Error(t.enterAccessTokenError);
+      }
 
       if (authMode === 'token') {
         const trimmedToken = accessToken.trim();

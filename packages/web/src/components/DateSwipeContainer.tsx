@@ -40,7 +40,7 @@ function isExcludedTarget(target: EventTarget | null, boundary: HTMLElement): bo
   if (!(target instanceof Element)) return false;
   if (
     target.closest(
-      '[data-no-swipe="true"], svg, input, textarea, select, [role="dialog"]',
+      '[data-no-swipe="true"], input, textarea, select, [role="dialog"]',
     )
   ) {
     return true;

@@ -41,16 +41,21 @@ export function InfoTip({ text, align = 'center' }: InfoTipProps) {
     }
     left = Math.max(EDGE_MARGIN, Math.min(vw - tipWidth - EDGE_MARGIN, left));
 
+    const headerBottom = document.querySelector('header')?.getBoundingClientRect().bottom;
+    const topSafe =
+      headerBottom != null && Number.isFinite(headerBottom) && headerBottom > 0
+        ? Math.max(TOP_SAFE, Math.ceil(headerBottom) + 6)
+        : TOP_SAFE;
     const estimatedHeight = Math.min(tipRef.current?.offsetHeight ?? 96, vh * 0.55);
     const spaceBelow = vh - BOTTOM_SAFE - rect.bottom;
-    const spaceAbove = rect.top - TOP_SAFE;
+    const spaceAbove = rect.top - topSafe;
     let top: number;
     if (spaceBelow >= estimatedHeight + 10 || spaceBelow >= spaceAbove) {
       top = Math.min(rect.bottom + 8, vh - BOTTOM_SAFE - estimatedHeight);
     } else {
       top = rect.top - estimatedHeight - 8;
     }
-    top = Math.max(TOP_SAFE, top);
+    top = Math.max(topSafe, top);
 
     setPos({ top, left, width: tipWidth });
   }, [align]);
@@ -73,24 +78,28 @@ export function InfoTip({ text, align = 'center' }: InfoTipProps) {
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape') setOpen(false);
     }
-    function handleScroll() {
+    function handleScroll(e: Event) {
+      if (tipRef.current && e.target instanceof Node && tipRef.current.contains(e.target)) {
+        return;
+      }
       setOpen(false);
     }
     function handleNativeBack(e: Event) {
       e.preventDefault();
+      e.stopImmediatePropagation();
       setOpen(false);
     }
     document.addEventListener('pointerdown', handlePointerDown);
     document.addEventListener('keydown', handleKeyDown);
     window.addEventListener('scroll', handleScroll, true);
     window.addEventListener('resize', updatePosition);
-    window.addEventListener('miband-pulse:back', handleNativeBack);
+    window.addEventListener('miband-pulse:back', handleNativeBack, true);
     return () => {
       document.removeEventListener('pointerdown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('scroll', handleScroll, true);
       window.removeEventListener('resize', updatePosition);
-      window.removeEventListener('miband-pulse:back', handleNativeBack);
+      window.removeEventListener('miband-pulse:back', handleNativeBack, true);
     };
   }, [open, updatePosition]);
 

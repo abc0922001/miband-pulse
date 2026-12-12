@@ -416,6 +416,11 @@ export function App() {
     invalidateCaches();
     clearSession();
     setUnlockError(copy[langRef.current].sessionExpiredError);
+    setActionError(null);
+    setSwitcherOpen(false);
+    setSyncing(false);
+    setSelectedDate('');
+    setTodayDate('');
     setSession(null);
     setCurrentUser(null);
     setFamilyUsers([]);
@@ -565,6 +570,7 @@ export function App() {
   }, [api, session]);
 
   useEffect(() => {
+    setSyncing(false);
     if (!api) return;
     let active = true;
     initialDashLoadedRef.current = false;
@@ -584,17 +590,45 @@ export function App() {
 
   useEffect(() => {
     if (!api) return;
-    if (initialDashLoadedRef.current) {
-      void loadTrends(trendDays);
-    }
-  }, [api, loadTrends, trendDays]);
-
-  useEffect(() => {
-    if (!api || tab !== 'trends') return;
-    if (!trendsCacheRef.current.has(trendDays)) {
+    if (initialDashLoadedRef.current || tab === 'trends') {
       void loadTrends(trendDays);
     }
   }, [api, loadTrends, tab, trendDays]);
+
+  // Refresh todayDate and active dashboard after midnight rollover when app/PWA stays open overnight
+  useEffect(() => {
+    if (!api) return;
+    const localIsoNow = () => {
+      const now = new Date();
+      return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    };
+    const checkRollover = () => {
+      const curToday = todayDateRef.current;
+      if (!curToday) return;
+      const nowIso = localIsoNow();
+      if (nowIso > curToday) {
+        const wasOnToday = !selectedDateRef.current || selectedDateRef.current === curToday;
+        invalidateCaches();
+        if (wasOnToday) {
+          void loadDashboard(undefined, { bypassCache: true });
+        } else {
+          setTodayDate(nowIso);
+        }
+        void loadTrends(trendDaysRef.current, { bypassCache: true });
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        checkRollover();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    const interval = window.setInterval(checkRollover, 60_000);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.clearInterval(interval);
+    };
+  }, [api, invalidateCaches, loadDashboard, loadTrends]);
 
   // Refresh dashboard & live sync indicator when standalone mobile sync starts or completes
   useEffect(() => {
@@ -688,6 +722,15 @@ export function App() {
           if (progressed) {
             lastSeenSyncAt = nextSyncAt;
           }
+          if (!stillSyncing) {
+            // Reconcile local syncing flag immediately so a transient dashboard reload failure
+            // cannot leave the header spinner wedged forever.
+            setDayData((prev) =>
+              prev && prev.syncing
+                ? { ...prev, syncing: false, syncStatus: status.syncStatus }
+                : prev,
+            );
+          }
           if (!stillSyncing || progressed) {
             invalidateCaches();
             const curSelected = selectedDateRef.current;
@@ -731,6 +774,7 @@ export function App() {
   // Handle native hardware back button (Android): return to Today tab before exiting
   useEffect(() => {
     function onNativeBack(e: Event) {
+      if (e.defaultPrevented) return;
       if (tab !== 'today') {
         e.preventDefault();
         setTab('today');
@@ -818,22 +862,30 @@ export function App() {
     ]);
   }
 
-  function handleSelectDate(isoDate: string) {
-    if (!isoDate || (todayDate && isoDate > todayDate)) return;
-    setSelectedDate(isoDate);
-    void loadDashboard(isoDate === todayDate ? undefined : isoDate);
-  }
+  const handleSelectDate = useCallback(
+    (isoDate: string) => {
+      const curToday = todayDateRef.current;
+      if (!isoDate || (curToday && isoDate > curToday)) return;
+      setSelectedDate(isoDate);
+      void loadDashboard(isoDate === curToday ? undefined : isoDate);
+    },
+    [loadDashboard],
+  );
 
-  function handleShiftDate(delta: number) {
-    const base = selectedDate || todayDate;
-    if (!base) return;
-    handleSelectDate(shiftIsoDate(base, delta));
-  }
+  const handleShiftDate = useCallback(
+    (delta: number) => {
+      const base = selectedDateRef.current || todayDateRef.current;
+      if (!base) return;
+      handleSelectDate(shiftIsoDate(base, delta));
+    },
+    [handleSelectDate],
+  );
 
-  function handleGoToday() {
-    if (!todayDate) return;
-    handleSelectDate(todayDate);
-  }
+  const handleGoToday = useCallback(() => {
+    const curToday = todayDateRef.current;
+    if (!curToday) return;
+    handleSelectDate(curToday);
+  }, [handleSelectDate]);
 
   const dayZones = useMemo(() => {
     const map: Record<string, RecoveryResult['zone']> = {};
@@ -858,6 +910,11 @@ export function App() {
     trendsAbortRef.current?.abort();
     invalidateCaches();
     clearSession();
+    setActionError(null);
+    setSwitcherOpen(false);
+    setSyncing(false);
+    setSelectedDate('');
+    setTodayDate('');
     setSession(null);
     setCurrentUser(null);
     setFamilyUsers([]);
@@ -869,6 +926,10 @@ export function App() {
 
   async function handleSwitchUser(userId: string) {
     if (!api || !session || session.authRequired || switchingUserRef.current) return;
+    if (userId === currentUser?.id) {
+      setSwitcherOpen(false);
+      return;
+    }
     switchingUserRef.current = true;
     setSwitcherOpen(false);
     try {
@@ -885,6 +946,8 @@ export function App() {
         user: switched.user,
       };
       saveSession(nextSession);
+      setSyncing(false);
+      setActionError(null);
       setDayData(null);
       trendsRef.current = null;
       setTrends(null);
@@ -1262,6 +1325,7 @@ export function App() {
                   }
                 >
                   <SettingsView
+                    key={currentUser?.id ?? 'default'}
                     lang={lang}
                     authRequired={session.authRequired}
                     api={api}

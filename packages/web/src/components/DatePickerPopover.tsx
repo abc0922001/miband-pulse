@@ -141,20 +141,27 @@ export function DatePickerPopover({
 
     const handleNativeBack = (e: Event) => {
       e.preventDefault();
+      e.stopImmediatePropagation();
       setOpen(false);
     };
 
     document.addEventListener('pointerdown', handlePointerDown);
     document.addEventListener('keydown', handleKeyDown);
-    window.addEventListener('miband-pulse:back', handleNativeBack);
+    window.addEventListener('miband-pulse:back', handleNativeBack, true);
     return () => {
       document.removeEventListener('pointerdown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('miband-pulse:back', handleNativeBack);
+      window.removeEventListener('miband-pulse:back', handleNativeBack, true);
     };
   }, [open]);
 
   const todayYM = parseIsoYearMonth(todayDate);
+  const effectiveTodayDate =
+    todayDate ||
+    (() => {
+      const now = new Date();
+      return `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
+    })();
   const canGoNextMonth =
     viewYear < todayYM.year || (viewYear === todayYM.year && viewMonth < todayYM.month);
 
@@ -251,9 +258,9 @@ export function DatePickerPopover({
                   return <div key={`blank-${idx}`} className="h-9" />;
                 }
                 const iso = `${viewYear}-${pad2(viewMonth + 1)}-${pad2(day)}`;
-                const isFuture = Boolean(todayDate && iso > todayDate);
+                const isFuture = iso > effectiveTodayDate;
                 const isSelected = iso === selectedDate;
-                const isCurrentToday = iso === todayDate;
+                const isCurrentToday = iso === effectiveTodayDate;
                 const dotClass = zoneDotClass(dayZones?.[iso], isSelected);
 
                 return (

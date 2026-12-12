@@ -75,7 +75,8 @@ function sportVisual(sportKey: string, category: string) {
 }
 
 function formatDurationSec(sec: number): string {
-  const totalMin = Math.round(sec / 60);
+  const safe = Number.isFinite(sec) ? Math.max(0, sec) : 0;
+  const totalMin = Math.round(safe / 60);
   const h = Math.floor(totalMin / 60);
   const m = totalMin % 60;
   if (h > 0) return `${h}h ${m}m`;
@@ -111,7 +112,7 @@ export const WorkoutsCard = memo(function WorkoutsCard({
 
   useEffect(() => {
     setPage(1);
-  }, [days, workouts.length]);
+  }, [days, workouts]);
 
   const { totalSec, totalDistKm, totalKcal } = useMemo(() => {
     let sec = 0;
@@ -251,7 +252,12 @@ export const WorkoutsCard = memo(function WorkoutsCard({
                   </div>
                 </div>
 
-                {/* Vitals strip: Avg/Max HR, Pace/Speed, SpO2 */}
+                {/* Vitals strip: Avg/Max HR, Pace/Speed, SpO2, VO2 max */}
+                {(w.avgHr != null ||
+                  (!isRide && w.avgPaceSecPerKm != null && w.avgPaceSecPerKm > 0) ||
+                  (isRide && avgSpeedKmh != null) ||
+                  w.spo2Avg != null ||
+                  w.vo2MaxEstimate != null) && (
                 <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] tabular-nums text-zinc-600 dark:text-zinc-300">
                   {w.avgHr != null && (
                     <span className="flex items-center gap-1">
@@ -262,7 +268,7 @@ export const WorkoutsCard = memo(function WorkoutsCard({
                       </span>
                     </span>
                   )}
-                  {!isRide && w.avgPaceSecPerKm != null && (
+                  {!isRide && w.avgPaceSecPerKm != null && w.avgPaceSecPerKm > 0 && (
                     <span>
                       {t.paceLabel} <strong>{formatPace(w.avgPaceSecPerKm)}</strong>/km
                     </span>
@@ -294,6 +300,7 @@ export const WorkoutsCard = memo(function WorkoutsCard({
                     </span>
                   )}
                 </div>
+                )}
 
                 {/* 5-color HR zone bar */}
                 {totalZoneSec > 0 && (

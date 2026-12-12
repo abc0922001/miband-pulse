@@ -10,6 +10,7 @@ import {
   HeartbeatSnapshot,
   installAgeBucket,
   isAnalyticsEnabled,
+  isAnalyticsVersionUpgrade,
   normalizeAnalyticsVersion,
   resetAnalyticsFallbackCacheForTests,
   sanitizeAnalyticsDeviceModel,
@@ -1165,6 +1166,48 @@ describe('Umami cookieless anonymous app analytics', () => {
       UMAMI_ENDPOINT,
       UMAMI_FALLBACK_ENDPOINT,
       UMAMI_FALLBACK_ENDPOINT,
+    ]);
+  });
+
+  it('only emits app_updated on forward version upgrades (never downgrades) and falls back to primary if sticky relay fails', async () => {
+    expect(isAnalyticsVersionUpgrade(null, '0.2.3')).toBe(true);
+    expect(isAnalyticsVersionUpgrade('0.2.2', '0.2.2-nightly')).toBe(true);
+    expect(isAnalyticsVersionUpgrade('0.2.2-nightly', '0.2.3')).toBe(true);
+    expect(isAnalyticsVersionUpgrade('0.2.3', '0.2.2')).toBe(false);
+    expect(isAnalyticsVersionUpgrade('0.2.3-nightly', '0.2.3')).toBe(false);
+
+    // Sticky fallback recovers to primary when fallback relay fails
+    let failPrimary = true;
+    let failFallback = false;
+    const attempted: string[] = [];
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input);
+      attempted.push(url);
+      if (url === UMAMI_ENDPOINT && failPrimary) throw new TypeError('blocked');
+      if (url === UMAMI_FALLBACK_ENDPOINT && failFallback) throw new TypeError('relay down');
+      return new Response(JSON.stringify({ cache: 'tok_rec' }), { status: 200 });
+    };
+
+    const ok1 = await trackMiLoginResult(
+      { status: 'success', step: 'password', region: 'sg' },
+      { force: true, versionOverride: '0.2.3', fetchImpl },
+    );
+    expect(ok1).toBe(true);
+
+    // Now relay fails while primary is reachable again -> must recover to primary!
+    failPrimary = false;
+    failFallback = true;
+    const ok2 = await trackMiRegionChanged('sg', 'cn', {
+      force: true,
+      versionOverride: '0.2.3',
+      fetchImpl,
+    });
+    expect(ok2).toBe(true);
+    expect(attempted).toEqual([
+      UMAMI_ENDPOINT,
+      UMAMI_FALLBACK_ENDPOINT,
+      UMAMI_FALLBACK_ENDPOINT,
+      UMAMI_ENDPOINT,
     ]);
   });
 });

@@ -239,4 +239,57 @@ describe('appUpdate semver & GitHub Release parsing', () => {
     ).rejects.toThrow(/backed off/);
     expect(seenIfNoneMatch.length).toBe(countBeforeBackoff);
   });
+
+  it('clears inFlightUpdateCheck after completion and failure so later checks are never wedged', async () => {
+    const store = new Map<string, string>();
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => store.set(k, v),
+        removeItem: (k: string) => store.delete(k),
+      },
+      configurable: true,
+      writable: true,
+    });
+
+    const origFetch = globalThis.fetch;
+    let callNum = 0;
+    globalThis.fetch = (async () => {
+      callNum += 1;
+      if (callNum === 1) throw new TypeError('offline');
+      const ver = callNum === 2 ? 'v0.2.3' : 'v0.2.4';
+      return new Response(
+        JSON.stringify({
+          tag_name: ver,
+          html_url: `https://github.com/chiehmin/miband-pulse/releases/tag/${ver}`,
+          assets: [],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }) as typeof fetch;
+
+    try {
+      const t0 = 1_710_000_000_000;
+      await expect(
+        checkForAppUpdate({ currentVersionOverride: '0.2.2', nowMs: t0 }),
+      ).rejects.toThrow(/offline/);
+
+      // After backoff window expires, next non-forced check must run fresh (not return rejected promise)
+      const r2 = await checkForAppUpdate({
+        currentVersionOverride: '0.2.2',
+        nowMs: t0 + 35 * 60_000,
+      });
+      expect(r2.latest.version).toBe('0.2.3');
+
+      // After 12h cache expires, next non-forced check must fetch v0.2.4 (not return cached r2 promise)
+      const r3 = await checkForAppUpdate({
+        currentVersionOverride: '0.2.2',
+        nowMs: t0 + 14 * 3600_000,
+      });
+      expect(r3.latest.version).toBe('0.2.4');
+      expect(callNum).toBe(3);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
 });

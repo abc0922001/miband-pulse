@@ -104,6 +104,7 @@ export function TrendsView({ lang, trends, days, loading = false, onChangeDays }
             <button
               key={d}
               type="button"
+              aria-pressed={days === d}
               onClick={() => onChangeDays(d)}
               className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
                 days === d
@@ -178,7 +179,17 @@ export function TrendsView({ lang, trends, days, loading = false, onChangeDays }
                   <InfoTip text={t.tipAcwr} align="right" />
                 </div>
                 <div className="mt-2 flex items-baseline gap-1.5 tabular-nums">
-                  <span className="text-base font-bold leading-none text-emerald-600 dark:text-emerald-400 sm:text-2xl">
+                  <span
+                    className={`text-base font-bold leading-none sm:text-2xl ${
+                      load.status === 'overreaching'
+                        ? 'text-amber-600 dark:text-amber-400'
+                        : load.status === 'undertraining'
+                          ? 'text-sky-600 dark:text-sky-400'
+                          : load.status === 'calibrating'
+                            ? 'text-zinc-600 dark:text-zinc-300'
+                            : 'text-emerald-600 dark:text-emerald-400'
+                    }`}
+                  >
                     {load.acwr != null ? `${load.acwr.toFixed(2)}×` : '—'}
                   </span>
                 </div>

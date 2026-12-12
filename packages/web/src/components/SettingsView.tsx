@@ -937,7 +937,14 @@ export function SettingsView({
                 <input
                   type="text"
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    if (challenge) {
+                      setChallenge(null);
+                      setCaptchaCode('');
+                      setOtpCode('');
+                    }
+                  }}
                   autoCapitalize="none"
                   autoCorrect="off"
                   spellCheck={false}
@@ -953,7 +960,14 @@ export function SettingsView({
                   <input
                     type={showMiPassword ? 'text' : 'password'}
                     value={password}
-                    onChange={(e) => setPassword(e.target.value)}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      if (challenge) {
+                        setChallenge(null);
+                        setCaptchaCode('');
+                        setOtpCode('');
+                      }
+                    }}
                     autoComplete="current-password"
                     className="w-full rounded-xl border border-zinc-200 bg-zinc-50 py-2 pl-3 pr-10 text-sm text-zinc-900 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:focus:border-emerald-400/60 dark:focus:bg-zinc-950"
                   />
@@ -1140,7 +1154,11 @@ export function SettingsView({
                     }
                   }}
                   onBlur={() => {
-                    const clamped = Math.min(110, Math.max(10, Math.round(Number(ageDraft) || 30)));
+                    const fallbackAge = Number.isFinite(profile.age) ? profile.age : 30;
+                    const clamped = Math.min(
+                      110,
+                      Math.max(10, Math.round(Number(ageDraft) || fallbackAge)),
+                    );
                     setAgeDraft(String(clamped));
                     setProfile({ ...profile, age: clamped });
                   }}
@@ -1180,6 +1198,7 @@ export function SettingsView({
                   type="number"
                   min={100}
                   max={250}
+                  step="any"
                   value={profile.heightCm ?? ''}
                   onChange={(e) =>
                     setProfile({

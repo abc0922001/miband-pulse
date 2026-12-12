@@ -402,9 +402,11 @@ export async function checkForAppUpdate(options?: {
   })();
 
   if (!options?.fetchImpl) {
-    inFlightUpdateCheck = run.finally(() => {
-      if (inFlightUpdateCheck === run) inFlightUpdateCheck = null;
+    const tracked = run.finally(() => {
+      if (inFlightUpdateCheck === tracked) inFlightUpdateCheck = null;
     });
+    inFlightUpdateCheck = tracked;
+    return tracked;
   }
   return run;
 }

@@ -1,4 +1,4 @@
-import { getCurrentAppVersion } from './appUpdate';
+import { compareSemver, getCurrentAppVersion, isNightlyVersion } from './appUpdate';
 import { IS_DEMO_MODE } from './demoMode';
 import { Lang } from './i18n';
 import { getLocalApiAdapter } from './localAdapter';
@@ -40,6 +40,33 @@ export function resetAnalyticsFallbackCacheForTests(): void {
 export function normalizeAnalyticsVersion(raw: string): string {
   const cleaned = raw.trim().replace(/^[vV]/, '').split('+')[0].trim();
   return cleaned || '0.0.0';
+}
+
+/**
+ * Returns true only when transitioning from an untracked legacy version (`null`) or to a
+ * strictly newer version (treating `X.Y.Z-nightly` as ahead of stable `X.Y.Z`, and newer
+ * stable `X.Y.Z+1` as ahead of `X.Y.Z-nightly`). Prevents downgrades or stale multi-tab
+ * clients from firing bogus `app_updated` events or rewinding server `telemetry_version`.
+ */
+export function isAnalyticsVersionUpgrade(
+  prevVersion: string | null,
+  currentVersion: string,
+): boolean {
+  if (prevVersion === null) return true;
+  const prev = normalizeAnalyticsVersion(prevVersion);
+  const cur = normalizeAnalyticsVersion(currentVersion);
+  if (prev === cur) return false;
+  const prevBase = prev.split('-')[0];
+  const curBase = cur.split('-')[0];
+  const baseCmp = compareSemver(curBase, prevBase);
+  if (baseCmp > 0) return true;
+  if (baseCmp < 0) return false;
+  // Same base X.Y.Z: stable -> nightly is forward, nightly -> stable is a downgrade
+  const prevNightly = isNightlyVersion(prev);
+  const curNightly = isNightlyVersion(cur);
+  if (curNightly && !prevNightly) return true;
+  if (!curNightly && prevNightly) return false;
+  return compareSemver(cur, prev) > 0;
 }
 
 const OPT_OUT_KEY = 'miband_pulse_analytics_opt_out_v1';
@@ -365,13 +392,28 @@ class UmamiSender {
     );
 
     if (this.preferFallback && canFallback && this.fallbackEndpoint) {
-      const res = await this.postAndParse(
-        this.fallbackEndpoint,
+      try {
+        const res = await this.postAndParse(
+          this.fallbackEndpoint,
+          headers,
+          body,
+          FALLBACK_REQUEST_TIMEOUT_MS,
+        );
+        if (res.ok) return true;
+      } catch {
+        // Fallback relay failed; clear sticky cache and try primary directly once.
+      }
+      this.preferFallback = false;
+      if (this.useSessionFallback) {
+        sessionPreferFallbackUntilMs = 0;
+      }
+      const retryPrimary = await this.postAndParse(
+        this.endpoint,
         headers,
         body,
-        FALLBACK_REQUEST_TIMEOUT_MS,
+        PRIMARY_REQUEST_TIMEOUT_MS,
       );
-      return res.ok;
+      return retryPrimary.ok;
     }
 
     let primaryErr: unknown = null;
@@ -602,6 +644,7 @@ interface HeartbeatPlan {
   /** Local claims must be persisted after a successful send; server claims are already stored. */
   persistLocally: boolean;
   periods: { day: string; month: string };
+  localPeriods: { day: string; month: string };
   serverSupportsVersionAck: boolean;
 }
 
@@ -651,6 +694,7 @@ async function planHeartbeat(
         fromVersion: null,
         persistLocally: false,
         periods: localPeriods,
+        localPeriods,
         serverSupportsVersionAck: true,
       };
     }
@@ -686,13 +730,13 @@ async function planHeartbeat(
           const appUpdated =
             !body.claims.install &&
             hasServerVersion &&
-            prevServerVersion !== currentVersion;
+            isAnalyticsVersionUpgrade(prevServerVersion ?? null, currentVersion);
           writeStorage(SERVER_INSTANCE_KEY, body.instanceId);
           if (!body.claims.install && !appUpdated && !body.claims.daily) {
-            writeStorage(SERVER_CLAIMED_DAY_KEY, serverPeriods.day);
+            writeStorage(SERVER_CLAIMED_DAY_KEY, localPeriods.day);
           }
           if (!body.claims.install && !appUpdated && !body.claims.monthly) {
-            writeStorage(SERVER_CLAIMED_MONTH_KEY, serverPeriods.month);
+            writeStorage(SERVER_CLAIMED_MONTH_KEY, localPeriods.month);
           }
           if (!body.claims.install && !appUpdated && hasServerVersion) {
             writeStorage(SERVER_VERSION_KEY, currentVersion);
@@ -704,6 +748,7 @@ async function planHeartbeat(
             fromVersion: appUpdated ? (prevServerVersion ?? 'legacy') : null,
             persistLocally: false,
             periods: serverPeriods,
+            localPeriods,
             serverSupportsVersionAck: hasServerVersion,
           };
         }
@@ -723,6 +768,7 @@ async function planHeartbeat(
         fromVersion: null,
         persistLocally: false,
         periods: localPeriods,
+        localPeriods,
         serverSupportsVersionAck: false,
       };
     }
@@ -731,7 +777,7 @@ async function planHeartbeat(
   const identity = getLocalInstallIdentity(nowMs);
   const installPending = readStorage(INSTALL_SENT_KEY) === null;
   const prevVersion = readStorage(LAST_VERSION_KEY);
-  const appUpdated = !installPending && prevVersion !== currentVersion;
+  const appUpdated = !installPending && isAnalyticsVersionUpgrade(prevVersion, currentVersion);
   return {
     distinctId: identity.id,
     firstSeenMs: identity.firstSeenMs,
@@ -744,6 +790,7 @@ async function planHeartbeat(
     fromVersion: appUpdated ? (prevVersion ?? 'legacy') : null,
     persistLocally: true,
     periods: localPeriods,
+    localPeriods,
     serverSupportsVersionAck: false,
   };
 }
@@ -929,8 +976,12 @@ async function runHeartbeat(options: Parameters<typeof trackHeartbeat>[0]): Prom
         )
           .then(({ res }) => {
             if (res.ok) {
-              if (sent.includes('daily_active')) writeStorage(SERVER_CLAIMED_DAY_KEY, plan.periods.day);
-              if (sent.includes('monthly_active')) writeStorage(SERVER_CLAIMED_MONTH_KEY, plan.periods.month);
+              if (sent.includes('daily_active')) {
+                writeStorage(SERVER_CLAIMED_DAY_KEY, plan.localPeriods.day);
+              }
+              if (sent.includes('monthly_active')) {
+                writeStorage(SERVER_CLAIMED_MONTH_KEY, plan.localPeriods.month);
+              }
               if (sent.includes('install') || sent.includes('app_updated')) {
                 writeStorage(SERVER_VERSION_KEY, version);
               }

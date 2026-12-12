@@ -13,7 +13,7 @@ import { TrendPoint } from '../lib/types';
 const HR_TIME_FORMATTER = new Intl.DateTimeFormat(undefined, {
   hour: '2-digit',
   minute: '2-digit',
-  hour12: false,
+  hourCycle: 'h23',
 });
 
 function formatHrTime(ts: number): string {
@@ -56,17 +56,13 @@ function findNearestIndex(targetX: number, candidateIndices: number[], getX: (id
 }
 
 /**
- * Anchors chart tooltips to the left/right edges when hovering near the ends of the chart
- * so long labels (e.g. Calorie Burn on a 375px phone) never clip outside the viewport.
+ * Smoothly interpolates horizontal anchor across [0%, 100%] so even wide labels
+ * (e.g. Calorie Burn on a 360px phone) stay 100% inside the container at every ratio.
  */
 function tooltipStyleForRatio(ratio: number): CSSProperties {
-  if (ratio <= 0.28) {
-    return { left: '0px', transform: 'none' };
-  }
-  if (ratio >= 0.72) {
-    return { right: '0px', transform: 'none' };
-  }
-  return { left: `${(ratio * 100).toFixed(1)}%`, transform: 'translateX(-50%)' };
+  const clamped = Math.max(0, Math.min(1, Number.isFinite(ratio) ? ratio : 0.5));
+  const pct = (clamped * 100).toFixed(1);
+  return { left: `${pct}%`, transform: `translateX(-${pct}%)` };
 }
 
 function useDismissOutside(
@@ -97,11 +93,17 @@ interface HrChartProps {
 
 export const HeartRateLineChart = memo(function HeartRateLineChart({ series }: HrChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const suppressedTouchRef = useRef<{ x: number; y: number } | null>(null);
   const [activeIdx, setActiveIdx] = useState<number | null>(null);
+
+  const safeSeries = useMemo(
+    () => series.filter((p) => Number.isFinite(p.ts) && Number.isFinite(p.bpm)),
+    [series],
+  );
 
   useEffect(() => {
     setActiveIdx(null);
-  }, [series]);
+  }, [safeSeries]);
   useDismissOutside(containerRef, activeIdx !== null, () => setActiveIdx(null));
 
   const W = 460;
@@ -110,12 +112,12 @@ export const HeartRateLineChart = memo(function HeartRateLineChart({ series }: H
   const padY = 16;
 
   const geometry = useMemo(() => {
-    if (series.length < 2) return null;
-    const minTs = series[0].ts;
-    const maxTs = Math.max(minTs + 60, series[series.length - 1].ts);
+    if (safeSeries.length < 2) return null;
+    const minTs = safeSeries[0].ts;
+    const maxTs = Math.max(minTs + 60, safeSeries[safeSeries.length - 1].ts);
     let minVal = Infinity;
     let maxVal = -Infinity;
-    for (const p of series) {
+    for (const p of safeSeries) {
       if (p.bpm < minVal) minVal = p.bpm;
       if (p.bpm > maxVal) maxVal = p.bpm;
     }
@@ -124,12 +126,15 @@ export const HeartRateLineChart = memo(function HeartRateLineChart({ series }: H
     const spanBpm = Math.max(20, maxBpm - minBpm);
 
     const toX = (ts: number) => padX + ((ts - minTs) / (maxTs - minTs)) * (W - padX * 2);
-    const toY = (bpm: number) => H - padY - ((bpm - minBpm) / spanBpm) * (H - padY * 2);
+    const toY = (bpm: number) => {
+      const clampedBpm = Math.max(minBpm, Math.min(maxBpm, bpm));
+      return H - padY - ((clampedBpm - minBpm) / spanBpm) * (H - padY * 2);
+    };
 
-    const pathD = series
+    const pathD = safeSeries
       .map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${toX(p.ts).toFixed(1)} ${toY(p.bpm).toFixed(1)}`)
       .join(' ');
-    const areaD = `${pathD} L ${toX(series[series.length - 1].ts).toFixed(1)} ${H - padY} L ${toX(series[0].ts).toFixed(1)} ${H - padY} Z`;
+    const areaD = `${pathD} L ${toX(safeSeries[safeSeries.length - 1].ts).toFixed(1)} ${H - padY} L ${toX(safeSeries[0].ts).toFixed(1)} ${H - padY} Z`;
     const ticks = [minBpm, Math.round((minBpm + maxBpm) / 2), maxBpm];
     return {
       minTs,
@@ -142,7 +147,7 @@ export const HeartRateLineChart = memo(function HeartRateLineChart({ series }: H
       startLabel: formatHrTime(minTs),
       endLabel: formatHrTime(maxTs),
     };
-  }, [series]);
+  }, [safeSeries]);
 
   if (!geometry) {
     return (
@@ -151,17 +156,25 @@ export const HeartRateLineChart = memo(function HeartRateLineChart({ series }: H
   }
 
   const { toX, toY, pathD, areaD, ticks, startLabel, endLabel } = geometry;
-  const activePoint = activeIdx != null ? series[activeIdx] : null;
+  const activePoint = activeIdx != null ? safeSeries[activeIdx] : null;
   const ax = activePoint ? toX(activePoint.ts) : 0;
   const ay = activePoint ? toY(activePoint.bpm) : 0;
 
   function handlePointer(e: ReactPointerEvent<SVGSVGElement>, isTap = false) {
+    if (!isTap && suppressedTouchRef.current) {
+      const dx = Math.abs(e.clientX - suppressedTouchRef.current.x);
+      const dy = Math.abs(e.clientY - suppressedTouchRef.current.y);
+      if (dx < 6 && dy < 6) return;
+      suppressedTouchRef.current = null;
+    }
     const x = pointerToSvgX(e, W);
-    const nextIdx = findNearestSortedIndex(x, series.length, (i) => toX(series[i].ts));
+    const nextIdx = findNearestSortedIndex(x, safeSeries.length, (i) => toX(safeSeries[i].ts));
     if (isTap && e.pointerType !== 'mouse' && activeIdx === nextIdx) {
+      suppressedTouchRef.current = { x: e.clientX, y: e.clientY };
       setActiveIdx(null);
       return;
     }
+    suppressedTouchRef.current = null;
     setActiveIdx(nextIdx);
   }
 
@@ -178,10 +191,16 @@ export const HeartRateLineChart = memo(function HeartRateLineChart({ series }: H
         viewBox={`0 0 ${W} ${H + 18}`}
         onPointerMove={(e) => handlePointer(e, false)}
         onPointerDown={(e) => handlePointer(e, true)}
+        onPointerUp={() => {
+          suppressedTouchRef.current = null;
+        }}
         onPointerLeave={(e) => {
           if (e.pointerType === 'mouse') setActiveIdx(null);
         }}
-        onPointerCancel={() => setActiveIdx(null)}
+        onPointerCancel={() => {
+          suppressedTouchRef.current = null;
+          setActiveIdx(null);
+        }}
         className="max-h-56 w-full cursor-crosshair touch-pan-y overflow-visible select-none md:max-h-64"
       >
         <defs>
@@ -282,12 +301,15 @@ export function BaselineLineChart({
     }
   }
   const minV = Math.max(0, Math.floor(Math.min(...vals) - 4));
-  const maxV = Math.ceil(Math.max(...vals) + 4);
+  const maxV = Math.max(minV + 10, Math.ceil(Math.max(...vals) + 4));
   const spanV = Math.max(10, maxV - minV);
 
   const toX = (idx: number) =>
     points.length <= 1 ? W / 2 : padX + (idx / (points.length - 1)) * (W - padX * 2);
-  const toY = (v: number) => H - padY - ((v - minV) / spanV) * (H - padY * 2);
+  const toY = (v: number) => {
+    const clampedV = Math.max(minV, Math.min(maxV, v));
+    return H - padY - ((clampedV - minV) / spanV) * (H - padY * 2);
+  };
 
   let d = '';
   points.forEach((p, idx) => {
@@ -535,6 +557,9 @@ export function RecoveryStrainChart({
           );
         })}
         <path d={strainPath} fill="none" stroke="#06b6d4" strokeWidth="2.2" strokeLinejoin="round" />
+        {points.length === 1 && (
+          <circle cx={toX(0)} cy={toY(points[0].strainPct)} r="3.5" fill="#06b6d4" />
+        )}
         {activePoint && (
           <g className="pointer-events-none">
             <line

@@ -44,7 +44,7 @@ export const copy = {
     weightShort: '佔 ',
     baselineShort: '基準',
     sleepNeedShort: '需',
-    spo2PenaltyNote: '夜間血氧偏低（{val}%）扣 -{pts} 分',
+    spo2PenaltyNote: '夜間血氧偏低（{val}%）扣 {pts} 分',
     baseline: '平常均值',
     noHrvNote: '今日無獨立 HRV 紀錄，改由靜息心率與睡眠計算',
     sleepStages: '睡眠結構與需求',
@@ -270,7 +270,7 @@ export const copy = {
     caloriesTrendTitle: '每日熱量消耗趨勢',
     avgDailyActiveLabel: '日均活動',
     estTotalShort: '估計總消耗',
-    tipCaloriesTrend: '顯示每日活動熱量消耗（有填身高體重時依 Flex-HR／Keytel 心率公式計算，否則採用手環紀錄），虛線為區間平均值；滑過長條可看單日活動消耗與估計總消耗。',
+    tipCaloriesTrend: '顯示每日活動熱量消耗（有填體重時依 Flex-HR／Keytel 心率公式計算，若手環紀錄更高則採手環值；否則採用手環紀錄），虛線為區間平均值；點擊或滑過長條可看單日活動消耗與估計總消耗。',
     standaloneSection: '本機儲存與維護',
     standaloneBadge: '本機 SQLite',
     standaloneStorageSummary: '健康紀錄存於手機本機 SQLite，憑證加密保存於系統 Keychain / Keystore。',
@@ -336,7 +336,7 @@ export const copy = {
       '傳送匿名手環型號、版本、語系與同步狀態協助改善相容性。無 Cookie，絕不含小米帳號或健康數據。',
     analyticsDetailsSummary: '查看詳細傳送項目',
     analyticsDetailsBody:
-      '首次啟動傳送匿名安裝計數，版本更新時傳送升級事件（舊版→新版）；設定並同步小米帳號後，每天／每月最多一次傳送隨機安裝 ID、平台、版本、語系／主題、小米區域、手環型號、近 7 天運動次數、是否含夜間 HRV 與安裝天數區間；另於登入、同步錯誤或手動切區時回報不含個資的狀態分類。預設直連 Umami Cloud，僅在連線受阻時自動備援經作者維護的 Cloudflare Workers 中繼轉發相同匿名內容。絕不含小米帳號、序號、MAC 或任何個人健康數值。',
+      '首次啟動傳送匿名安裝計數，版本更新時傳送升級事件（舊版→新版）；設定並同步小米帳號後，每天／每月最多一次傳送隨機安裝 ID、平台、版本、語系／主題、螢幕解析度、小米區域、手環型號、近 7 天運動次數、是否含夜間 HRV 與安裝天數區間；另於登入、同步錯誤或手動切區時回報不含個資的狀態分類。預設直連 Umami Cloud，僅在連線受阻時自動備援經作者維護的 Cloudflare Workers 中繼轉發相同匿名內容。絕不含小米帳號、序號、MAC 或任何個人健康數值。',
   },
   en: {
     appName: 'MiBand Pulse',
@@ -614,7 +614,7 @@ export const copy = {
     caloriesTrendTitle: 'Daily Calorie Burn',
     avgDailyActiveLabel: 'Avg active',
     estTotalShort: 'Est. total',
-    tipCaloriesTrend: 'Daily active calories (estimated from all-day heart rate via Flex-HR/Keytel when height & weight are set, or recorded by your Mi Band). Dashed line marks the period average; hover bars for daily active and estimated total burn.',
+    tipCaloriesTrend: 'Daily active calories (estimated from all-day heart rate via Flex-HR/Keytel when weight is set—using the band reading if higher—or from your Mi Band). Dashed line marks the period average; tap or hover bars for daily active and estimated total burn.',
     standaloneSection: 'On-Device Storage & Maintenance',
     standaloneBadge: 'On-Device SQLite',
     standaloneStorageSummary: 'Health history stays in on-device SQLite with Mi tokens encrypted in Keychain / Keystore.',
@@ -680,7 +680,7 @@ export const copy = {
       'Sends anonymous wearable model, app version, language & sync health to improve compatibility. Cookieless — never any Mi account or health data.',
     analyticsDetailsSummary: 'View collected fields',
     analyticsDetailsBody:
-      'Sends an anonymous install count on first launch and an app_updated event when upgrading versions; after Xiaomi setup & sync finish, sends at most one daily/monthly heartbeat with a random install ID, platform, version, language/theme, Mi region, wearable model, 7-day workout count, whether overnight HRV is present, and install-age bucket, plus coarse login/sync error categories and manual region switches. Sends directly to Umami Cloud first and only falls back to an author-hosted Cloudflare Workers relay with the identical anonymous payload when unreachable. Never includes Mi account, serial/MAC, or raw health data.',
+      'Sends an anonymous install count on first launch and an app_updated event when upgrading versions; after Xiaomi setup & sync finish, sends at most one daily/monthly heartbeat with a random install ID, platform, version, language/theme, screen resolution, Mi region, wearable model, 7-day workout count, whether overnight HRV is present, and install-age bucket, plus coarse login/sync error categories and manual region switches. Sends directly to Umami Cloud first and only falls back to an author-hosted Cloudflare Workers relay with the identical anonymous payload when unreachable. Never includes Mi account, serial/MAC, or raw health data.',
   },
 } as const;
 

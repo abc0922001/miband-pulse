@@ -11,7 +11,8 @@ export function GaugeRing({ value, max = 100, label, sublabel, color }: GaugeRin
   const stroke = 9;
   const radius = (viewSize - stroke) / 2;
   const circumference = 2 * Math.PI * radius;
-  const pct = value == null ? 0 : Math.max(0, Math.min(1, value / max));
+  const hasValue = value != null && Number.isFinite(value);
+  const pct = !hasValue ? 0 : Math.max(0, Math.min(1, value / max));
   const offset = circumference * (1 - pct);
 
   return (
@@ -43,7 +44,7 @@ export function GaugeRing({ value, max = 100, label, sublabel, color }: GaugeRin
         </svg>
         <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
           <span className="tabular-nums text-xl font-bold tracking-tight text-zinc-900 dark:text-zinc-50 sm:text-2xl md:text-[26px]">
-            {value == null ? '—' : `${Math.round(value)}%`}
+            {!hasValue ? '—' : `${Math.round(value)}%`}
           </span>
           {sublabel && (
             <span className="tabular-nums text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
