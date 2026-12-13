@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -45,5 +45,29 @@ describe('Landing page (site/index.html) multi-language i18n parity', () => {
   it('wires demo links with data-demo-base so language preference carries into the live Demo', () => {
     const demoBases = siteHtml.match(/data-demo-base="\.\/demo\/(?:nightly\/)?"/g) ?? [];
     expect(demoBases.length).toBeGreaterThanOrEqual(4);
+  });
+
+  it('provides localized WebP screenshots for every language and wires dynamic screenshot switching', () => {
+    const langs = ['zh-TW', 'zh-CN', 'en'];
+    const shots = ['desktop-today', 'today', 'trends', 'settings'];
+
+    for (const lang of langs) {
+      for (const shot of shots) {
+        const webpPath = join(root, 'site/screenshots', lang, `${shot}.webp`);
+        expect(existsSync(webpPath), `missing ${webpPath}`).toBe(true);
+        expect(statSync(webpPath).size, `empty ${webpPath}`).toBeGreaterThan(5000);
+      }
+    }
+
+    for (const shot of shots) {
+      const pngPath = join(root, 'docs/screenshots', `${shot}.png`);
+      expect(existsSync(pngPath), `missing PNG fallback ${pngPath}`).toBe(true);
+    }
+
+    expect(siteHtml).toContain('window.__mpApplyShots');
+    expect(siteHtml.match(/<picture data-shot="desktop-today">/g) ?? []).toHaveLength(1);
+    expect(siteHtml.match(/<picture data-shot="today">/g) ?? []).toHaveLength(2);
+    expect(siteHtml.match(/<picture data-shot="trends">/g) ?? []).toHaveLength(1);
+    expect(siteHtml.match(/<picture data-shot="settings">/g) ?? []).toHaveLength(1);
   });
 });

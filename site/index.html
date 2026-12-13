@@ -115,6 +115,58 @@
         document.documentElement.lang = HTML_LANGS[l] || 'en';
         document.documentElement.classList.add('js-ready');
         document.title = TITLES[l] || TITLES.en;
+        var SHOT_ALTS = {
+          'zh-TW': {
+            'desktop-today': 'MiBand Pulse 桌面版今日儀表板',
+            today: 'MiBand Pulse 手機版今日總覽',
+            trends: 'MiBand Pulse 手機版長期趨勢',
+            settings: 'MiBand Pulse 手機版同步與設定',
+          },
+          'zh-CN': {
+            'desktop-today': 'MiBand Pulse 桌面版今日仪表盘',
+            today: 'MiBand Pulse 手机版今日总览',
+            trends: 'MiBand Pulse 手机版长期趋势',
+            settings: 'MiBand Pulse 手机版同步与设置',
+          },
+          en: {
+            'desktop-today': 'MiBand Pulse desktop dashboard',
+            today: 'MiBand Pulse mobile today overview',
+            trends: 'MiBand Pulse mobile long-term trends',
+            settings: 'MiBand Pulse mobile sync and settings',
+          },
+        };
+        window.__mpApplyShots = function (code, scope) {
+          var lang = SHOT_ALTS[code] ? code : 'en';
+          var alts = SHOT_ALTS[lang];
+          var container = scope || document;
+          container.querySelectorAll('picture[data-shot]').forEach(function (pic) {
+            var shot = pic.dataset.shot;
+            if (!shot) return;
+            var webpUrl = './screenshots/' + lang + '/' + shot + '.webp';
+            var pngUrl = './screenshots/' + shot + '.png';
+            var source = pic.querySelector('source');
+            var img = pic.querySelector('img');
+            if (source) source.setAttribute('srcset', webpUrl);
+            if (img) {
+              delete img.dataset.fallback;
+              img.onerror = function () {
+                if (img.dataset.fallback) return;
+                img.dataset.fallback = '1';
+                if (source) source.removeAttribute('srcset');
+                img.src = pngUrl;
+              };
+              if (img.getAttribute('src') !== webpUrl) img.src = webpUrl;
+              if (alts[shot]) img.alt = alts[shot];
+            }
+          });
+        };
+        var preload = document.createElement('link');
+        preload.rel = 'preload';
+        preload.as = 'image';
+        preload.type = 'image/webp';
+        preload.href = './screenshots/' + l + '/desktop-today.webp';
+        preload.setAttribute('fetchpriority', 'high');
+        document.head.appendChild(preload);
       })();
     </script>
     <style>
@@ -1654,26 +1706,25 @@
           <div class="browser">
             <div class="bar"><i></i><i></i><i></i></div>
             <div class="shot">
-              <picture>
-                <source srcset="./screenshots/desktop-today.webp" type="image/webp" />
+              <picture data-shot="desktop-today">
+                <source type="image/webp" />
                 <img
-                  src="./screenshots/desktop-today.png"
                   alt="MiBand Pulse desktop dashboard"
                   width="1920"
-                  height="1101"
+                  height="1206"
                   loading="eager"
                   fetchpriority="high"
                   decoding="async"
                 />
               </picture>
+              <noscript><img src="./screenshots/desktop-today.png" alt="MiBand Pulse desktop dashboard" width="1920" height="1206" /></noscript>
             </div>
           </div>
           <div class="phone">
             <div class="screen">
-              <picture>
-                <source srcset="./screenshots/today.webp" type="image/webp" />
+              <picture data-shot="today">
+                <source type="image/webp" />
                 <img
-                  src="./screenshots/today.png"
                   alt="MiBand Pulse mobile app"
                   width="828"
                   height="1720"
@@ -1681,10 +1732,12 @@
                   decoding="async"
                 />
               </picture>
+              <noscript><img src="./screenshots/today.png" alt="MiBand Pulse mobile app" width="828" height="1720" /></noscript>
             </div>
           </div>
         </div>
       </div>
+      <script>window.__mpApplyShots&&window.__mpApplyShots(document.documentElement.dataset.lang,document.querySelector('header.hero'));</script>
     </header>
 
     <section id="why">
@@ -1791,10 +1844,11 @@
           <figure class="reveal">
             <div class="frame">
               <div>
-                <picture>
-                  <source srcset="./screenshots/today.webp" type="image/webp" />
-                  <img src="./screenshots/today.png" alt="Today overview" width="828" height="1720" loading="lazy" decoding="async" />
+                <picture data-shot="today">
+                  <source type="image/webp" />
+                  <img alt="Today overview" width="828" height="1720" loading="lazy" decoding="async" />
                 </picture>
+                <noscript><img src="./screenshots/today.png" alt="Today overview" width="828" height="1720" /></noscript>
               </div>
             </div>
             <figcaption><span lang="zh-TW">今日總覽</span><span lang="zh-CN">今日总览</span><span lang="en">Today</span></figcaption>
@@ -1802,10 +1856,11 @@
           <figure class="reveal">
             <div class="frame">
               <div>
-                <picture>
-                  <source srcset="./screenshots/trends.webp" type="image/webp" />
-                  <img src="./screenshots/trends.png" alt="Long-term trends" width="828" height="1720" loading="lazy" decoding="async" />
+                <picture data-shot="trends">
+                  <source type="image/webp" />
+                  <img alt="Long-term trends" width="828" height="1720" loading="lazy" decoding="async" />
                 </picture>
+                <noscript><img src="./screenshots/trends.png" alt="Long-term trends" width="828" height="1720" /></noscript>
               </div>
             </div>
             <figcaption><span lang="zh-TW">長期趨勢</span><span lang="zh-CN">长期趋势</span><span lang="en">Trends</span></figcaption>
@@ -1813,10 +1868,11 @@
           <figure class="reveal">
             <div class="frame">
               <div>
-                <picture>
-                  <source srcset="./screenshots/settings.webp" type="image/webp" />
-                  <img src="./screenshots/settings.png" alt="Settings and sync" width="828" height="1720" loading="lazy" decoding="async" />
+                <picture data-shot="settings">
+                  <source type="image/webp" />
+                  <img alt="Settings and sync" width="828" height="1720" loading="lazy" decoding="async" />
                 </picture>
+                <noscript><img src="./screenshots/settings.png" alt="Settings and sync" width="828" height="1720" /></noscript>
               </div>
             </div>
             <figcaption><span lang="zh-TW">同步與設定</span><span lang="zh-CN">同步与设置</span><span lang="en">Sync &amp; settings</span></figcaption>
@@ -2463,6 +2519,7 @@
           document.querySelectorAll('a[data-demo-base]').forEach(function (link) {
             link.href = link.dataset.demoBase + '?lang=' + encodeURIComponent(code);
           });
+          if (window.__mpApplyShots) window.__mpApplyShots(code);
           if (persist) {
             try {
               localStorage.setItem('mp-site-lang', code);
