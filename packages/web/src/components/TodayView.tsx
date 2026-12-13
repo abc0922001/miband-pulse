@@ -1086,7 +1086,7 @@ export function TodayView({
                     tiles.length === 1
                       ? 'grid-cols-1'
                       : tiles.length === 3
-                        ? 'grid-cols-3'
+                        ? 'grid-cols-2 sm:grid-cols-3'
                         : 'grid-cols-2';
                   const toneCls: Record<DepthTile['tone'], string> = {
                     neutral: 'text-zinc-900 dark:text-zinc-100',
@@ -1098,23 +1098,25 @@ export function TodayView({
                     <div
                       className={`mt-3 grid gap-2 border-t border-zinc-200/70 pt-3 dark:border-white/8 ${gridCls}`}
                     >
-                      {tiles.map((tile) => (
+                      {tiles.map((tile, idx) => (
                         <div
                           key={tile.key}
-                          className="min-w-0 rounded-xl bg-zinc-100/80 px-2.5 py-2 dark:bg-zinc-950/65"
+                          className={`min-w-0 rounded-xl bg-zinc-100/80 px-2.5 py-2 dark:bg-zinc-950/65 ${
+                            tiles.length === 3 && idx === 2 ? 'col-span-2 sm:col-span-1' : ''
+                          }`}
                         >
                           <div className="flex items-center gap-1 text-[10px] font-medium text-zinc-500 dark:text-zinc-400">
                             <span className="truncate">{tile.label}</span>
                             {tile.tip && <InfoTip text={tile.tip} align="right" />}
                           </div>
-                          <div className="mt-1 flex items-baseline justify-between gap-1.5 tabular-nums">
+                          <div className="mt-1 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 tabular-nums">
                             <span
-                              className={`truncate text-xs font-semibold ${toneCls[tile.tone]}`}
+                              className={`shrink-0 whitespace-nowrap text-xs font-semibold ${toneCls[tile.tone]}`}
                             >
                               {tile.value}
                             </span>
                             {tile.sub && (
-                              <span className="shrink-0 whitespace-nowrap text-[10px] text-zinc-500 dark:text-zinc-400">
+                              <span className="whitespace-nowrap text-[10px] text-zinc-500 dark:text-zinc-400">
                                 {tile.sub}
                               </span>
                             )}
