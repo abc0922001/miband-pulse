@@ -633,9 +633,10 @@ function parseSupportedOtpFlags(
   };
 
   if (listObj) {
-    // Xiaomi's `/identity/list` returns `{ flag: 4|8, options: [4, 8] }`.
-    // Put Xiaomi's preferred `flag` first, then any additional supported channels from `options`.
+    // Xiaomi's `/identity/list` returns `{ flag: 4|8, option?: 4|8, options: [4, 8] }`.
+    // Put Xiaomi's preferred `flag` first, then any additional supported channels from `options`/`option`.
     pushUnique(listObj.flag);
+    pushUnique(listObj.option);
     if (Array.isArray(listObj.options)) {
       for (const opt of listObj.options) {
         pushUnique(opt);
@@ -734,7 +735,10 @@ async function probeOtpChannel(
     const probeObj = parsePassportJson(probeRes, `verify${suffix} probe`);
     const hasCode = probeObj.code !== undefined && probeObj.code !== null;
     const code = hasCode ? Number(probeObj.code) : 0;
-    const rawTarget = flag === 4 ? probeObj.phone : probeObj.email;
+    const rawTarget =
+      flag === 4
+        ? (probeObj.maskedPhone ?? probeObj.phone)
+        : (probeObj.maskedEmail ?? probeObj.email);
     const maskedTarget = rawTarget ? String(rawTarget) : session.channelTargets?.[flag] ?? '';
     if (maskedTarget) {
       session.channelTargets = { ...(session.channelTargets ?? {}), [flag]: maskedTarget };

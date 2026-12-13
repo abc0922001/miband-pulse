@@ -115,7 +115,7 @@ describe('Xiaomi Passport OTP Login (Phone SMS & Email)', () => {
 
         if (req.url.includes('/identity/auth/verifyPhone?_flag=4')) {
           expect(req.headers?.['Cookie']).toContain('identity_session=sess_final');
-          return jsonRes({ code: 0, phone: '+86 138****8888' });
+          return jsonRes({ code: 0, maskedPhone: '+86 138****8888' });
         }
 
         if (req.url.includes('/identity/auth/sendPhoneTicket')) {
@@ -228,7 +228,7 @@ describe('Xiaomi Passport OTP Login (Phone SMS & Email)', () => {
           return jsonRes({ code: 0, phone: '+886 912****345' });
         }
         if (req.url.includes('/identity/auth/verifyEmail?_flag=8')) {
-          return jsonRes({ code: 0, email: 'ru***@example.com' });
+          return jsonRes({ code: 0, maskedEmail: 'ru***@example.com' });
         }
         if (req.url.includes('/identity/auth/sendPhoneTicket')) {
           smsSendAttempts += 1;
