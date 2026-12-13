@@ -64,6 +64,19 @@ describe('Landing page (site/index.html) multi-language i18n parity', () => {
       expect(existsSync(pngPath), `missing PNG fallback ${pngPath}`).toBe(true);
     }
 
+    for (const readmeShot of [
+      'docs/screenshots/readme-hero.png',
+      'docs/screenshots/readme-mobile.png',
+      'docs/screenshots/readme-trends.png',
+      'docs/screenshots/zh-TW/readme-hero.png',
+      'docs/screenshots/zh-TW/readme-mobile.png',
+      'docs/screenshots/zh-TW/readme-trends.png',
+    ]) {
+      const absPath = join(root, readmeShot);
+      expect(existsSync(absPath), `missing README showcase ${readmeShot}`).toBe(true);
+      expect(statSync(absPath).size, `empty README showcase ${readmeShot}`).toBeGreaterThan(20000);
+    }
+
     expect(siteHtml).toContain('window.__mpApplyShots');
     expect(siteHtml.match(/<picture data-shot="desktop-today">/g) ?? []).toHaveLength(1);
     expect(siteHtml.match(/<picture data-shot="today">/g) ?? []).toHaveLength(2);

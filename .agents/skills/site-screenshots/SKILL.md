@@ -30,12 +30,15 @@ What this does automatically (zero external npm packages required — uses Node 
    - `trends.webp` — `414×860 @ 2x` (`828×1720`, light theme, `?tab=trends`)
    - `settings.webp` — `414×860 @ 2x` (`828×1720`, dark theme, `?tab=settings`)
 4. Encodes optimized WebP files into `site/screenshots/<lang>/<shot>.webp`.
-5. Syncs the fresh English PNGs to `docs/screenshots/<shot>.png` so AltStore (`altstore-source.json`) and `<img onerror>` fallbacks stay current.
+5. Syncs the fresh English PNGs to `docs/screenshots/<shot>.png` (including `desktop-trends.png`) so AltStore (`altstore-source.json`) and `<img onerror>` fallbacks stay current.
+6. Composes fresh framed README showcase mockups (`readme-hero.png`, `readme-mobile.png`, `readme-trends.png`) for both `README.md` (`docs/screenshots/readme-*.png`) and `README.zh-TW.md` (`docs/screenshots/zh-TW/readme-*.png`) directly in Headless Chrome.
 
 ### Useful CLI Options
 
 - `--langs zh-TW,zh-CN`: capture only specific locales.
-- `--shots today,trends`: capture only specific views.
+- `--shots today,trends`: capture only specific views (skips README composites).
+- `--readme-langs en,zh-TW`: specify which locales get framed README composite mockups (default `en,zh-TW`).
+- `--no-readme`: skip regenerating README composite mockups.
 - `--skip-build`: reuse an existing `packages/web/dist` Demo build for faster iteration.
 - `--no-sync-docs`: update `site/screenshots/<lang>/*.webp` only without modifying `docs/screenshots/*.png`.
 - `--chrome /path/to/chrome`: explicitly specify the Chrome/Chromium executable (or set `CHROME_PATH`).

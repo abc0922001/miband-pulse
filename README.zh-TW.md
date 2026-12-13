@@ -22,19 +22,19 @@
 ## 畫面預覽
 
 <p align="center">
-  <img src="docs/screenshots/readme-hero.png" alt="MiBand Pulse 桌面與手機今日總覽（深色主題）" width="100%" />
+  <img src="docs/screenshots/zh-TW/readme-hero.png" alt="MiBand Pulse 桌面與手機今日總覽（深色主題）" width="100%" />
   <br />
   <sub><b>今日總覽（深色主題）</b> · Recovery／Strain／Sleep 圓環、夜間 HRV、靜息心率、血氧 SpO₂、每日活動目標與睡眠分期</sub>
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/readme-mobile.png" alt="MiBand Pulse 手機 App 畫面預覽（今日、趨勢、設定）" width="100%" />
+  <img src="docs/screenshots/zh-TW/readme-mobile.png" alt="MiBand Pulse 手機 App 畫面預覽（今日、趨勢、設定）" width="100%" />
   <br />
   <sub><b>獨立手機 App（Android / iOS）</b> · 今日總覽（深色）、30 天趨勢與體能年齡（淺色）、小米雲端同步與設定（深色）</sub>
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/readme-trends.png" alt="MiBand Pulse 桌面版 30 天個人基準線趨勢（淺色主題）" width="100%" />
+  <img src="docs/screenshots/zh-TW/readme-trends.png" alt="MiBand Pulse 桌面版 30 天個人基準線趨勢（淺色主題）" width="100%" />
   <br />
   <sub><b>長期個人基準線趨勢（淺色主題）</b> · 每週負荷平衡（ACWR）、最大攝氧量與體能年齡，以及 30 天恢復度／負荷對照</sub>
 </p>

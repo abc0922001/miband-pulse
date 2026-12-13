@@ -1,13 +1,20 @@
 #!/usr/bin/env node
-// Automated multi-language screenshot generator for MiBand Pulse landing page & AltStore.
+// Automated multi-language screenshot & README showcase generator for MiBand Pulse.
 //
 // Zero external npm dependencies: uses Node 22 built-in HTTP + WebSocket CDP against
 // local Chrome/Chromium and encodes crisp WebP images via `cwebp` (or `ffmpeg` fallback).
+//
+// Outputs:
+//   - site/screenshots/<lang>/{desktop-today,today,trends,settings}.webp   (Landing page)
+//   - docs/screenshots/{desktop-today,desktop-trends,today,trends,settings}.png (AltStore / fallback)
+//   - docs/screenshots/readme-{hero,mobile,trends}.png                     (README.md — en)
+//   - docs/screenshots/zh-TW/readme-{hero,mobile,trends}.png               (README.zh-TW.md — zh-TW)
 //
 // Usage:
 //   node .agents/skills/site-screenshots/scripts/capture-screenshots.mjs
 //   node .agents/skills/site-screenshots/scripts/capture-screenshots.mjs --langs zh-TW,zh-CN,en
 //   node .agents/skills/site-screenshots/scripts/capture-screenshots.mjs --skip-build --shots today,trends
+//   node .agents/skills/site-screenshots/scripts/capture-screenshots.mjs --no-readme
 //   node .agents/skills/site-screenshots/scripts/capture-screenshots.mjs --dry-run
 
 import { execFileSync, spawn } from 'node:child_process';
@@ -75,6 +82,47 @@ const SHOTS = [
   },
 ];
 
+const DESKTOP_TRENDS_SHOT = {
+  name: 'desktop-trends',
+  tab: 'trends',
+  theme: 'light',
+  width: 1280,
+  height: 1000,
+  dpr: 1.5, // → 1920x1500
+  mobile: false,
+  waitSelector: '.recharts-wrapper, svg',
+};
+
+const README_COPY = {
+  en: {
+    heroBar: 'cmwang.dev/miband-pulse/demo/',
+    trendsBar: 'cmwang.dev/miband-pulse/demo/ · Trends',
+    mobileCaptions: [
+      { dot: '#34d399', title: 'Today', sub: 'Recovery, Strain & Sleep' },
+      { dot: '#22d3ee', title: 'Trends', sub: 'Weekly Load & VO₂ max' },
+      { dot: '#818cf8', title: 'Settings', sub: 'Mi Cloud & Profile' },
+    ],
+  },
+  'zh-TW': {
+    heroBar: 'cmwang.dev/miband-pulse/demo/',
+    trendsBar: 'cmwang.dev/miband-pulse/demo/ · 長期趨勢',
+    mobileCaptions: [
+      { dot: '#34d399', title: '今日總覽', sub: '恢復度、負荷與睡眠' },
+      { dot: '#22d3ee', title: '長期趨勢', sub: '負荷平衡與 VO₂ max' },
+      { dot: '#818cf8', title: '同步與設定', sub: '小米雲端與個人參數' },
+    ],
+  },
+  'zh-CN': {
+    heroBar: 'cmwang.dev/miband-pulse/demo/',
+    trendsBar: 'cmwang.dev/miband-pulse/demo/ · 长期趋势',
+    mobileCaptions: [
+      { dot: '#34d399', title: '今日总览', sub: '恢复度、负荷与睡眠' },
+      { dot: '#22d3ee', title: '长期趋势', sub: '负荷平衡与 VO₂ max' },
+      { dot: '#818cf8', title: '同步与设置', sub: '小米云端与个人参数' },
+    ],
+  },
+};
+
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
@@ -111,6 +159,8 @@ function parseArgs(argv) {
   const opts = {
     langs: null,
     shots: null,
+    readmeLangs: ['en', 'zh-TW'],
+    includeReadme: true,
     skipBuild: false,
     syncDocs: true,
     chromePath: process.env.CHROME_PATH || null,
@@ -129,6 +179,13 @@ function parseArgs(argv) {
         .split(',')
         .map((s) => s.trim())
         .filter(Boolean);
+    } else if (a === '--readme-langs' && argv[i + 1]) {
+      opts.readmeLangs = argv[++i]
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+    } else if (a === '--no-readme') {
+      opts.includeReadme = false;
     } else if (a === '--skip-build') {
       opts.skipBuild = true;
     } else if (a === '--no-sync-docs') {
@@ -143,13 +200,15 @@ function parseArgs(argv) {
       console.log(`Usage: node capture-screenshots.mjs [options]
 
 Options:
-  --langs <list>      Comma-separated locales (default: auto-detected from i18n.ts)
-  --shots <list>      Comma-separated shots (desktop-today,today,trends,settings)
-  --skip-build        Reuse existing packages/web/dist demo build
-  --no-sync-docs      Do not overwrite docs/screenshots/*.png (en fallback / AltStore)
-  --chrome <path>     Path to Chrome / Chromium executable
-  --quality <50-100>  WebP quality (default: 84)
-  --dry-run           Verify Chrome & WebP encoder and print capture plan
+  --langs <list>         Comma-separated locales (default: auto-detected from i18n.ts)
+  --shots <list>         Comma-separated shots (desktop-today,today,trends,settings)
+  --readme-langs <list>  Locales to render README composite mockups for (default: en,zh-TW)
+  --no-readme            Skip generating README composite mockups (readme-*.png)
+  --skip-build           Reuse existing packages/web/dist demo build
+  --no-sync-docs         Do not overwrite docs/screenshots/*.png (en fallback / AltStore)
+  --chrome <path>        Path to Chrome / Chromium executable
+  --quality <50-100>     WebP quality (default: 84)
+  --dry-run              Verify Chrome & WebP encoder and print capture plan
 `);
       process.exit(0);
     } else {
@@ -168,7 +227,10 @@ function findExecutable(candidates) {
       continue;
     }
     try {
-      const resolved = execFileSync('which', [cand], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+      const resolved = execFileSync('which', [cand], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      }).trim();
       if (resolved) return resolved;
     } catch {
       // keep trying
@@ -213,15 +275,30 @@ function encodeWebp(encoder, pngPath, webpPath, quality) {
   }
 }
 
-function startDemoServer(distDir) {
+function startDemoServer(distDir, tempAssetsDir) {
   return new Promise((resolveServer, rejectServer) => {
     const server = http.createServer((req, res) => {
       const url = new URL(req.url, 'http://127.0.0.1');
+      if (url.pathname.startsWith('/__composer__/')) {
+        const assetName = url.pathname.slice('/__composer__/'.length);
+        const assetPath = resolve(tempAssetsDir, assetName);
+        if (assetPath.startsWith(tempAssetsDir) && existsSync(assetPath) && !statSync(assetPath).isDirectory()) {
+          const ext = extname(assetPath).toLowerCase();
+          res.writeHead(200, {
+            'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+            'Cache-Control': 'no-store',
+          });
+          res.end(readFileSync(assetPath));
+          return;
+        }
+        res.writeHead(404);
+        res.end('Not found');
+        return;
+      }
       let rel = url.pathname.replace(/^\/miband-pulse\/demo\/?/, '');
       if (!rel || rel.endsWith('/')) rel = join(rel, 'index.html');
       const filePath = resolve(distDir, rel);
       if (!filePath.startsWith(distDir) || !existsSync(filePath) || statSync(filePath).isDirectory()) {
-        // SPA fallback
         const fallback = join(distDir, 'index.html');
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
         res.end(readFileSync(fallback));
@@ -379,13 +456,337 @@ async function waitForAppReady(cdp, shot) {
       })()`,
     });
     if (evalRes?.result?.value?.ready) {
-      // Allow SVG ring stroke animations and Recharts transitions to settle cleanly.
       await sleep(750);
       return;
     }
     await sleep(150);
   }
   throw new Error(`App did not finish rendering for shot "${shot.name}" within 15s`);
+}
+
+function buildHeroCompositeHtml(lang, desktopImg, phoneImg) {
+  const meta = README_COPY[lang] || README_COPY.en;
+  return `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 900px; height: 520px; overflow: hidden; background: transparent; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang TC', 'PingFang SC', sans-serif; }
+  .canvas {
+    position: relative;
+    width: 900px;
+    height: 520px;
+    border-radius: 18px;
+    overflow: hidden;
+    background:
+      radial-gradient(480px 300px at 18% 12%, rgba(16, 185, 129, 0.22), transparent 70%),
+      radial-gradient(420px 300px at 88% 82%, rgba(34, 211, 238, 0.16), transparent 72%),
+      radial-gradient(360px 260px at 64% 18%, rgba(129, 140, 248, 0.14), transparent 70%),
+      #09090b;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+  }
+  .browser {
+    position: absolute;
+    left: 26px;
+    top: 22px;
+    width: 682px;
+    border-radius: 14px;
+    overflow: hidden;
+    background: #111114;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: 0 28px 70px rgba(0, 0, 0, 0.72);
+  }
+  .bar {
+    height: 26px;
+    background: #18181b;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+    display: flex;
+    align-items: center;
+    padding: 0 11px;
+    position: relative;
+  }
+  .dots { display: flex; gap: 5px; }
+  .dots i { width: 7px; height: 7px; border-radius: 50%; display: block; }
+  .dots i:nth-child(1) { background: #ef4444; }
+  .dots i:nth-child(2) { background: #f59e0b; }
+  .dots i:nth-child(3) { background: #22c55e; }
+  .url {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 9.5px;
+    color: #a1a1aa;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    padding: 2px 14px;
+    border-radius: 6px;
+    letter-spacing: 0.01em;
+  }
+  .browser img { width: 100%; display: block; }
+  .phone {
+    position: absolute;
+    right: 24px;
+    bottom: 20px;
+    width: 196px;
+    padding: 7px;
+    border-radius: 30px;
+    background: linear-gradient(155deg, #27272a, #18181b);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    box-shadow: 0 28px 64px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(0, 0, 0, 0.6);
+  }
+  .phone-screen {
+    position: relative;
+    border-radius: 23px;
+    overflow: hidden;
+    background: #09090b;
+  }
+  .island {
+    position: absolute;
+    top: 6px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 52px;
+    height: 11px;
+    border-radius: 999px;
+    background: #000;
+    z-index: 2;
+  }
+  .phone-screen img { width: 100%; display: block; padding-top: 14px; background: #09090b; }
+</style>
+</head>
+<body>
+  <div class="canvas">
+    <div class="browser">
+      <div class="bar">
+        <div class="dots"><i></i><i></i><i></i></div>
+        <div class="url">${meta.heroBar}</div>
+      </div>
+      <img src="${desktopImg}" alt="" />
+    </div>
+    <div class="phone">
+      <div class="phone-screen">
+        <div class="island"></div>
+        <img src="${phoneImg}" alt="" />
+      </div>
+    </div>
+  </div>
+</body>
+</html>`;
+}
+
+function buildMobileCompositeHtml(lang, todayImg, trendsImg, settingsImg) {
+  const meta = README_COPY[lang] || README_COPY.en;
+  const imgs = [
+    { src: todayImg, bg: '#09090b', elevated: false, cap: meta.mobileCaptions[0] },
+    { src: trendsImg, bg: '#f4f4f5', elevated: true, cap: meta.mobileCaptions[1] },
+    { src: settingsImg, bg: '#09090b', elevated: false, cap: meta.mobileCaptions[2] },
+  ];
+  return `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 900px; height: 520px; overflow: hidden; background: transparent; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang TC', 'PingFang SC', sans-serif; }
+  .canvas {
+    width: 900px;
+    height: 520px;
+    border-radius: 18px;
+    overflow: hidden;
+    background:
+      radial-gradient(460px 280px at 18% 15%, rgba(16, 185, 129, 0.20), transparent 70%),
+      radial-gradient(420px 280px at 50% 85%, rgba(34, 211, 238, 0.14), transparent 72%),
+      radial-gradient(440px 280px at 84% 20%, rgba(129, 140, 248, 0.16), transparent 70%),
+      #09090b;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 32px;
+    padding: 20px 44px;
+  }
+  .col {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+  }
+  .col.elevated { transform: translateY(-8px); }
+  .phone {
+    width: 212px;
+    padding: 7px;
+    border-radius: 30px;
+    background: linear-gradient(155deg, #27272a, #18181b);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    box-shadow: 0 26px 56px rgba(0, 0, 0, 0.78);
+  }
+  .screen {
+    position: relative;
+    border-radius: 23px;
+    overflow: hidden;
+  }
+  .island {
+    position: absolute;
+    top: 6px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 54px;
+    height: 11px;
+    border-radius: 999px;
+    background: #000;
+    z-index: 2;
+  }
+  .screen img { width: 100%; display: block; padding-top: 14px; }
+  .cap {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    color: #a1a1aa;
+    white-space: nowrap;
+  }
+  .cap i { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
+  .cap b { color: #fafafa; font-weight: 650; }
+</style>
+</head>
+<body>
+  <div class="canvas">
+    ${imgs
+      .map(
+        (item) => `<div class="col${item.elevated ? ' elevated' : ''}">
+      <div class="phone">
+        <div class="screen" style="background:${item.bg}">
+          <div class="island"></div>
+          <img src="${item.src}" alt="" style="background:${item.bg}" />
+        </div>
+      </div>
+      <div class="cap"><i style="background:${item.cap.dot}"></i><b>${item.cap.title}</b> · ${item.cap.sub}</div>
+    </div>`,
+      )
+      .join('')}
+  </div>
+</body>
+</html>`;
+}
+
+function buildTrendsCompositeHtml(lang, desktopTrendsImg) {
+  const meta = README_COPY[lang] || README_COPY.en;
+  return `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 900px; height: 706px; overflow: hidden; background: transparent; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang TC', 'PingFang SC', sans-serif; }
+  .canvas {
+    width: 900px;
+    height: 706px;
+    border-radius: 18px;
+    overflow: hidden;
+    background:
+      radial-gradient(500px 320px at 14% 10%, rgba(16, 185, 129, 0.14), transparent 70%),
+      radial-gradient(480px 320px at 88% 85%, rgba(34, 211, 238, 0.14), transparent 70%),
+      linear-gradient(145deg, #eef2f6, #f4f6f8);
+    border: 1px solid rgba(24, 24, 27, 0.08);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 26px 38px;
+  }
+  .browser {
+    width: 100%;
+    border-radius: 14px;
+    overflow: hidden;
+    background: #ffffff;
+    border: 1px solid rgba(24, 24, 27, 0.1);
+    box-shadow: 0 28px 70px -16px rgba(24, 24, 27, 0.22);
+  }
+  .bar {
+    height: 26px;
+    background: #f4f4f5;
+    border-bottom: 1px solid rgba(24, 24, 27, 0.08);
+    display: flex;
+    align-items: center;
+    padding: 0 11px;
+    position: relative;
+  }
+  .dots { display: flex; gap: 5px; }
+  .dots i { width: 7px; height: 7px; border-radius: 50%; display: block; }
+  .dots i:nth-child(1) { background: #ef4444; }
+  .dots i:nth-child(2) { background: #f59e0b; }
+  .dots i:nth-child(3) { background: #22c55e; }
+  .url {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 9.5px;
+    color: #52525b;
+    background: #ffffff;
+    border: 1px solid rgba(24, 24, 27, 0.08);
+    padding: 2px 14px;
+    border-radius: 6px;
+  }
+  .browser img { width: 100%; display: block; }
+</style>
+</head>
+<body>
+  <div class="canvas">
+    <div class="browser">
+      <div class="bar">
+        <div class="dots"><i></i><i></i><i></i></div>
+        <div class="url">${meta.trendsBar}</div>
+      </div>
+      <img src="${desktopTrendsImg}" alt="" />
+    </div>
+  </div>
+</body>
+</html>`;
+}
+
+async function captureComposite(cdp, demoPort, tempAssetsDir, htmlFilename, htmlContent, width, height, outPath) {
+  writeFileSync(join(tempAssetsDir, htmlFilename), htmlContent, 'utf8');
+  await cdp.send('Emulation.setDeviceMetricsOverride', {
+    width,
+    height,
+    deviceScaleFactor: 2,
+    mobile: false,
+  });
+  await cdp.send('Emulation.setDefaultBackgroundColorOverride', { color: { r: 0, g: 0, b: 0, a: 0 } });
+  const loaded = cdp.onceEvent('Page.loadEventFired', 15000);
+  await cdp.send('Page.navigate', { url: `http://127.0.0.1:${demoPort}/__composer__/${htmlFilename}` });
+  await loaded;
+  await cdp.send('Runtime.evaluate', {
+    awaitPromise: true,
+    expression: `(async () => {
+      if (document.fonts && document.fonts.ready) await document.fonts.ready;
+      await Promise.all(Array.from(document.images).map(img => img.complete ? Promise.resolve() : new Promise(r => { img.onload = r; img.onerror = r; })));
+    })()`,
+  });
+  await sleep(120);
+  const { data } = await cdp.send('Page.captureScreenshot', { format: 'png', fromSurface: true });
+  await cdp.send('Emulation.setDefaultBackgroundColorOverride');
+  writeFileSync(outPath, Buffer.from(data, 'base64'));
+}
+
+async function captureAppShot(cdp, demoPort, langCode, shot) {
+  await cdp.send('Emulation.setDeviceMetricsOverride', {
+    width: shot.width,
+    height: shot.height,
+    deviceScaleFactor: shot.dpr,
+    mobile: shot.mobile,
+  });
+  await cdp.send('Page.navigate', { url: 'about:blank' });
+  await sleep(60);
+  const url = `http://127.0.0.1:${demoPort}/miband-pulse/demo/?lang=${encodeURIComponent(langCode)}&tab=${shot.tab}&theme=${shot.theme}`;
+  const loaded = cdp.onceEvent('Page.loadEventFired', 15000);
+  await cdp.send('Page.navigate', { url });
+  await loaded;
+  await waitForAppReady(cdp, shot);
+  await cdp.send('Runtime.evaluate', { expression: 'window.scrollTo(0, 0)' });
+  await sleep(100);
+  const { data } = await cdp.send('Page.captureScreenshot', { format: 'png', fromSurface: true });
+  return Buffer.from(data, 'base64');
 }
 
 async function main() {
@@ -418,10 +819,15 @@ async function main() {
     process.exit(2);
   }
 
+  const activeReadmeLangs = opts.includeReadme && !opts.shots
+    ? targetLangs.filter((l) => opts.readmeLangs.includes(l.code))
+    : [];
+
   console.log(`Chrome:  ${chromeBin}`);
   console.log(`Encoder: ${encoder.kind} (${encoder.bin})`);
   console.log(`Langs:   ${targetLangs.map((l) => l.code).join(', ')}`);
   console.log(`Shots:   ${targetShots.map((s) => `${s.name} (${Math.round(s.width * s.dpr)}x${Math.round(s.height * s.dpr)}, ${s.theme})`).join(', ')}`);
+  console.log(`README:  ${activeReadmeLangs.length ? activeReadmeLangs.map((l) => l.code).join(', ') : 'skipped'}`);
 
   if (opts.dryRun) {
     console.log('Dry run complete.');
@@ -429,7 +835,7 @@ async function main() {
   }
 
   if (!opts.skipBuild) {
-    console.log('\n[1/3] Building latest Demo app (@miband-pulse/core + @miband-pulse/web)...');
+    console.log('\n[1/4] Building latest Demo app (@miband-pulse/core + @miband-pulse/web)...');
     execFileSync('npm', ['run', 'build', '-w', '@miband-pulse/core'], { cwd: REPO_ROOT, stdio: 'inherit' });
     execFileSync('npm', ['run', 'build:demo', '-w', '@miband-pulse/web'], { cwd: REPO_ROOT, stdio: 'inherit' });
   } else if (!existsSync(join(DEMO_DIST, 'index.html'))) {
@@ -437,11 +843,14 @@ async function main() {
     process.exit(1);
   }
 
-  console.log('\n[2/3] Launching local Demo server & Headless Chrome...');
-  const { server, port: demoPort } = await startDemoServer(DEMO_DIST);
   const tempRoot = mkdtempSync(join(tmpdir(), 'mp-shots-'));
   const chromeProfileDir = join(tempRoot, 'chrome-profile');
+  const tempAssetsDir = join(tempRoot, 'assets');
   mkdirSync(chromeProfileDir, { recursive: true });
+  mkdirSync(tempAssetsDir, { recursive: true });
+
+  console.log('\n[2/4] Launching local Demo server & Headless Chrome...');
+  const { server, port: demoPort } = await startDemoServer(DEMO_DIST, tempAssetsDir);
 
   let chromeProc = null;
   let cdp = null;
@@ -463,7 +872,7 @@ async function main() {
     await cdp.send('Runtime.enable');
     await cdp.send('Emulation.setScrollbarsHidden', { hidden: true });
 
-    console.log('\n[3/3] Capturing localized screenshots...');
+    console.log('\n[3/4] Capturing localized landing-page screenshots...');
     const results = [];
 
     for (const lang of targetLangs) {
@@ -473,40 +882,13 @@ async function main() {
       try {
         await cdp.send('Emulation.setLocaleOverride', { locale: lang.intlLocale });
       } catch {
-        // Older Chromium builds may ignore setLocaleOverride; ?lang= still controls UI copy
+        // Older Chromium builds may ignore setLocaleOverride
       }
 
       for (const shot of targetShots) {
-        await cdp.send('Emulation.setDeviceMetricsOverride', {
-          width: shot.width,
-          height: shot.height,
-          deviceScaleFactor: shot.dpr,
-          mobile: shot.mobile,
-        });
-
-        // Clear localStorage between shots so theme/lang URL parameters always win cleanly
-        await cdp.send('Page.navigate', { url: 'about:blank' });
-        await sleep(60);
-
-        const url = `http://127.0.0.1:${demoPort}/miband-pulse/demo/?lang=${encodeURIComponent(lang.code)}&tab=${shot.tab}&theme=${shot.theme}`;
-        const loaded = cdp.onceEvent('Page.loadEventFired', 15000);
-        await cdp.send('Page.navigate', { url });
-        await loaded;
-
-        // Disable transitions/animations only after first paint if needed, wait for stable render
-        await waitForAppReady(cdp, shot);
-
-        // Scroll to top cleanly before capturing
-        await cdp.send('Runtime.evaluate', { expression: 'window.scrollTo(0, 0)' });
-        await sleep(100);
-
-        const { data } = await cdp.send('Page.captureScreenshot', {
-          format: 'png',
-          fromSurface: true,
-        });
-
-        const pngBuf = Buffer.from(data, 'base64');
-        const tmpPngPath = join(tempRoot, `${lang.code}-${shot.name}.png`);
+        const pngBuf = await captureAppShot(cdp, demoPort, lang.code, shot);
+        const tmpPngName = `${lang.code}-${shot.name}.png`;
+        const tmpPngPath = join(tempAssetsDir, tmpPngName);
         writeFileSync(tmpPngPath, pngBuf);
 
         const webpPath = join(langOutDir, `${shot.name}.webp`);
@@ -515,16 +897,79 @@ async function main() {
 
         if (opts.syncDocs && lang.code === 'en') {
           mkdirSync(DOCS_SHOTS_DIR, { recursive: true });
-          const docsPngPath = join(DOCS_SHOTS_DIR, `${shot.name}.png`);
-          writeFileSync(docsPngPath, pngBuf);
+          writeFileSync(join(DOCS_SHOTS_DIR, `${shot.name}.png`), pngBuf);
         }
 
         results.push({ lang: lang.code, shot: shot.name, webpPath, webpSizeKb });
-        console.log(`  ✓ ${lang.code}/${shot.name}.webp (${webpSizeKb} KB)`);
+        console.log(`  ✓ site/screenshots/${lang.code}/${shot.name}.webp (${webpSizeKb} KB)`);
       }
     }
 
-    console.log(`\nCaptured ${results.length} localized screenshots cleanly.`);
+    if (activeReadmeLangs.length > 0) {
+      console.log('\n[4/4] Composing localized README showcase mockups...');
+      for (const lang of activeReadmeLangs) {
+        try {
+          await cdp.send('Emulation.setLocaleOverride', { locale: lang.intlLocale });
+        } catch {}
+
+        const desktopTrendsBuf = await captureAppShot(cdp, demoPort, lang.code, DESKTOP_TRENDS_SHOT);
+        const dtName = `${lang.code}-desktop-trends.png`;
+        writeFileSync(join(tempAssetsDir, dtName), desktopTrendsBuf);
+        if (opts.syncDocs && lang.code === 'en') {
+          mkdirSync(DOCS_SHOTS_DIR, { recursive: true });
+          writeFileSync(join(DOCS_SHOTS_DIR, 'desktop-trends.png'), desktopTrendsBuf);
+        }
+
+        const outDir = lang.code === 'en' ? DOCS_SHOTS_DIR : join(DOCS_SHOTS_DIR, lang.code);
+        mkdirSync(outDir, { recursive: true });
+
+        const heroOut = join(outDir, 'readme-hero.png');
+        await captureComposite(
+          cdp,
+          demoPort,
+          tempAssetsDir,
+          `compose-${lang.code}-hero.html`,
+          buildHeroCompositeHtml(lang.code, `/__composer__/${lang.code}-desktop-today.png`, `/__composer__/${lang.code}-today.png`),
+          900,
+          520,
+          heroOut,
+        );
+        console.log(`  ✓ ${heroOut.slice(REPO_ROOT.length + 1)} (${(statSync(heroOut).size / 1024).toFixed(1)} KB)`);
+
+        const mobileOut = join(outDir, 'readme-mobile.png');
+        await captureComposite(
+          cdp,
+          demoPort,
+          tempAssetsDir,
+          `compose-${lang.code}-mobile.html`,
+          buildMobileCompositeHtml(
+            lang.code,
+            `/__composer__/${lang.code}-today.png`,
+            `/__composer__/${lang.code}-trends.png`,
+            `/__composer__/${lang.code}-settings.png`,
+          ),
+          900,
+          520,
+          mobileOut,
+        );
+        console.log(`  ✓ ${mobileOut.slice(REPO_ROOT.length + 1)} (${(statSync(mobileOut).size / 1024).toFixed(1)} KB)`);
+
+        const trendsOut = join(outDir, 'readme-trends.png');
+        await captureComposite(
+          cdp,
+          demoPort,
+          tempAssetsDir,
+          `compose-${lang.code}-trends.html`,
+          buildTrendsCompositeHtml(lang.code, `/__composer__/${dtName}`),
+          900,
+          706,
+          trendsOut,
+        );
+        console.log(`  ✓ ${trendsOut.slice(REPO_ROOT.length + 1)} (${(statSync(trendsOut).size / 1024).toFixed(1)} KB)`);
+      }
+    }
+
+    console.log(`\nCaptured ${results.length} localized site screenshots cleanly.`);
     if (opts.syncDocs && targetLangs.some((l) => l.code === 'en')) {
       console.log(`Synced English PNG fallbacks & AltStore previews to docs/screenshots/.`);
     }
