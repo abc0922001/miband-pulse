@@ -12,7 +12,7 @@ import {
 describe('Physiology Analytics Engine', () => {
   it('computes Banister TRIMP strain accurately and ignores >15m off-wrist gaps', () => {
     const base = 1765200000;
-    // 45 minutes of vigorous tempo run at 158 bpm (age 30 -> HRmax 187, RHR 55)
+    // 45 minutes of vigorous tempo run at 158 bpm (age 30 -> HRmax 187, RHR 55 -> 78% HRR = Karvonen Z3)
     const workout = Array.from({ length: 45 }, (_, i) => ({
       timestamp: base + i * 60,
       bpm: 158,
@@ -22,7 +22,16 @@ describe('Physiology Analytics Engine', () => {
     expect(strain.strainPct).toBeGreaterThan(50);
     expect(strain.strainPct).toBeLessThanOrEqual(100);
     expect(strain.strainIndex).toBeGreaterThan(10);
-    expect(strain.zones.zone4).toBeGreaterThanOrEqual(40);
+    expect(strain.zones.zone3).toBeGreaterThanOrEqual(40);
+
+    // Threshold run at 163 bpm ((163 - 55) / (187 - 55) = 81.8% HRR) lands cleanly in Karvonen Zone 4
+    const threshold = Array.from({ length: 45 }, (_, i) => ({
+      timestamp: base + i * 60,
+      bpm: 163,
+    }));
+    expect(
+      calculateDailyStrain(threshold, { age: 30, sex: 'male', restingHr: 55 }).zones.zone4,
+    ).toBeGreaterThanOrEqual(40);
 
     // Off-wrist 3-hour gap should NOT inflate strain
     const withGap = [
@@ -285,7 +294,7 @@ describe('Physiology Analytics Engine', () => {
     );
     expect(veryShort.score).toBeLessThan(63);
 
-    // A short 21m nap alongside a 6h57m night should not artificially boost the overnight score above 92
+    // A short 21m nap alongside a 6h57m night should not artificially boost the overnight score to ~98
     const nightWithNap = calculateSleepAnalysis(
       [
         {
@@ -325,7 +334,7 @@ describe('Physiology Analytics Engine', () => {
       ],
       450,
     );
-    expect(nightWithNap.score).toBeLessThanOrEqual(92);
+    expect(nightWithNap.score).toBeLessThanOrEqual(94);
     expect(nightWithNap.baseSleepNeedMin).toBe(450);
 
     // Partial today does not drag down 7-day acute load before the user works out

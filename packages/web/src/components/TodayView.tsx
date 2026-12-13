@@ -1081,11 +1081,35 @@ export function TodayView({
                             : 'neutral',
                     });
                   }
+                  if (data.sleep.hrDip != null) {
+                    const dip = data.sleep.hrDip;
+                    const dipSub =
+                      dip.status === 'early'
+                        ? t.hrDipEarly
+                        : dip.status === 'mid'
+                          ? t.hrDipMid
+                          : t.hrDipLate;
+                    tiles.push({
+                      key: 'hr_dip',
+                      label: t.hrDipLabel,
+                      value: `${dip.nadirBpm} bpm`,
+                      sub: dipSub,
+                      tip: t.tipHrDipDetail
+                        .replace('{pct}', String(dip.nadirPct))
+                        .replace('{bpm}', String(dip.nadirBpm)),
+                      tone:
+                        dip.status === 'early'
+                          ? 'emerald'
+                          : dip.status === 'late'
+                            ? 'amber'
+                            : 'neutral',
+                    });
+                  }
                   if (tiles.length === 0) return null;
                   const gridCls =
                     tiles.length === 1
                       ? 'grid-cols-1'
-                      : tiles.length === 3
+                      : tiles.length === 3 || tiles.length === 5
                         ? 'grid-cols-2 sm:grid-cols-3'
                         : 'grid-cols-2';
                   const toneCls: Record<DepthTile['tone'], string> = {
@@ -1102,7 +1126,9 @@ export function TodayView({
                         <div
                           key={tile.key}
                           className={`min-w-0 rounded-xl bg-zinc-100/80 px-2.5 py-2 dark:bg-zinc-950/65 ${
-                            tiles.length === 3 && idx === 2 ? 'col-span-2 sm:col-span-1' : ''
+                            tiles.length % 2 === 1 && tiles.length > 1 && idx === tiles.length - 1
+                              ? 'col-span-2 sm:col-span-1'
+                              : ''
                           }`}
                         >
                           <div className="flex items-center gap-1 text-[10px] font-medium text-zinc-500 dark:text-zinc-400">

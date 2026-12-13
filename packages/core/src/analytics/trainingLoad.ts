@@ -53,6 +53,21 @@ export interface TargetStrainGuidance {
 }
 
 const WEEKLY_AEROBIC_GOAL_MIN = 150;
+/**
+ * Lookback span fed into Williams et al. (2017) EWMA chronic load (λc = 2/29 ≈ 0.06897).
+ * At 56 days the residual weight beyond the window is (1 - 2/29)^55 < 2%, guaranteeing
+ * full convergence and exact Today/Trends/Activity parity while calibration & wornDays
+ * remain strictly scoped to the trailing 28-day window.
+ */
+export const TRAINING_LOAD_EWMA_DAYS = 56;
+const LAMBDA_ACUTE = 2 / (7 + 1); // 0.25
+const LAMBDA_CHRONIC = 2 / (28 + 1); // ~0.06897
+/**
+ * Pause EWMA decay for short non-wear gaps (<= 7 consecutive days, e.g. charging or travel
+ * without band — no meaningful aerobic detraining occurs within a week) so returning to
+ * normal training never triggers false overreaching. Longer gaps (> 7d) decay normally.
+ */
+const MAX_NON_WEAR_PAUSE_DAYS = 7;
 
 function round1(v: number): number {
   return Math.round(v * 10) / 10;
@@ -63,11 +78,57 @@ function round2(v: number): number {
 }
 
 /**
- * Computes 7-day acute vs. 28-day chronic Banister TRIMP balance (ACWR)
+ * Zero-bias (bias-corrected) Williams et al. (2017) EWMA recurrence:
+ *   S_t = λ * x_t + (1 - λ) * S_{t-1}
+ *   W_t = λ + (1 - λ) * W_{t-1}
+ *   EWMA_t = S_t / W_t
+ * Eliminates Day-1 anchor bias on short histories while converging asymptotically
+ * to exact Williams (2017) EWMA as n grows.
+ */
+function computeBiasCorrectedEwma(entries: DailyLoadEntry[]): { acute: number; chronic: number } {
+  const firstActiveIdx = entries.findIndex((e) => e.hasHrData);
+  if (firstActiveIdx === -1) return { acute: 0, chronic: 0 };
+
+  let numA = 0;
+  let denA = 0;
+  let numC = 0;
+  let denC = 0;
+  let consecMissing = 0;
+
+  for (let i = firstActiveIdx; i < entries.length; i++) {
+    const e = entries[i];
+    if (!e.hasHrData) {
+      consecMissing += 1;
+      if (consecMissing > MAX_NON_WEAR_PAUSE_DAYS && denC > 0) {
+        numA = (1 - LAMBDA_ACUTE) * numA;
+        denA = LAMBDA_ACUTE + (1 - LAMBDA_ACUTE) * denA;
+        numC = (1 - LAMBDA_CHRONIC) * numC;
+        denC = LAMBDA_CHRONIC + (1 - LAMBDA_CHRONIC) * denC;
+      }
+      continue;
+    }
+    consecMissing = 0;
+    const x = Number.isFinite(e.rawTrimp) && e.rawTrimp > 0 ? e.rawTrimp : 0;
+    numA = LAMBDA_ACUTE * x + (1 - LAMBDA_ACUTE) * numA;
+    denA = LAMBDA_ACUTE + (1 - LAMBDA_ACUTE) * denA;
+    numC = LAMBDA_CHRONIC * x + (1 - LAMBDA_CHRONIC) * numC;
+    denC = LAMBDA_CHRONIC + (1 - LAMBDA_CHRONIC) * denC;
+  }
+
+  return {
+    acute: denA > 0 ? numA / denA : 0,
+    chronic: denC > 0 ? numC / denC : 0,
+  };
+}
+
+/**
+ * Computes 7-day acute vs. 28-day chronic Banister TRIMP balance (ACWR) using
+ * Williams et al. (2017) bias-corrected Exponentially Weighted Moving Averages (EWMA)
  * plus weekly Zone 2–5 aerobic minutes.
  */
 export function calculateTrainingLoad(entries: DailyLoadEntry[]): TrainingLoadSummary {
-  const window28 = entries.slice(-28);
+  const window56 = entries.slice(-TRAINING_LOAD_EWMA_DAYS);
+  const window28 = window56.slice(-28);
   const firstActiveIdx = window28.findIndex((e) => e.hasHrData);
   if (firstActiveIdx === -1) {
     return {
@@ -95,14 +156,10 @@ export function calculateTrainingLoad(entries: DailyLoadEntry[]): TrainingLoadSu
   const acuteWornDays = countWornDays(acuteSlice);
   const chronicWornDays = countWornDays(activeSlice);
   const acuteSum = acuteSlice.reduce((sum, e) => sum + (e.hasHrData ? e.rawTrimp : 0), 0);
-  const chronicSum = activeSlice.reduce((sum, e) => sum + (e.hasHrData ? e.rawTrimp : 0), 0);
-  // Divide chronic & acute averages by actual worn days (hasHrData: true) so non-wear gaps
-  // never masquerade as 0-TRIMP rest days and trigger false overreaching upon return.
-  const currentAcuteAvg = acuteWornDays > 0 ? acuteSum / acuteWornDays : 0;
-  const currentChronicAvg = chronicWornDays > 0 ? chronicSum / chronicWornDays : 0;
+  const currentEwma = computeBiasCorrectedEwma(window56);
 
-  let acuteTrimp7d = round1(currentAcuteAvg);
-  let chronicTrimp28d = round1(currentChronicAvg);
+  let acuteTrimp7d = round1(currentEwma.acute);
+  let chronicTrimp28d = round1(currentEwma.chronic);
   let weeklyTrimpTotal = round1(acuteSum);
   let weeklyAerobicMin = Math.round(acuteSlice.reduce((sum, e) => sum + e.aerobicMin, 0));
   let effectiveAcuteWornDays = acuteWornDays;
@@ -110,6 +167,7 @@ export function calculateTrainingLoad(entries: DailyLoadEntry[]): TrainingLoadSu
 
   if (lastIsPartial) {
     const partialEntry = activeSlice[activeSlice.length - 1];
+    const completed56 = window56.slice(0, -1);
     const completedSlice = activeSlice.slice(0, -1);
     const completedAcute = completedSlice.slice(-Math.min(7, completedSlice.length));
     const completedAcuteWorn = countWornDays(completedAcute);
@@ -118,26 +176,20 @@ export function calculateTrainingLoad(entries: DailyLoadEntry[]): TrainingLoadSu
       (sum, e) => sum + (e.hasHrData ? e.rawTrimp : 0),
       0,
     );
-    const completedChronicSum = completedSlice.reduce(
-      (sum, e) => sum + (e.hasHrData ? e.rawTrimp : 0),
-      0,
-    );
-    const completedAcuteAvg = completedAcuteWorn > 0 ? completedAcuteSum / completedAcuteWorn : 0;
-    const completedChronicAvg =
-      completedChronicWorn > 0 ? completedChronicSum / completedChronicWorn : 0;
     const completedAerobic = Math.round(
       completedAcute.reduce((sum, e) => sum + e.aerobicMin, 0),
     );
+    const completedEwma = computeBiasCorrectedEwma(completed56);
 
     // Always preserve full 7-day rolling totals when today is still partial/unsynced.
     weeklyTrimpTotal = round1(Math.max(completedAcuteSum, acuteSum));
     weeklyAerobicMin = Math.max(completedAerobic, weeklyAerobicMin);
 
     // Use one consistent window (prior completed days vs including partial today)
-    // so morning partial days never drag down acute load, chronic load, or weekly totals.
-    if (!partialEntry.hasHrData || completedAcuteAvg >= currentAcuteAvg) {
-      acuteTrimp7d = round1(completedAcuteAvg);
-      chronicTrimp28d = round1(completedChronicAvg);
+    // so morning partial days (TRIMP ≈ 0) never drag down acute EWMA by ~25%.
+    if (!partialEntry.hasHrData || completedEwma.acute >= currentEwma.acute) {
+      acuteTrimp7d = round1(completedEwma.acute);
+      chronicTrimp28d = round1(completedEwma.chronic);
       effectiveAcuteWornDays = completedAcuteWorn;
       effectiveChronicWornDays = completedChronicWorn;
     }

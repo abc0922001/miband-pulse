@@ -981,6 +981,15 @@ function buildDayForMember(member: DemoMemberState, isoDate: string, todayIso: s
       breathRateBaseline,
       breathStatus,
       regularity,
+      hrDip: {
+        nadirBpm: Math.max(40, Math.round(restingHrBpm - 2)),
+        nadirTimestamp: Math.round(
+          sleepWindow.startTime +
+            (sleepWindow.endTime - sleepWindow.startTime) * (isAlertDay ? 0.82 : 0.42),
+        ),
+        nadirPct: isAlertDay ? 82 : 42,
+        status: isAlertDay ? 'late' : 'early',
+      },
     },
     stress,
     targetStrain: {
@@ -1314,10 +1323,34 @@ export async function demoApiRequest<T>(path: string, init: RequestInit = {}): P
       }
     }
 
+    const recent7dHrvVals = points
+      .slice(-7)
+      .map((p) => p.hrvMs)
+      .filter((v): v is number => v != null && v >= 5);
+    const demo7dGeo =
+      recent7dHrvVals.length > 0
+        ? round1(
+            Math.exp(
+              recent7dHrvVals.reduce((s, v) => s + Math.log(v), 0) / recent7dHrvVals.length,
+            ),
+          )
+        : round1(active.hrvMean);
+    const demoHrvDeltaPct = Math.round(((demo7dGeo - active.hrvMean) / active.hrvMean) * 100);
     const resp: TrendsResponse = {
       days: reqDays,
       hrvBaselineMean: round1(active.hrvMean),
       hrvBaselineStd: 6.4,
+      hrvStatus: {
+        status: 'balanced',
+        rolling7dGeoMean: demo7dGeo,
+        baselineGeoMean: round1(active.hrvMean),
+        zScore: round1((demo7dGeo - active.hrvMean) / 6.4),
+        deltaPct: demoHrvDeltaPct,
+        recent7dCount: recent7dHrvVals.length,
+        baselineCount: Math.max(30, points.length - 1),
+        balancedLowMs: round1(active.hrvMean * 0.93),
+        balancedHighMs: round1(active.hrvMean * 1.15),
+      },
       rhrBaselineMean: round1(active.rhrMean),
       rhrBaselineStd: 2.1,
       trainingLoad: todayOverview?.trainingLoad,

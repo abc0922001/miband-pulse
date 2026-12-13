@@ -260,3 +260,99 @@ export function calculateRecovery(input: RecoveryInput): RecoveryResult {
     notes,
   };
 }
+
+export type HrvTrendStatus =
+  | 'balanced'
+  | 'unbalanced_low'
+  | 'low'
+  | 'unbalanced_high'
+  | 'calibrating';
+
+export interface HrvStatusResult {
+  status: HrvTrendStatus;
+  /** 7-day rolling geometric mean of overnight HRV (ms). */
+  rolling7dGeoMean: number | null;
+  /** 60-day personal geometric baseline mean of overnight HRV (ms, MAD-Winsorized). */
+  baselineGeoMean: number | null;
+  /** Standardized Z-score of 7d mean ln(HRV) against 60d personal ln(HRV) baseline. */
+  zScore: number | null;
+  /** Signed percentage difference of 7d geometric mean vs. 60d baseline. */
+  deltaPct: number | null;
+  recent7dCount: number;
+  baselineCount: number;
+  /** Lower bound of personal balanced corridor in ms (-0.5 SD SWC in ln space). */
+  balancedLowMs: number | null;
+  /** Upper bound of personal balanced corridor in ms (+1.0 SD in ln space). */
+  balancedHighMs: number | null;
+}
+
+/**
+ * Computes 7-day rolling overnight HRV adaptation status against the personal 60-day
+ * ln(rMSSD) baseline using Plews / Laursen / Buchheit Smallest Worthwhile Change (SWC = 0.5 SD):
+ *   - `balanced`:        -0.5 <= z <= +1.0 (absorbs positive fitness gains without false alerts)
+ *   - `unbalanced_low`:  -1.0 <= z < -0.5  (mild downward autonomic trend)
+ *   - `low`:             z < -1.0          (pronounced autonomic suppression)
+ *   - `unbalanced_high`: z > +1.0          (markedly elevated; monitor for parasympathetic saturation)
+ *   - `calibrating`:     fewer than 3 valid nights in the 7d window or < 14 nights in 60d baseline.
+ */
+export function calculateHrvStatus(
+  recent7dHrvValues: number[],
+  baseline60dHrvValues: number[],
+): HrvStatusResult {
+  const valid7d = recent7dHrvValues.filter((v) => Number.isFinite(v) && v >= 5 && v <= 300);
+  const valid60d = baseline60dHrvValues.filter((v) => Number.isFinite(v) && v >= 5 && v <= 300);
+
+  const ln7dMean =
+    valid7d.length > 0
+      ? valid7d.reduce((sum, v) => sum + Math.log(v), 0) / valid7d.length
+      : null;
+  const rolling7dGeoMean = ln7dMean != null ? Math.round(Math.exp(ln7dMean) * 10) / 10 : null;
+
+  const lnBaseStats =
+    valid60d.length > 0
+      ? computeStats(
+          valid60d.map((v) => Math.log(v)),
+          0.12,
+        )
+      : null;
+  const baselineGeoMean = lnBaseStats ? Math.round(Math.exp(lnBaseStats.mean) * 10) / 10 : null;
+
+  if (valid7d.length < 3 || valid60d.length < 14 || ln7dMean == null || !lnBaseStats) {
+    return {
+      status: 'calibrating',
+      rolling7dGeoMean,
+      baselineGeoMean,
+      zScore: null,
+      deltaPct: null,
+      recent7dCount: valid7d.length,
+      baselineCount: valid60d.length,
+      balancedLowMs: null,
+      balancedHighMs: null,
+    };
+  }
+
+  const z = (ln7dMean - lnBaseStats.mean) / lnBaseStats.std;
+  const exp7d = Math.exp(ln7dMean);
+  const expBase = Math.exp(lnBaseStats.mean);
+  const deltaPct = Math.round(((exp7d - expBase) / expBase) * 100);
+  const balancedLowMs = Math.round(Math.exp(lnBaseStats.mean - 0.5 * lnBaseStats.std) * 10) / 10;
+  const balancedHighMs = Math.round(Math.exp(lnBaseStats.mean + 1.0 * lnBaseStats.std) * 10) / 10;
+
+  let status: HrvTrendStatus;
+  if (z < -1.0) status = 'low';
+  else if (z < -0.5) status = 'unbalanced_low';
+  else if (z > 1.0) status = 'unbalanced_high';
+  else status = 'balanced';
+
+  return {
+    status,
+    rolling7dGeoMean,
+    baselineGeoMean,
+    zScore: Math.round(z * 100) / 100,
+    deltaPct,
+    recent7dCount: valid7d.length,
+    baselineCount: valid60d.length,
+    balancedLowMs,
+    balancedHighMs,
+  };
+}

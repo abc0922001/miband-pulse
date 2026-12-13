@@ -39,8 +39,35 @@ export interface StrainResult {
   zones: HrZonesMinutes;
 }
 
+export type HrvTrendStatus =
+  | 'balanced'
+  | 'unbalanced_low'
+  | 'low'
+  | 'unbalanced_high'
+  | 'calibrating';
+
+export interface HrvStatusResult {
+  status: HrvTrendStatus;
+  rolling7dGeoMean: number | null;
+  baselineGeoMean: number | null;
+  zScore: number | null;
+  deltaPct: number | null;
+  recent7dCount: number;
+  baselineCount: number;
+  balancedLowMs: number | null;
+  balancedHighMs: number | null;
+}
+
 export type BreathStatus = 'normal' | 'elevated' | 'low' | 'watch';
 export type SleepRegularityStatus = 'consistent' | 'moderate' | 'irregular';
+export type OvernightHrDipStatus = 'early' | 'mid' | 'late';
+
+export interface OvernightHrDipResult {
+  nadirBpm: number;
+  nadirTimestamp: number;
+  nadirPct: number;
+  status: OvernightHrDipStatus;
+}
 
 export interface SleepRegularityResult {
   score: number;
@@ -74,6 +101,7 @@ export interface SleepAnalysisResult {
   breathRateBaseline?: number | null;
   breathStatus?: BreathStatus | null;
   regularity?: SleepRegularityResult | null;
+  hrDip?: OvernightHrDipResult | null;
 }
 
 export type HealthSignalKey = 'rhr' | 'hrv' | 'spo2' | 'breath_rate';
@@ -389,6 +417,7 @@ export interface TrendsResponse {
   days: number;
   hrvBaselineMean: number | null;
   hrvBaselineStd: number | null;
+  hrvStatus?: HrvStatusResult | null;
   rhrBaselineMean: number | null;
   rhrBaselineStd: number | null;
   trainingLoad?: TrainingLoadSummary;

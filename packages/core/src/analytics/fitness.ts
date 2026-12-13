@@ -57,11 +57,25 @@ function clamp(n: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, n));
 }
 
-function median(values: number[]): number {
-  const sorted = [...values].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  if (sorted.length % 2 === 1) return sorted[mid];
-  return (sorted[mid - 1] + sorted[mid]) / 2;
+const VO2_EWMA_ALPHA = 0.3;
+const VO2_EWMA_MAX_STEP = 2.5;
+const VO2_EWMA_MAX_SESSIONS = 10;
+
+/**
+ * Smooths single-session VO2 max estimates in chronological order (oldest -> newest)
+ * using a clamped EWMA (α = 0.30, single-session step capped at ±2.5 mL/kg/min).
+ * Anchors the first 2 sessions via their mean so early cold-start variance stays stable
+ * while progressive fitness gains track faster than an unweighted 5-session median.
+ */
+export function aggregateVo2MaxEwma(chronologicalValues: number[]): number {
+  if (chronologicalValues.length === 0) return 0;
+  if (chronologicalValues.length === 1) return chronologicalValues[0];
+  let ewma = (chronologicalValues[0] + chronologicalValues[1]) / 2;
+  for (let i = 2; i < chronologicalValues.length; i++) {
+    const step = clamp(chronologicalValues[i] - ewma, -VO2_EWMA_MAX_STEP, VO2_EWMA_MAX_STEP);
+    ewma += VO2_EWMA_ALPHA * step;
+  }
+  return ewma;
 }
 
 /**
@@ -292,10 +306,11 @@ export function estimateWorkoutVo2Max(
 /**
  * Estimates VO2 max (mL/kg/min) and FRIEND Registry Fitness Age strictly from real outdoor
  * aerobic exercise (no resting-HR-only guessing):
- *   1. Priority 1 (`running_calibrated`): median ACSM running calibration across up to the
- *      latest 5 qualifying flat outdoor runs.
- *   2. Priority 2 (`walking_calibrated`): median Rockport 1-Mile Walk calibration across up
- *      to the latest 5 qualifying brisk flat outdoor walks when no qualifying runs exist.
+ *   1. Priority 1 (`running_calibrated`): chronological clamped EWMA of ACSM running
+ *      calibration across up to the latest 10 qualifying flat outdoor runs.
+ *   2. Priority 2 (`walking_calibrated`): chronological clamped EWMA of Rockport 1-Mile Walk
+ *      calibration across up to the latest 10 qualifying brisk flat outdoor walks when no
+ *      qualifying runs exist.
  *   3. `insufficient`: returns null VO2 max / Fitness Age so the UI prompts outdoor cardio
  *      instead of fabricating an inflated resting-HR-ratio score.
  */
@@ -354,11 +369,13 @@ export function calculateCardioFitness(input: {
     weightKg: input.weightKg,
   };
 
-  // Evaluate newest-first over deduplicated workouts, collecting up to 5 qualifying runs
-  // and up to 5 qualifying brisk walks, while counting elevation-excluded sessions across the window.
+  // Evaluate newest-first over deduplicated workouts, collecting up to 10 newest qualifying
+  // runs and up to 10 newest qualifying brisk walks independently, while counting
+  // elevation-excluded sessions across the window. Reverse to chronological (oldest -> newest)
+  // before EWMA smoothing so recent workouts carry the highest weight.
   const sortedWorkouts = dedupeStoredWorkouts(input.workouts);
-  const validRunVo2s: number[] = [];
-  const validWalkVo2s: number[] = [];
+  const validRunVo2sNewestFirst: number[] = [];
+  const validWalkVo2sNewestFirst: number[] = [];
   let excludedHillyWorkoutsCount = 0;
 
   for (const w of sortedWorkouts) {
@@ -370,23 +387,25 @@ export function calculateCardioFitness(input: {
     const est = evalResult.estimate;
     if (!est) continue;
     if (est.method === 'running_calibrated') {
-      if (validRunVo2s.length < 5) validRunVo2s.push(est.vo2Max);
-    } else if (validWalkVo2s.length < 5) {
-      validWalkVo2s.push(est.vo2Max);
+      if (validRunVo2sNewestFirst.length < VO2_EWMA_MAX_SESSIONS) {
+        validRunVo2sNewestFirst.push(est.vo2Max);
+      }
+    } else if (validWalkVo2sNewestFirst.length < VO2_EWMA_MAX_SESSIONS) {
+      validWalkVo2sNewestFirst.push(est.vo2Max);
     }
   }
 
   let vo2Max: number;
   let method: CardioFitnessMethod;
   let calibratedRunsCount: number;
-  if (validRunVo2s.length > 0) {
-    vo2Max = round1(median(validRunVo2s));
+  if (validRunVo2sNewestFirst.length > 0) {
+    vo2Max = round1(aggregateVo2MaxEwma([...validRunVo2sNewestFirst].reverse()));
     method = 'running_calibrated';
-    calibratedRunsCount = validRunVo2s.length;
-  } else if (validWalkVo2s.length > 0) {
-    vo2Max = round1(median(validWalkVo2s));
+    calibratedRunsCount = validRunVo2sNewestFirst.length;
+  } else if (validWalkVo2sNewestFirst.length > 0) {
+    vo2Max = round1(aggregateVo2MaxEwma([...validWalkVo2sNewestFirst].reverse()));
     method = 'walking_calibrated';
-    calibratedRunsCount = validWalkVo2s.length;
+    calibratedRunsCount = validWalkVo2sNewestFirst.length;
   } else {
     return {
       vo2Max: null,

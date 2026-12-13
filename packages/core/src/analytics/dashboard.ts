@@ -15,8 +15,14 @@ import {
   evaluateWorkoutVo2Detailed,
 } from './fitness.js';
 import { calculateHealthMonitor, HealthMonitorResult } from './healthMonitor.js';
-import { calculateRecovery, RecoveryResult } from './recovery.js';
 import {
+  calculateHrvStatus,
+  calculateRecovery,
+  HrvStatusResult,
+  RecoveryResult,
+} from './recovery.js';
+import {
+  calculateOvernightHrDip,
   calculateSleepAnalysis,
   calculateSleepRegularity,
   evaluateBreathStatus,
@@ -36,6 +42,7 @@ import {
   calculateTrainingLoad,
   DailyLoadEntry,
   TargetStrainGuidance,
+  TRAINING_LOAD_EWMA_DAYS,
   TrainingLoadSummary,
 } from './trainingLoad.js';
 import {
@@ -114,6 +121,7 @@ export interface TrendsResponse {
   days: number;
   hrvBaselineMean: number | null;
   hrvBaselineStd: number | null;
+  hrvStatus?: HrvStatusResult | null;
   rhrBaselineMean: number | null;
   rhrBaselineStd: number | null;
   trainingLoad: TrainingLoadSummary;
@@ -442,10 +450,38 @@ function downsampleHr(samples: HeartRateSample[], maxPoints = 180): Array<{ ts: 
 
 export type CaloriesSource = 'heart_rate' | 'device' | 'none';
 
+const STEP_BASED_WORKOUT_RE = /(run|walk|hike|jog|treadmill|elliptical|stair|climb)/i;
+
+function extractNonStepWorkoutIntervals(workouts: StoredWorkoutRow[]): SleepInterval[] {
+  const out: SleepInterval[] = [];
+  for (const w of workouts) {
+    if (w.endTime <= w.startTime) continue;
+    if (!STEP_BASED_WORKOUT_RE.test(`${w.category} ${w.sportKey}`)) {
+      out.push({ startTime: w.startTime, endTime: w.endTime });
+    }
+  }
+  return out;
+}
+
+function unmonitoredWorkoutCalories(hr: HeartRateSample[], workouts: StoredWorkoutRow[]): number {
+  let extra = 0;
+  for (const w of workouts) {
+    if (w.calories == null || !Number.isFinite(w.calories) || w.calories <= 0) continue;
+    if (w.endTime <= w.startTime) continue;
+    const hasHrInside = hr.some((s) => s.timestamp >= w.startTime && s.timestamp <= w.endTime);
+    if (!hasHrInside) {
+      extra += w.calories;
+    }
+  }
+  return extra;
+}
+
 /**
- * Active calories: prefer the heart-rate Flex-HR/Keytel estimate (needs weight) so
- * non-workout days still reflect daily movement; fall back to Mi Fitness active calories
- * or workout totals. When both exist, take the larger so recorded workouts are never undercounted.
+ * Active calories: when body weight is set and wearable HR coverage is substantial (>= 2h),
+ * trust the calibrated Flex-HR + Keytel Eq2 + non-exercise step NEAT model directly (while
+ * still crediting any logged workout that had zero HR samples during its window) so inflated
+ * device sedentary estimates never override calibrated HR physiology. Fall back to device
+ * calories when weight is unset or HR coverage is sparse (< 2h).
  */
 function resolveActiveCalories(
   hr: HeartRateSample[],
@@ -454,8 +490,23 @@ function resolveActiveCalories(
   deviceKcal: number,
   calibratedVo2Max?: number | null,
   sleepIntervals?: SleepInterval[],
+  dailySteps?: number | null,
+  dayWorkouts?: StoredWorkoutRow[],
 ): { kcal: number; source: CaloriesSource } {
-  const est = calculateHrEnergy(hr, profile, restingHr, calibratedVo2Max, sleepIntervals);
+  const nonStepIntervals = dayWorkouts ? extractNonStepWorkoutIntervals(dayWorkouts) : undefined;
+  const est = calculateHrEnergy(
+    hr,
+    profile,
+    restingHr,
+    calibratedVo2Max,
+    sleepIntervals,
+    dailySteps,
+    nonStepIntervals,
+  );
+  if (est && est.coverageMinutes >= 120) {
+    const extraUnmonitored = dayWorkouts ? unmonitoredWorkoutCalories(hr, dayWorkouts) : 0;
+    return { kcal: Math.round(est.activeKcal + extraUnmonitored), source: 'heart_rate' };
+  }
   if (est && est.coverageMinutes >= 30 && est.activeKcal >= deviceKcal) {
     return { kcal: est.activeKcal, source: 'heart_rate' };
   }
@@ -682,11 +733,24 @@ function computeDailyOverview(snapshot: DailySnapshot): DailyOverview {
     baseTodaySleep.breathQuality ?? null,
     baselineBreathRates,
   );
+  const primaryEpisode = getPrimaryOvernightEpisode(todaySessions);
+  const fallbackSleep = [...todaySessions].sort((a, b) => b.durationMin - a.durationMin)[0] ?? null;
+  const sleepStages = primaryEpisode ? mergeEpisodeStages(primaryEpisode) : (fallbackSleep?.stages ?? []);
+  const sleepWindow = primaryEpisode
+    ? getEpisodeWindow(primaryEpisode)
+    : fallbackSleep
+      ? { startTime: fallbackSleep.startTime, endTime: fallbackSleep.endTime }
+      : null;
+  const hrDip =
+    baseTodaySleep.hasOvernight && sleepWindow
+      ? calculateOvernightHrDip([...yHr, ...todayHr], sleepWindow.startTime, sleepWindow.endTime)
+      : null;
   const todaySleep: SleepAnalysisResult = {
     ...baseTodaySleep,
     breathRateBaseline: breathEval.breathRateBaseline,
     breathStatus: breathEval.breathStatus,
     regularity: sleepRegularity,
+    hrDip,
   };
 
   // Display prefers overnight SpO2 (daytime fallback), while Recovery SpO2 penalty strictly
@@ -725,8 +789,8 @@ function computeDailyOverview(snapshot: DailySnapshot): DailyOverview {
     jetLagProtection: travelStatus.active,
   });
 
-  // 28-day acute/chronic Training Load Balance & Recovery-guided Target Strain
-  const loadDates = buildDateList(effectiveDate, 28);
+  // 56-day EWMA lookback for converged 7d/28d Training Load Balance & Recovery-guided Target Strain
+  const loadDates = buildDateList(effectiveDate, TRAINING_LOAD_EWMA_DAYS);
   const loadEntries: DailyLoadEntry[] = loadDates.map((d) => {
     if (d === effectiveDate) {
       return {
@@ -790,15 +854,6 @@ function computeDailyOverview(snapshot: DailySnapshot): DailyOverview {
     healthAlert: healthMonitor.recommendRest,
   });
 
-  const primaryEpisode = getPrimaryOvernightEpisode(todaySessions);
-  const fallbackSleep = [...todaySessions].sort((a, b) => b.durationMin - a.durationMin)[0] ?? null;
-  const sleepStages = primaryEpisode ? mergeEpisodeStages(primaryEpisode) : (fallbackSleep?.stages ?? []);
-  const sleepWindow = primaryEpisode
-    ? getEpisodeWindow(primaryEpisode)
-    : fallbackSleep
-      ? { startTime: fallbackSleep.startTime, endTime: fallbackSleep.endTime }
-      : null;
-
   const cardioFitness = calculateCardioFitness({
     age: profile.age,
     sex: profile.sex,
@@ -819,6 +874,7 @@ function computeDailyOverview(snapshot: DailySnapshot): DailyOverview {
       : null;
   const workoutKcalFallback = todayWorkouts.reduce((sum, w) => sum + (w.calories ?? 0), 0);
   const todaySleepIntervals = extractSleepIntervalsForDate(effectiveDate, sleepByDate);
+  const todaySteps = stepsMap.get(effectiveDate) ?? 0;
   const { kcal: activeCalories, source: caloriesSource } = resolveActiveCalories(
     todayHr,
     profile,
@@ -826,6 +882,8 @@ function computeDailyOverview(snapshot: DailySnapshot): DailyOverview {
     Math.max(caloriesMap.get(effectiveDate) ?? 0, workoutKcalFallback),
     calibratedVo2,
     todaySleepIntervals,
+    todaySteps,
+    todayWorkouts,
   );
   const bmrCalories = calculateBmrKcal(profile);
   const totalCalories = bmrCalories != null ? bmrCalories + activeCalories : null;
@@ -912,10 +970,14 @@ function computeTrends(snapshot: TrendsSnapshot): TrendsResponse {
   } = snapshot;
 
   const workoutCalsByDate = new Map<string, number>();
+  const workoutsByDate = new Map<string, StoredWorkoutRow[]>();
   for (const w of allWorkouts) {
     if (w.calories != null && w.calories > 0) {
       workoutCalsByDate.set(w.date, (workoutCalsByDate.get(w.date) ?? 0) + w.calories);
     }
+    const list = workoutsByDate.get(w.date);
+    if (list) list.push(w);
+    else workoutsByDate.set(w.date, [w]);
   }
 
   const allDatesInFetch = buildDateList(endDate, evalDates.length + 60);
@@ -1082,6 +1144,8 @@ function computeTrends(snapshot: TrendsSnapshot): TrendsResponse {
         Math.max(caloriesMap.get(d) ?? 0, workoutCalsByDate.get(d) ?? 0),
         dayCalibratedVo2,
         daySleepIntervals,
+        stepsMap.get(d) ?? 0,
+        workoutsByDate.get(d) ?? [],
       ).kcal,
     };
   });
@@ -1093,9 +1157,9 @@ function computeTrends(snapshot: TrendsSnapshot): TrendsResponse {
     dailyPoints: allEvalPoints,
   });
 
-  // Compute 28-day Training Load Balance ending at endDate
+  // Compute 56-day EWMA Training Load Balance ending at endDate (exact parity with DailyOverview)
   const pointMap = new Map(allEvalPoints.map((p) => [p.date, p]));
-  const loadEntries: DailyLoadEntry[] = buildDateList(endDate, 28).map((d) => {
+  const loadEntries: DailyLoadEntry[] = buildDateList(endDate, TRAINING_LOAD_EWMA_DAYS).map((d) => {
     const hr = hrByDate.get(d) ?? [];
     const existing = pointMap.get(d);
     if (existing) {
@@ -1152,9 +1216,14 @@ function computeTrends(snapshot: TrendsSnapshot): TrendsResponse {
   // DailyOverview.recovery) using geometric mean for HRV so baselines stay consistent across
   // Today and Trends and don't jump when toggling 7D / 30D / 60D.
   const hrvBaseline60d: number[] = [];
+  const hrvBaselinePrior60d: number[] = [];
+  const hrvRecent7d: number[] = [];
   const rhrBaseline60d: number[] = [];
+  const recent7dStart = shiftIsoDate(endDate, -6);
   for (const [bd, val] of dailyHrv.entries()) {
     if (bd >= fitnessWindowStart && bd <= endDate) hrvBaseline60d.push(val);
+    if (bd >= fitnessWindowStart && bd < endDate) hrvBaselinePrior60d.push(val);
+    if (bd >= recent7dStart && bd <= endDate) hrvRecent7d.push(val);
   }
   for (const [bd, val] of dailyRhr.entries()) {
     if (bd >= fitnessWindowStart && bd <= endDate) rhrBaseline60d.push(val);
@@ -1163,6 +1232,10 @@ function computeTrends(snapshot: TrendsSnapshot): TrendsResponse {
   const effectiveRhrBase = rhrBaseline60d.length > 0 ? rhrBaseline60d : rhrList;
   const hrvBaselineMean = geoMeanOf(effectiveHrvBase);
   const rhrBaselineMean = meanOf(effectiveRhrBase);
+  const hrvStatus =
+    hrvBaseline60d.length > 0 || hrvRecent7d.length > 0
+      ? calculateHrvStatus(hrvRecent7d, hrvBaselinePrior60d)
+      : null;
 
   const calVals = points.map((p) => p.activeCalories).filter((v) => v > 0);
   const avgActiveCalories =
@@ -1182,6 +1255,7 @@ function computeTrends(snapshot: TrendsSnapshot): TrendsResponse {
     days: clampedDays,
     hrvBaselineMean,
     hrvBaselineStd: stdOf(effectiveHrvBase, hrvBaselineMean),
+    hrvStatus,
     rhrBaselineMean,
     rhrBaselineStd: stdOf(effectiveRhrBase, rhrBaselineMean),
     trainingLoad,
@@ -1211,7 +1285,7 @@ export function buildDailyOverview(
   const baselineStart = shiftIsoDate(effectiveDate, -60);
   const sleepFetchStart = shiftIsoDate(baselineStart, -1);
   const sleepFetchEnd = shiftIsoDate(effectiveDate, 1);
-  const loadStart = shiftIsoDate(effectiveDate, -27);
+  const loadStart = shiftIsoDate(effectiveDate, -(TRAINING_LOAD_EWMA_DAYS - 1));
 
   const sleepRows = db.getSleepSessionsByDateRange(sleepFetchStart, sleepFetchEnd, userId);
   const rhrMap = db.getRestingHrRange(baselineStart, effectiveDate, userId);
@@ -1312,7 +1386,7 @@ export async function buildDailyOverviewAsync(
   const baselineStart = shiftIsoDate(effectiveDate, -60);
   const sleepFetchStart = shiftIsoDate(baselineStart, -1);
   const sleepFetchEnd = shiftIsoDate(effectiveDate, 1);
-  const loadStart = shiftIsoDate(effectiveDate, -27);
+  const loadStart = shiftIsoDate(effectiveDate, -(TRAINING_LOAD_EWMA_DAYS - 1));
 
   const [
     profile,
@@ -1435,7 +1509,7 @@ export function buildTrends(
   const fetchStart = shiftIsoDate(evalDates[0], -60);
   const sleepFetchStart = shiftIsoDate(fetchStart, -1);
   const sleepFetchEnd = shiftIsoDate(endDate, 1);
-  const loadStart = shiftIsoDate(endDate, -27);
+  const loadStart = shiftIsoDate(endDate, -(TRAINING_LOAD_EWMA_DAYS - 1));
   const prevStart = shiftIsoDate(evalDates[0], -1);
   const hrFetchStart = loadStart < prevStart ? loadStart : prevStart;
   const nowSec = Math.floor(Date.now() / 1000);
@@ -1543,7 +1617,7 @@ export async function buildTrendsAsync(
   const fetchStart = shiftIsoDate(evalDates[0], -60);
   const sleepFetchStart = shiftIsoDate(fetchStart, -1);
   const sleepFetchEnd = shiftIsoDate(endDate, 1);
-  const loadStart = shiftIsoDate(endDate, -27);
+  const loadStart = shiftIsoDate(endDate, -(TRAINING_LOAD_EWMA_DAYS - 1));
   const prevStart = shiftIsoDate(evalDates[0], -1);
   const hrFetchStart = loadStart < prevStart ? loadStart : prevStart;
   const nowSec = Math.floor(Date.now() / 1000);

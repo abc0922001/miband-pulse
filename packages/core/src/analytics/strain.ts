@@ -1,11 +1,11 @@
 import { HeartRateSample } from '../miclient/types.js';
 
 export interface HrZonesMinutes {
-  zone1: number; // 50-60% HRmax (Recovery)
-  zone2: number; // 60-70% HRmax (Aerobic / Fat burn)
-  zone3: number; // 70-80% HRmax (Tempo)
-  zone4: number; // 80-90% HRmax (Threshold)
-  zone5: number; // 90%+ HRmax (Anaerobic / VO2max)
+  zone1: number; // 50-60% HRR (Karvonen Warm-up / Easy)
+  zone2: number; // 60-70% HRR (Karvonen Aerobic / Fat burn)
+  zone3: number; // 70-80% HRR (Karvonen Tempo)
+  zone4: number; // 80-90% HRR (Karvonen Threshold)
+  zone5: number; // 90%+ HRR (Karvonen Anaerobic / VO2max)
 }
 
 export interface StrainResult {
@@ -151,14 +151,15 @@ export function calculateDailyStrain(
     weightedBpmSum += effectiveBpm * dtMin;
     totalWeightMin += dtMin;
 
-    const pctMax = effectiveBpm / maxHr;
-    if (pctMax >= 0.9) zones.zone5 += dtMin;
-    else if (pctMax >= 0.8) zones.zone4 += dtMin;
-    else if (pctMax >= 0.7) zones.zone3 += dtMin;
-    else if (pctMax >= 0.6) zones.zone2 += dtMin;
-    else if (pctMax >= 0.5) zones.zone1 += dtMin;
-
     const hrr = Math.max(0, Math.min(1.05, (effectiveBpm - restingHr) / hrrSpan));
+    // Karvonen %HRR five-zone model (Swain & Leutholtz 1997; ACSM): anchors intensity to
+    // personal Heart Rate Reserve rather than raw %HRmax so low-RHR users aren't over-credited.
+    if (hrr >= 0.9) zones.zone5 += dtMin;
+    else if (hrr >= 0.8) zones.zone4 += dtMin;
+    else if (hrr >= 0.7) zones.zone3 += dtMin;
+    else if (hrr >= 0.6) zones.zone2 += dtMin;
+    else if (hrr >= 0.5) zones.zone1 += dtMin;
+
     if (hrr > 0.25) {
       // Smooth quadratic ramp from light daily movement (0.25 HRR, weight 0.12)
       // up to full Banister aerobic load (0.50 HRR, weight 1.0) to avoid step discontinuities.

@@ -108,6 +108,45 @@ export function TrendsView({ lang, trends, days, loading = false, onChangeDays }
               </span>
             )}
           </div>
+          {trends?.hrvStatus &&
+            (() => {
+              const hs = trends.hrvStatus;
+              const statusLabel =
+                hs.status === 'balanced'
+                  ? t.hrvStatusBalanced
+                  : hs.status === 'unbalanced_low'
+                    ? t.hrvStatusUnbalancedLow
+                    : hs.status === 'low'
+                      ? t.hrvStatusLow
+                      : hs.status === 'unbalanced_high'
+                        ? t.hrvStatusUnbalancedHigh
+                        : t.hrvStatusCalibrating;
+              const statusCls =
+                hs.status === 'balanced'
+                  ? 'bg-emerald-500/15 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                  : hs.status === 'low'
+                    ? 'bg-rose-500/15 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300'
+                    : hs.status === 'unbalanced_low' || hs.status === 'unbalanced_high'
+                      ? 'bg-amber-500/15 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300'
+                      : 'bg-zinc-200 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300';
+              return (
+                <div className="mt-2 flex items-center justify-between gap-2 text-[11px]">
+                  <span
+                    className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-medium ${statusCls}`}
+                  >
+                    {t.hrvStatus7dPrefix} · {statusLabel}
+                  </span>
+                  {hs.rolling7dGeoMean != null && (
+                    <span className="shrink-0 whitespace-nowrap tabular-nums text-zinc-500 dark:text-zinc-400">
+                      {t.hrv7dAvgLabel} {hs.rolling7dGeoMean} ms
+                      {hs.deltaPct != null
+                        ? ` (${hs.deltaPct > 0 ? '+' : ''}${hs.deltaPct}%)`
+                        : ''}
+                    </span>
+                  )}
+                </div>
+              );
+            })()}
           <div className="mt-3">
             <BaselineLineChart
               points={hrvPoints}

@@ -1,8 +1,21 @@
+import { HeartRateSample } from '../miclient/types.js';
 import { StoredSleepRow } from '../storage/types.js';
 import { computeStats } from './recovery.js';
 
 export type BreathStatus = 'normal' | 'elevated' | 'low' | 'watch';
 export type SleepRegularityStatus = 'consistent' | 'moderate' | 'irregular';
+export type OvernightHrDipStatus = 'early' | 'mid' | 'late';
+
+export interface OvernightHrDipResult {
+  /** Lowest 15-minute smoothed heart rate reached during the primary overnight sleep window (bpm). */
+  nadirBpm: number;
+  /** Epoch seconds of the midpoint of the lowest-HR sleep bin. */
+  nadirTimestamp: number;
+  /** Position of the overnight HR nadir as a percentage of total sleep span (0–100%). */
+  nadirPct: number;
+  /** Recovery curve classification: early (<= 50%), mid (51–75%), late (> 75%). */
+  status: OvernightHrDipStatus;
+}
 
 export interface SleepRegularityResult {
   /** 0–100 consistency index derived from circular bedtime & wake-time variability. */
@@ -51,6 +64,8 @@ export interface SleepAnalysisResult {
   breathStatus?: BreathStatus | null;
   /** Rolling 7–14 day sleep schedule regularity & social jetlag summary. */
   regularity?: SleepRegularityResult | null;
+  /** Overnight heart-rate dip timing (when continuous nocturnal HR samples cover the primary sleep window). */
+  hrDip?: OvernightHrDipResult | null;
 }
 
 const SPLIT_NIGHT_MAX_GAP_SEC = 2 * 3600;
@@ -591,9 +606,94 @@ export function calculateSleepRegularity(
 }
 
 /**
+ * Evaluates overnight heart-rate dip timing within the primary overnight sleep window.
+ * Smooths samples into 15-minute bins to ignore single-sample optical PPG dips, requiring
+ * >= 12 valid samples across >= 4 bins covering at least 50% of the sleep span.
+ *
+ * Physiological interpretation:
+ *  - `early` (nadir <= 50% of night): rapid parasympathetic dominance / restorative hammock curve.
+ *  - `mid` (51–75% of night): typical overnight HR stabilization.
+ *  - `late` (> 75% of night): delayed HR recovery (often seen after late meals, alcohol, or evening strain).
+ */
+export function calculateOvernightHrDip(
+  hrSamples: HeartRateSample[],
+  sleepStartSec: number,
+  sleepEndSec: number,
+): OvernightHrDipResult | null {
+  const spanSec = sleepEndSec - sleepStartSec;
+  if (
+    !Number.isFinite(sleepStartSec) ||
+    !Number.isFinite(sleepEndSec) ||
+    spanSec < 3 * 3600
+  ) {
+    return null;
+  }
+
+  const inWindow = hrSamples.filter(
+    (s) =>
+      Number.isFinite(s.timestamp) &&
+      Number.isFinite(s.bpm) &&
+      s.timestamp >= sleepStartSec &&
+      s.timestamp <= sleepEndSec &&
+      s.bpm >= 25 &&
+      s.bpm <= 220,
+  );
+  if (inWindow.length < 12) return null;
+
+  const BIN_SEC = 15 * 60;
+  const numBins = Math.max(1, Math.ceil(spanSec / BIN_SEC));
+  const bins = new Map<number, number[]>();
+  for (const s of inWindow) {
+    const idx = Math.min(numBins - 1, Math.floor((s.timestamp - sleepStartSec) / BIN_SEC));
+    const arr = bins.get(idx);
+    if (arr) arr.push(s.bpm);
+    else bins.set(idx, [s.bpm]);
+  }
+  if (bins.size < 4) return null;
+
+  const binIndices = [...bins.keys()].sort((a, b) => a - b);
+  const coveredSpanSec = (binIndices[binIndices.length - 1] - binIndices[0] + 1) * BIN_SEC;
+  if (coveredSpanSec < spanSec * 0.5) return null;
+
+  const medianOf = (vals: number[]): number => {
+    const sorted = [...vals].sort((a, b) => a - b);
+    const mid = Math.floor(sorted.length / 2);
+    return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  };
+
+  let bestBin = binIndices[0];
+  let bestBpm = Infinity;
+  for (const idx of binIndices) {
+    const med = medianOf(bins.get(idx)!);
+    if (med < bestBpm) {
+      bestBpm = med;
+      bestBin = idx;
+    }
+  }
+
+  const binStart = sleepStartSec + bestBin * BIN_SEC;
+  const binEnd = Math.min(sleepEndSec, binStart + BIN_SEC);
+  const nadirTimestamp = Math.round((binStart + binEnd) / 2);
+  const nadirPct = Math.max(
+    0,
+    Math.min(100, Math.round(((nadirTimestamp - sleepStartSec) / spanSec) * 100)),
+  );
+  const status: OvernightHrDipStatus =
+    nadirPct <= 50 ? 'early' : nadirPct <= 75 ? 'mid' : 'late';
+
+  return {
+    nadirBpm: Math.round(bestBpm),
+    nadirTimestamp,
+    nadirPct,
+    status,
+  };
+}
+
+/**
  * Evaluates a night's sleep quality (0–100) from duration vs. sleep need (70%),
- * restorative Deep+REM stage ratio (22%), and continuity/efficiency (8%) with a
- * duration-anchored cap so short nights are scored realistically.
+ * restorative Deep+REM stage composition against actual staged sleep (20%), and
+ * Ohayon et al. (2017) NSF continuity (10%) with a duration-anchored cap so short
+ * nights stay realistically scored without double-penalizing sleep debt.
  */
 export function calculateSleepAnalysis(
   sessions: StoredSleepRow[],
@@ -737,20 +837,26 @@ export function calculateSleepAnalysis(
   const durationRatio = Math.min(1, effectiveDurationMin / Math.max(180, sleepNeedMin));
   const durationScore = Math.pow(durationRatio, 1.85) * 100;
 
-  // Component 2 (22%): Restorative Deep (~20% of need) + REM (~23% of need)
-  // Check `stagedMin > 0` (not `restorativeMin > 0`) so a staged night with 0 Deep/REM scores 0, not 100.
+  // Component 2 (20%): Restorative Deep (~20%) + REM (~23%) against actual staged sleep
+  // (Ohayon et al. 2004 adult PSG norms). Anchoring to `stagedMin` instead of `sleepNeedMin`
+  // eliminates double-penalizing sleep debt while keeping the `stagedMin > 0` guard intact.
   const hasStages = stagedMin > 0;
-  const deepScore = Math.min(100, (deepMin / Math.max(1, sleepNeedMin * 0.2)) * 100);
-  const remScore = Math.min(100, (remMin / Math.max(1, sleepNeedMin * 0.23)) * 100);
+  const deepScore = Math.min(100, (deepMin / Math.max(1, stagedMin * 0.2)) * 100);
+  const remScore = Math.min(100, (remMin / Math.max(1, stagedMin * 0.23)) * 100);
   const stageScore = hasStages ? deepScore * 0.5 + remScore * 0.5 : durationScore;
 
-  // Component 3 (8%): Continuity & tight efficiency scale (85% -> 0, 100% -> 100).
-  // Only penalize prolonged wakefulness (> 20m) so brief awakenings aren't double-counted with efficiency.
-  const effBase = Math.max(0, Math.min(100, ((weightedEff - 85) / 15) * 100));
-  const awakePenalty = Math.min(25, Math.max(0, awakeMin - 20) * 1.0);
-  const continuityScore = Math.max(0, effBase - awakePenalty);
+  // Component 3 (10%): Continuity aligned with Ohayon et al. (2017) NSF sleep quality consensus:
+  // efficiency >= 85% is "appropriate" (75% -> 0, 85% -> 50, 95%+ -> 100), with bounded penalties
+  // for prolonged WASO (> 20m), delayed sleep onset latency (> 30m), and > 1 awakening.
+  const effBase = Math.max(0, Math.min(100, ((weightedEff - 75) / 20) * 100));
+  const awakePenalty = Math.min(20, Math.max(0, awakeMin - 20) * 1.0);
+  const solPenalty =
+    sleepLatencyMin != null ? Math.min(15, Math.max(0, sleepLatencyMin - 30) * 0.5) : 0;
+  const awakeningPenalty =
+    awakeningsCount != null ? Math.min(15, Math.max(0, awakeningsCount - 1) * 5) : 0;
+  const continuityScore = Math.max(0, effBase - awakePenalty - solPenalty - awakeningPenalty);
 
-  const rawScore = durationScore * 0.7 + stageScore * 0.22 + continuityScore * 0.08;
+  const rawScore = durationScore * 0.7 + stageScore * 0.2 + continuityScore * 0.1;
   const durationCap = Math.min(100, Math.round(durationRatio * 100 + 2));
   const score = Math.round(Math.max(0, Math.min(durationCap, rawScore)));
 

@@ -213,8 +213,8 @@ describe('Core physiology & data-correctness fixes (#17)', () => {
 
   it('excludes confirmed sleep intervals from active HR calories and uses 60-day RHR baseline fallback', () => {
     const start = 1765200000;
-    // 3 hours of elevated nocturnal HR (95 bpm) during confirmed sleep
-    const sleepHr = Array.from({ length: 180 }, (_, i) => ({ timestamp: start + i * 60, bpm: 95 }));
+    // 3 hours of elevated nocturnal HR (105 bpm, clearly above 95 bpm Flex-HR) during confirmed sleep
+    const sleepHr = Array.from({ length: 180 }, (_, i) => ({ timestamp: start + i * 60, bpm: 105 }));
     const profile = { age: 35, sex: 'male' as const, heightCm: 175, weightKg: 75 };
     const withoutExclusion = calculateHrEnergy(sleepHr, profile, 52);
     const withExclusion = calculateHrEnergy(sleepHr, profile, 52, null, [
