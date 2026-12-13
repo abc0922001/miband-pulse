@@ -30,6 +30,8 @@ export interface HealthMonitorInput {
   baselineRhrValues: number[];
   baselineSpo2Values?: number[];
   baselineBreathRateValues?: number[];
+  /** When true (active cross-timezone adaptation), suppresses marginal RHR/HRV-only `watch` alerts while keeping all `alert` & SpO2/breath alerts. */
+  jetLagProtection?: boolean;
 }
 
 export interface HealthMonitorResult {
@@ -266,10 +268,16 @@ export function calculateHealthMonitor(input: HealthMonitorInput): HealthMonitor
 
   const isWatch =
     !isAlert &&
-    ((rhrFlagged && hrvFlagged) ||
-      rhrAlert ||
-      breathAlert ||
-      (hrvSignal.zScore != null && hrvSignal.zScore <= -2.0));
+    (input.jetLagProtection
+      ? breathAlert ||
+        (rhrSignal.zScore != null && rhrSignal.zScore >= 2.5 && (rhrSignal.delta ?? 0) >= 6.0) ||
+        (hrvSignal.zScore != null && hrvSignal.zScore <= -2.5) ||
+        (rhrAlert && hrvFlagged) ||
+        (hrvAlert && rhrFlagged)
+      : (rhrFlagged && hrvFlagged) ||
+        rhrAlert ||
+        breathAlert ||
+        (hrvSignal.zScore != null && hrvSignal.zScore <= -2.0));
 
   const hasAnyEvaluated = rhrCalibrated || hrvCalibrated || spo2Evaluated || breathEvaluated;
 
@@ -285,7 +293,7 @@ export function calculateHealthMonitor(input: HealthMonitorInput): HealthMonitor
     status,
     flaggedCount: flaggedSignals.length,
     signals,
-    reasonCodes,
+    reasonCodes: status === 'alert' || status === 'watch' ? reasonCodes : [],
     recommendRest: status === 'alert',
   };
 }

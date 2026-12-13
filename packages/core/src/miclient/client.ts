@@ -30,6 +30,15 @@ function sleepMs(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function parseOptionalNum(val: unknown): number | undefined {
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  if (typeof val === 'string' && val.trim() !== '') {
+    const n = Number(val);
+    if (Number.isFinite(n)) return n;
+  }
+  return undefined;
+}
+
 function checkMiApiCode(parsed: Record<string, unknown>): void {
   const code = typeof parsed.code === 'number' ? parsed.code : Number(parsed.code ?? 0);
   if (code !== 0) {
@@ -232,7 +241,13 @@ export class MiDataClient {
 
       const res = await this.encryptedPost<{
         result?: {
-          data_list?: Array<{ key?: string; time?: number; value?: string; sid?: string }>;
+          data_list?: Array<{
+            key?: string;
+            time?: number;
+            value?: string;
+            sid?: string;
+            zone_offset?: number;
+          }>;
           has_more?: boolean;
           next_key?: string;
         };
@@ -246,6 +261,7 @@ export class MiDataClient {
             time: Number(item.time ?? 0),
             value: typeof item.value === 'string' ? item.value : JSON.stringify(item.value),
             sid: item.sid,
+            zoneOffset: parseOptionalNum(item.zone_offset),
           });
         }
       }
@@ -316,7 +332,14 @@ export class MiDataClient {
       time?: number;
       value?: string;
       sid?: string;
-      data_list?: Array<{ key?: string; time?: number; value?: string; sid?: string }>;
+      zone_offset?: number;
+      data_list?: Array<{
+        key?: string;
+        time?: number;
+        value?: string;
+        sid?: string;
+        zone_offset?: number;
+      }>;
     };
     const res = await this.encryptedPost<{
       result?: { data_list?: LatestEntry[] } | LatestEntry[];
@@ -332,11 +355,13 @@ export class MiDataClient {
       if (Array.isArray(item.data_list)) {
         for (const sub of item.data_list) {
           if (sub.value != null) {
+            const zOff = parseOptionalNum(sub.zone_offset) ?? parseOptionalNum(item.zone_offset);
             out.push({
               key: sub.key ?? item.key,
               time: Number(sub.time ?? 0),
               value: typeof sub.value === 'string' ? sub.value : JSON.stringify(sub.value),
               sid: sub.sid ?? item.sid,
+              zoneOffset: zOff,
             });
           }
         }
@@ -346,6 +371,7 @@ export class MiDataClient {
           time: Number(item.time ?? 0),
           value: typeof item.value === 'string' ? item.value : JSON.stringify(item.value),
           sid: item.sid,
+          zoneOffset: parseOptionalNum(item.zone_offset),
         });
       }
     }
@@ -392,7 +418,7 @@ export class MiDataClient {
             time: Number(item.time ?? 0),
             value: typeof item.value === 'string' ? item.value : JSON.stringify(item.value),
             sid: item.sid,
-            zoneOffset: typeof item.zone_offset === 'number' ? item.zone_offset : undefined,
+            zoneOffset: parseOptionalNum(item.zone_offset),
           });
         }
       }

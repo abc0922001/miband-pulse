@@ -12,7 +12,7 @@ import { calculateBmrKcal, calculateHrEnergy, SleepInterval } from './energy.js'
 import {
   calculateCardioFitness,
   CardioFitnessResult,
-  estimateWorkoutVo2Max,
+  evaluateWorkoutVo2Detailed,
 } from './fitness.js';
 import { calculateHealthMonitor, HealthMonitorResult } from './healthMonitor.js';
 import { calculateRecovery, RecoveryResult } from './recovery.js';
@@ -38,18 +38,25 @@ import {
   TargetStrainGuidance,
   TrainingLoadSummary,
 } from './trainingLoad.js';
+import {
+  calculateTravelStatus,
+  DailyTimezoneEntry,
+  TravelStatusResult,
+} from './travel.js';
 
 export interface WorkoutSummary extends StoredWorkoutRow {
   spo2Avg: number | null;
   spo2Min: number | null;
   spo2Max: number | null;
   vo2MaxEstimate: number | null;
+  vo2ExcludedByElevation?: boolean;
 }
 
 export interface DailyOverview {
   date: string;
   recovery: RecoveryResult;
   healthMonitor: HealthMonitorResult;
+  travelStatus: TravelStatusResult;
   strain: StrainResult;
   sleep: SleepAnalysisResult;
   stress: StressAnalysisResult;
@@ -471,16 +478,68 @@ function attachWorkoutVo2Estimates(
   const maxHrUsed = estimateMaxHr(actualAge, profile.customMaxHr);
   return workouts.map((w) => {
     const rhr = resolveRhrForDate(w.date);
-    if (rhr == null) return { ...w, vo2MaxEstimate: null };
-    const est = estimateWorkoutVo2Max(w, {
+    if (rhr == null) return { ...w, vo2MaxEstimate: null, vo2ExcludedByElevation: false };
+    const evalResult = evaluateWorkoutVo2Detailed(w, {
       actualAge,
       sex: profile.sex,
       maxHrUsed,
       restingHrUsed: rhr,
       weightKg: profile.weightKg,
     });
-    return est ? { ...w, vo2MaxEstimate: est.vo2Max } : { ...w, vo2MaxEstimate: null };
+    return {
+      ...w,
+      vo2MaxEstimate: evalResult.estimate ? evalResult.estimate.vo2Max : null,
+      vo2ExcludedByElevation: evalResult.excludedByElevation,
+    };
   });
+}
+
+function extractEpisodeTzOffsetMin(episode: StoredSleepRow[]): number | null {
+  if (episode.length === 0) return null;
+  const ordered = [...episode].sort((a, b) => a.endTime - b.endTime);
+  for (let i = ordered.length - 1; i >= 0; i--) {
+    const tz = ordered[i].tzOffsetMin;
+    if (typeof tz === 'number' && Number.isFinite(tz) && tz >= -720 && tz <= 840) {
+      return tz;
+    }
+  }
+  return null;
+}
+
+function collectDailyTzOffsets(
+  dates: string[],
+  sleepByDate: Map<string, StoredSleepRow[]>,
+  workouts: StoredWorkoutRow[],
+): DailyTimezoneEntry[] {
+  const workoutTzByDate = new Map<string, { startTime: number; tzOffsetMin: number }>();
+  for (const w of workouts) {
+    if (
+      typeof w.tzOffsetMin === 'number' &&
+      Number.isFinite(w.tzOffsetMin) &&
+      w.tzOffsetMin >= -720 &&
+      w.tzOffsetMin <= 840
+    ) {
+      const prev = workoutTzByDate.get(w.date);
+      if (!prev || w.startTime >= prev.startTime) {
+        workoutTzByDate.set(w.date, { startTime: w.startTime, tzOffsetMin: w.tzOffsetMin });
+      }
+    }
+  }
+
+  const out: DailyTimezoneEntry[] = [];
+  for (const d of dates) {
+    const sessions = sleepByDate.get(d) ?? [];
+    const primaryEp = getPrimaryOvernightEpisode(sessions);
+    const tz =
+      (primaryEp ? extractEpisodeTzOffsetMin(primaryEp) : null) ??
+      extractEpisodeTzOffsetMin(sessions) ??
+      workoutTzByDate.get(d)?.tzOffsetMin ??
+      null;
+    if (tz != null) {
+      out.push({ date: d, tzOffsetMin: tz });
+    }
+  }
+  return out;
 }
 
 function extractOvernightBreathRate(sessions: StoredSleepRow[]): number | null {
@@ -538,6 +597,12 @@ function computeDailyOverview(snapshot: DailySnapshot): DailyOverview {
 
   // Rolling 60-day baseline windows (excluding targetDate itself), shared identically with buildTrends.
   const baselineDates = buildDateList(shiftIsoDate(effectiveDate, -1), 60);
+  const dailyTzOffsets = collectDailyTzOffsets(
+    [...baselineDates, effectiveDate],
+    sleepByDate,
+    allRecentWorkouts,
+  );
+  const travelStatus = calculateTravelStatus(dailyTzOffsets, effectiveDate);
   const baselineHrvValues: number[] = [];
   const baselineRhrValues: number[] = [];
   const baselineSpo2Values: number[] = [];
@@ -584,12 +649,22 @@ function computeDailyOverview(snapshot: DailySnapshot): DailyOverview {
 
   // 14-day Sleep Regularity (circular bedtime/wake SD + Social Jetlag) & 60-day respiratory baseline
   const regularityDates = buildDateList(effectiveDate, 14);
-  const overnightNights: Array<{ date: string; startTime: number; endTime: number }> = [];
+  const overnightNights: Array<{
+    date: string;
+    startTime: number;
+    endTime: number;
+    tzOffsetMin?: number | null;
+  }> = [];
   for (const d of regularityDates) {
     const ep = getPrimaryOvernightEpisode(sleepByDate.get(d) ?? []);
     if (ep) {
       const win = getEpisodeWindow(ep);
-      overnightNights.push({ date: d, startTime: win.startTime, endTime: win.endTime });
+      overnightNights.push({
+        date: d,
+        startTime: win.startTime,
+        endTime: win.endTime,
+        tzOffsetMin: extractEpisodeTzOffsetMin(ep),
+      });
     }
   }
   const sleepRegularity = calculateSleepRegularity(overnightNights, timeZone);
@@ -626,6 +701,7 @@ function computeDailyOverview(snapshot: DailySnapshot): DailyOverview {
     spo2Avg: recoverySpo2Avg,
     baselineHrvValues,
     baselineRhrValues,
+    jetLagProtection: travelStatus.active,
   });
 
   const healthMonitor = calculateHealthMonitor({
@@ -637,6 +713,7 @@ function computeDailyOverview(snapshot: DailySnapshot): DailyOverview {
     baselineRhrValues,
     baselineSpo2Values,
     baselineBreathRateValues: baselineBreathRates,
+    jetLagProtection: travelStatus.active,
   });
 
   // 28-day acute/chronic Training Load Balance & Recovery-guided Target Strain
@@ -757,6 +834,7 @@ function computeDailyOverview(snapshot: DailySnapshot): DailyOverview {
     date: effectiveDate,
     recovery: todayRecovery,
     healthMonitor,
+    travelStatus,
     strain: todayStrain,
     sleep: todaySleep,
     stress: todayStress,
@@ -829,6 +907,7 @@ function computeTrends(snapshot: TrendsSnapshot): TrendsResponse {
   }
 
   const allDatesInFetch = buildDateList(endDate, clampedDays + 60);
+  const allDailyTzOffsets = collectDailyTzOffsets(allDatesInFetch, sleepByDate, allWorkouts);
   const dailyHrv = new Map<string, number>();
   const dailyRhr = new Map<string, number>();
   for (const d of allDatesInFetch) {
@@ -923,6 +1002,7 @@ function computeTrends(snapshot: TrendsSnapshot): TrendsResponse {
     });
     const overnightSpo2 = overnightSpo2ByDate.get(d) ?? [];
     const recoverySpo2Avg = medianRecoverySpo2(overnightSpo2);
+    const dayTravelStatus = calculateTravelStatus(allDailyTzOffsets, d);
     const recovery = calculateRecovery({
       hrvMs,
       restingHrBpm,
@@ -930,6 +1010,7 @@ function computeTrends(snapshot: TrendsSnapshot): TrendsResponse {
       spo2Avg: recoverySpo2Avg,
       baselineHrvValues: baseHrv,
       baselineRhrValues: baseRhr,
+      jetLagProtection: dayTravelStatus.active,
     });
 
     // Compute per-date rolling calibrated VO2 max (w.date in [d-60, d]) so historical

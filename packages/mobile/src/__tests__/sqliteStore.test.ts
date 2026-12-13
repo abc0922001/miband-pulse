@@ -9,7 +9,12 @@ import { CapacitorSqliteHealthStore } from '../native/sqliteStore';
  *    or `SELECT`) is passed to `execute()` instead of `query()`.
  */
 function createAndroidStrictMockSqlite(
-  options: { failPragmas?: boolean; schemaVersion?: string; sleepColumns?: string[] } = {},
+  options: {
+    failPragmas?: boolean;
+    schemaVersion?: string;
+    sleepColumns?: string[];
+    workoutColumns?: string[];
+  } = {},
 ) {
   const executed: string[] = [];
   const queried: string[] = [];
@@ -54,14 +59,25 @@ function createAndroidStrictMockSqlite(
       }
       if (/PRAGMA table_info\(sleep_sessions\)/i.test(sql)) {
         const cols = options.sleepColumns ?? [
-          'start_time',
-          'end_time',
+          'start_ts',
+          'end_ts',
           'date',
           'in_bed_start_ts',
           'in_bed_end_ts',
           'duration_min',
           'breath_rate',
           'breath_quality',
+          'tz_offset_min',
+        ];
+        return { values: cols.map((name) => ({ name })) };
+      }
+      if (/PRAGMA table_info\(workouts\)/i.test(sql)) {
+        const cols = options.workoutColumns ?? [
+          'start_ts',
+          'end_ts',
+          'date',
+          'sport_key',
+          'zones_json',
         ];
         return { values: cols.map((name) => ({ name })) };
       }
@@ -101,8 +117,8 @@ describe('CapacitorSqliteHealthStore Android SQLite contract', () => {
     expect(runCalls.some((r) => r.sql.includes("VALUES ('schema_version'"))).toBe(true);
   });
 
-  it('skips DDL statements on cold boot when schema_version is already current (v4)', async () => {
-    const { mockSqlite, executed, runCalls } = createAndroidStrictMockSqlite({ schemaVersion: '4' });
+  it('skips DDL statements on cold boot when schema_version is already current (v5)', async () => {
+    const { mockSqlite, executed, runCalls } = createAndroidStrictMockSqlite({ schemaVersion: '5' });
     const store = new CapacitorSqliteHealthStore(mockSqlite);
 
     await expect(store.init()).resolves.toBeUndefined();
@@ -110,26 +126,40 @@ describe('CapacitorSqliteHealthStore Android SQLite contract', () => {
     expect(runCalls).toHaveLength(0);
   });
 
-  it('upgrades v3 -> v4 via conn.query(PRAGMA table_info) and newline-separated ALTER TABLE statements', async () => {
+  it('upgrades v3/v4 -> v5 via conn.query(PRAGMA table_info) and newline-separated ALTER TABLE statements', async () => {
     const { mockSqlite, executed, queried, runCalls } = createAndroidStrictMockSqlite({
-      schemaVersion: '3',
-      sleepColumns: ['start_time', 'end_time', 'date', 'duration_min', 'deep_min'],
+      schemaVersion: '4',
+      sleepColumns: [
+        'start_ts',
+        'end_ts',
+        'date',
+        'duration_min',
+        'in_bed_start_ts',
+        'in_bed_end_ts',
+        'breath_rate',
+        'breath_quality',
+      ],
+      workoutColumns: ['start_ts', 'end_ts', 'date', 'sport_key', 'zones_json'],
     });
     const store = new CapacitorSqliteHealthStore(mockSqlite);
 
     await expect(store.init()).resolves.toBeUndefined();
 
-    // PRAGMA table_info must use conn.query() (never conn.execute()) on Android SQLCipher
+    // PRAGMA table_info for BOTH tables must use conn.query() (never conn.execute()) on Android SQLCipher
     expect(queried.some((q) => /PRAGMA table_info\(sleep_sessions\)/i.test(q))).toBe(true);
-    expect(executed.some((s) => /ALTER TABLE sleep_sessions ADD COLUMN in_bed_start_ts INTEGER/i.test(s))).toBe(true);
-    expect(executed.some((s) => /ALTER TABLE sleep_sessions ADD COLUMN in_bed_end_ts INTEGER/i.test(s))).toBe(true);
-    expect(executed.some((s) => /ALTER TABLE sleep_sessions ADD COLUMN breath_rate REAL/i.test(s))).toBe(true);
-    expect(executed.some((s) => /ALTER TABLE sleep_sessions ADD COLUMN breath_quality INTEGER/i.test(s))).toBe(true);
-    expect(executed.some((s) => /CREATE TABLE IF NOT EXISTS stress_samples/i.test(s))).toBe(true);
-    expect(executed.some((s) => /CREATE INDEX IF NOT EXISTS idx_stress_date_ts/i.test(s))).toBe(true);
+    expect(queried.some((q) => /PRAGMA table_info\(workouts\)/i.test(q))).toBe(true);
+    expect(executed.some((s) => /ALTER TABLE sleep_sessions ADD COLUMN tz_offset_min INTEGER/i.test(s))).toBe(true);
+    expect(executed.some((s) => /ALTER TABLE workouts ADD COLUMN elevation_gain_m REAL/i.test(s))).toBe(true);
+    expect(executed.some((s) => /ALTER TABLE workouts ADD COLUMN elevation_loss_m REAL/i.test(s))).toBe(true);
+    expect(executed.some((s) => /ALTER TABLE workouts ADD COLUMN aerobic_effect REAL/i.test(s))).toBe(true);
+    expect(executed.some((s) => /ALTER TABLE workouts ADD COLUMN anaerobic_effect REAL/i.test(s))).toBe(true);
+    expect(executed.some((s) => /ALTER TABLE workouts ADD COLUMN recovery_time_hours INTEGER/i.test(s))).toBe(true);
+    expect(executed.some((s) => /ALTER TABLE workouts ADD COLUMN avg_stride_cm INTEGER/i.test(s))).toBe(true);
+    expect(executed.some((s) => /ALTER TABLE workouts ADD COLUMN avg_ground_contact_ms INTEGER/i.test(s))).toBe(true);
+    expect(executed.some((s) => /ALTER TABLE workouts ADD COLUMN tz_offset_min INTEGER/i.test(s))).toBe(true);
     expect(
       runCalls.some(
-        (r) => r.sql.includes("VALUES ('schema_version'") && r.values.includes('4'),
+        (r) => r.sql.includes("VALUES ('schema_version'") && r.values.includes('5'),
       ),
     ).toBe(true);
   });

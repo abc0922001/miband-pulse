@@ -10,6 +10,7 @@ import {
   DEFAULT_USER_PROFILE,
   EMPTY_SYNC_STATUS,
   formatDateInTz,
+  formatDateWithTzOffset,
   HeartRateSample,
   normalizeUserProfilePatch,
   ParsedSyncBatch,
@@ -27,7 +28,7 @@ import {
 } from '@miband-pulse/core';
 
 const DB_NAME = 'miband_pulse';
-const TARGET_SCHEMA_VERSION = 4;
+const TARGET_SCHEMA_VERSION = 5;
 /** Keep 120d of dense HR/SpO2/Stress samples so 60D Trends + 60d rolling baselines have full server parity. */
 const SAMPLE_RETENTION_DAYS = 120;
 /** Keep 365d of lightweight daily/summary tables (sleep, RHR, workouts, hourly steps/calories). */
@@ -165,26 +166,59 @@ export class CapacitorSqliteHealthStore implements MobileHealthStore {
 
     if (!Number.isFinite(currentVer) || currentVer < TARGET_SCHEMA_VERSION) {
       await conn.execute(STANDALONE_SQLITE_SCHEMA_STATEMENTS.join('\n'));
-      // On upgrades from v1–v3, add nullable deep-sleep columns to existing sleep_sessions table.
-      // MUST inspect columns via `conn.query('PRAGMA table_info(...)')` (never `conn.execute()` on Android).
-      if (Number.isFinite(currentVer) && currentVer > 0 && currentVer < 4) {
-        const infoRes = await conn.query('PRAGMA table_info(sleep_sessions);', []);
-        const existingCols = new Set(
-          ((infoRes.values ?? []) as Array<{ name?: string }>)
-            .map((r) => r.name)
-            .filter((n): n is string => typeof n === 'string'),
-        );
-        const sleepAdditions: Array<[string, string]> = [
-          ['in_bed_start_ts', 'INTEGER'],
-          ['in_bed_end_ts', 'INTEGER'],
-          ['breath_rate', 'REAL'],
-          ['breath_quality', 'INTEGER'],
-        ];
-        const alterStmts = sleepAdditions
-          .filter(([col]) => !existingCols.has(col))
-          .map(([col, type]) => `ALTER TABLE sleep_sessions ADD COLUMN ${col} ${type};`);
-        if (alterStmts.length > 0) {
-          await conn.execute(alterStmts.join('\n'));
+      // On upgrades (or unversioned pre-existing DBs), add nullable v4/v5 columns to existing
+      // sleep_sessions & workouts tables. MUST inspect columns via `conn.query('PRAGMA table_info(...)')`
+      // (never `conn.execute()` on Android), wrapped defensively so PRAGMA quirks never block boot.
+      if (!Number.isFinite(currentVer) || currentVer < TARGET_SCHEMA_VERSION) {
+        try {
+          const sleepInfoRes = await conn.query('PRAGMA table_info(sleep_sessions);', []);
+          const existingSleepCols = new Set(
+            ((sleepInfoRes.values ?? []) as Array<{ name?: string }>)
+              .map((r) => r.name)
+              .filter((n): n is string => typeof n === 'string'),
+          );
+          const sleepAdditions: Array<[string, string]> = [
+            ['in_bed_start_ts', 'INTEGER'],
+            ['in_bed_end_ts', 'INTEGER'],
+            ['breath_rate', 'REAL'],
+            ['breath_quality', 'INTEGER'],
+            ['tz_offset_min', 'INTEGER'],
+          ];
+
+          const workoutInfoRes = await conn.query('PRAGMA table_info(workouts);', []);
+          const existingWorkoutCols = new Set(
+            ((workoutInfoRes.values ?? []) as Array<{ name?: string }>)
+              .map((r) => r.name)
+              .filter((n): n is string => typeof n === 'string'),
+          );
+          const workoutAdditions: Array<[string, string]> = [
+            ['elevation_gain_m', 'REAL'],
+            ['elevation_loss_m', 'REAL'],
+            ['aerobic_effect', 'REAL'],
+            ['anaerobic_effect', 'REAL'],
+            ['recovery_time_hours', 'INTEGER'],
+            ['avg_stride_cm', 'INTEGER'],
+            ['avg_ground_contact_ms', 'INTEGER'],
+            ['tz_offset_min', 'INTEGER'],
+          ];
+
+          const alterStmts = [
+            ...(existingSleepCols.size > 0
+              ? sleepAdditions
+                  .filter(([col]) => !existingSleepCols.has(col))
+                  .map(([col, type]) => `ALTER TABLE sleep_sessions ADD COLUMN ${col} ${type};`)
+              : []),
+            ...(existingWorkoutCols.size > 0
+              ? workoutAdditions
+                  .filter(([col]) => !existingWorkoutCols.has(col))
+                  .map(([col, type]) => `ALTER TABLE workouts ADD COLUMN ${col} ${type};`)
+              : []),
+          ];
+          if (alterStmts.length > 0) {
+            await conn.execute(alterStmts.join('\n'));
+          }
+        } catch {
+          // Fresh DBs already include all columns from CREATE TABLE IF NOT EXISTS above
         }
       }
       await conn.execute(
@@ -319,7 +353,7 @@ export class CapacitorSqliteHealthStore implements MobileHealthStore {
         4,
         batch.heartRate.map((s) => [
           s.timestamp,
-          formatDateInTz(s.timestamp, timeZone),
+          formatDateWithTzOffset(s.timestamp, s.tzOffsetMin, timeZone),
           s.bpm,
           s.source ?? 'heart_rate',
         ]),
@@ -334,10 +368,12 @@ export class CapacitorSqliteHealthStore implements MobileHealthStore {
         `INSERT INTO sleep_sessions (
            start_ts, end_ts, date, duration_min, deep_min, light_min, rem_min, awake_min,
            efficiency, stages_json, avg_hrv, min_hrv, max_hrv, hrv_ts, avg_hr,
-           in_bed_start_ts, in_bed_end_ts, breath_rate, breath_quality
+           in_bed_start_ts, in_bed_end_ts, breath_rate, breath_quality, tz_offset_min
          ) VALUES`,
         `ON CONFLICT(start_ts) DO UPDATE SET
-           end_ts = excluded.end_ts, date = excluded.date, duration_min = excluded.duration_min,
+           end_ts = excluded.end_ts,
+           date = CASE WHEN excluded.tz_offset_min IS NOT NULL OR sleep_sessions.tz_offset_min IS NULL THEN excluded.date ELSE sleep_sessions.date END,
+           duration_min = excluded.duration_min,
            deep_min = CASE WHEN (excluded.deep_min + excluded.light_min + excluded.rem_min) > 0 THEN excluded.deep_min ELSE sleep_sessions.deep_min END,
            light_min = CASE WHEN (excluded.deep_min + excluded.light_min + excluded.rem_min) > 0 THEN excluded.light_min ELSE sleep_sessions.light_min END,
            rem_min = CASE WHEN (excluded.deep_min + excluded.light_min + excluded.rem_min) > 0 THEN excluded.rem_min ELSE sleep_sessions.rem_min END,
@@ -352,12 +388,13 @@ export class CapacitorSqliteHealthStore implements MobileHealthStore {
            in_bed_start_ts = COALESCE(excluded.in_bed_start_ts, sleep_sessions.in_bed_start_ts),
            in_bed_end_ts = COALESCE(excluded.in_bed_end_ts, sleep_sessions.in_bed_end_ts),
            breath_rate = COALESCE(excluded.breath_rate, sleep_sessions.breath_rate),
-           breath_quality = COALESCE(excluded.breath_quality, sleep_sessions.breath_quality)`,
-        19,
+           breath_quality = COALESCE(excluded.breath_quality, sleep_sessions.breath_quality),
+           tz_offset_min = COALESCE(excluded.tz_offset_min, sleep_sessions.tz_offset_min)`,
+        20,
         batch.sleep.map((s) => [
           s.startTime,
           s.endTime,
-          formatDateInTz(s.endTime, timeZone),
+          formatDateWithTzOffset(s.endTime, s.tzOffsetMin, timeZone),
           s.durationMin,
           s.deepMin,
           s.lightMin,
@@ -374,13 +411,18 @@ export class CapacitorSqliteHealthStore implements MobileHealthStore {
           s.inBedEndTs ?? null,
           s.breathRate ?? null,
           s.breathQuality ?? null,
+          s.tzOffsetMin ?? null,
         ]),
       ),
       ...buildMultiRowUpsertStatements(
         'INSERT INTO spo2_samples (ts, date, value) VALUES',
         'ON CONFLICT(ts) DO UPDATE SET date = excluded.date, value = excluded.value',
         3,
-        batch.spo2.map((s) => [s.timestamp, formatDateInTz(s.timestamp, timeZone), s.value]),
+        batch.spo2.map((s) => [
+          s.timestamp,
+          formatDateWithTzOffset(s.timestamp, s.tzOffsetMin, timeZone),
+          s.value,
+        ]),
       ),
       ...buildMultiRowUpsertStatements(
         'INSERT INTO stress_samples (ts, date, value, source) VALUES',
@@ -388,7 +430,7 @@ export class CapacitorSqliteHealthStore implements MobileHealthStore {
         4,
         (batch.stress ?? []).map((s) => [
           s.timestamp,
-          formatDateInTz(s.timestamp, timeZone),
+          formatDateWithTzOffset(s.timestamp, s.tzOffsetMin, timeZone),
           s.value,
           s.source ?? 'stress',
         ]),
@@ -397,32 +439,52 @@ export class CapacitorSqliteHealthStore implements MobileHealthStore {
         'INSERT INTO steps_hourly (ts, date, steps) VALUES',
         'ON CONFLICT(ts) DO UPDATE SET date = excluded.date, steps = CASE WHEN excluded.steps > 0 THEN excluded.steps ELSE steps_hourly.steps END',
         3,
-        batch.steps.map((r) => [r.timestamp, formatDateInTz(r.timestamp, timeZone), r.steps]),
+        batch.steps.map((r) => [
+          r.timestamp,
+          formatDateWithTzOffset(r.timestamp, r.tzOffsetMin, timeZone),
+          r.steps,
+        ]),
       ),
       ...buildMultiRowUpsertStatements(
         'INSERT INTO calories_hourly (ts, date, calories) VALUES',
         'ON CONFLICT(ts) DO UPDATE SET date = excluded.date, calories = CASE WHEN excluded.calories > 0 THEN excluded.calories ELSE calories_hourly.calories END',
         3,
-        batch.calories.map((r) => [r.timestamp, formatDateInTz(r.timestamp, timeZone), r.calories]),
+        batch.calories.map((r) => [
+          r.timestamp,
+          formatDateWithTzOffset(r.timestamp, r.tzOffsetMin, timeZone),
+          r.calories,
+        ]),
       ),
       ...buildMultiRowUpsertStatements(
         `INSERT INTO workouts (
            start_ts, end_ts, date, sport_key, category, sport_type,
            duration_sec, distance_m, calories, avg_hr, max_hr, min_hr,
-           avg_pace, max_speed, steps, avg_cadence, zones_json
+           avg_pace, max_speed, steps, avg_cadence, zones_json,
+           elevation_gain_m, elevation_loss_m, aerobic_effect, anaerobic_effect,
+           recovery_time_hours, avg_stride_cm, avg_ground_contact_ms, tz_offset_min
          ) VALUES`,
         `ON CONFLICT(start_ts, sport_key) DO UPDATE SET
-           end_ts = excluded.end_ts, date = excluded.date, category = excluded.category,
+           end_ts = excluded.end_ts,
+           date = CASE WHEN excluded.tz_offset_min IS NOT NULL OR workouts.tz_offset_min IS NULL THEN excluded.date ELSE workouts.date END,
+           category = excluded.category,
            sport_type = excluded.sport_type, duration_sec = excluded.duration_sec,
            distance_m = excluded.distance_m, calories = excluded.calories, avg_hr = excluded.avg_hr,
            max_hr = excluded.max_hr, min_hr = excluded.min_hr, avg_pace = excluded.avg_pace,
            max_speed = excluded.max_speed, steps = excluded.steps, avg_cadence = excluded.avg_cadence,
-           zones_json = excluded.zones_json`,
-        17,
+           zones_json = excluded.zones_json,
+           elevation_gain_m = COALESCE(excluded.elevation_gain_m, workouts.elevation_gain_m),
+           elevation_loss_m = COALESCE(excluded.elevation_loss_m, workouts.elevation_loss_m),
+           aerobic_effect = COALESCE(excluded.aerobic_effect, workouts.aerobic_effect),
+           anaerobic_effect = COALESCE(excluded.anaerobic_effect, workouts.anaerobic_effect),
+           recovery_time_hours = COALESCE(excluded.recovery_time_hours, workouts.recovery_time_hours),
+           avg_stride_cm = COALESCE(excluded.avg_stride_cm, workouts.avg_stride_cm),
+           avg_ground_contact_ms = COALESCE(excluded.avg_ground_contact_ms, workouts.avg_ground_contact_ms),
+           tz_offset_min = COALESCE(excluded.tz_offset_min, workouts.tz_offset_min)`,
+        25,
         batch.workouts.map((w) => [
           w.startTime,
           w.endTime,
-          formatDateInTz(w.startTime, timeZone),
+          formatDateWithTzOffset(w.startTime, w.tzOffsetMin, timeZone),
           w.sportKey,
           w.category,
           w.sportType,
@@ -437,6 +499,14 @@ export class CapacitorSqliteHealthStore implements MobileHealthStore {
           w.steps,
           w.avgCadence,
           JSON.stringify(w.zonesSec),
+          w.elevationGainM ?? null,
+          w.elevationLossM ?? null,
+          w.aerobicEffect ?? null,
+          w.anaerobicEffect ?? null,
+          w.recoveryTimeHours ?? null,
+          w.avgStrideCm ?? null,
+          w.avgGroundContactMs ?? null,
+          w.tzOffsetMin ?? null,
         ]),
       ),
     ];
@@ -554,7 +624,7 @@ export class CapacitorSqliteHealthStore implements MobileHealthStore {
     const res = await db.query(
       `SELECT start_ts, end_ts, date, duration_min, deep_min, light_min, rem_min, awake_min,
               efficiency, stages_json, avg_hrv, min_hrv, max_hrv, hrv_ts, avg_hr,
-              in_bed_start_ts, in_bed_end_ts, breath_rate, breath_quality
+              in_bed_start_ts, in_bed_end_ts, breath_rate, breath_quality, tz_offset_min
        FROM sleep_sessions WHERE date >= ? AND date <= ? ORDER BY date ASC, start_ts ASC`,
       [startDate, endDate],
     );
@@ -578,6 +648,7 @@ export class CapacitorSqliteHealthStore implements MobileHealthStore {
       in_bed_end_ts: number | null;
       breath_rate: number | null;
       breath_quality: number | null;
+      tz_offset_min: number | null;
     }>).map((r) => ({
       startTime: r.start_ts,
       endTime: r.end_ts,
@@ -605,6 +676,7 @@ export class CapacitorSqliteHealthStore implements MobileHealthStore {
       inBedEndTs: r.in_bed_end_ts,
       breathRate: r.breath_rate,
       breathQuality: r.breath_quality,
+      tzOffsetMin: r.tz_offset_min,
     }));
   }
 
@@ -714,7 +786,9 @@ export class CapacitorSqliteHealthStore implements MobileHealthStore {
     const res = await db.query(
       `SELECT start_ts, end_ts, date, sport_key, category, sport_type,
               duration_sec, distance_m, calories, avg_hr, max_hr, min_hr,
-              avg_pace, max_speed, steps, avg_cadence, zones_json
+              avg_pace, max_speed, steps, avg_cadence, zones_json,
+              elevation_gain_m, elevation_loss_m, aerobic_effect, anaerobic_effect,
+              recovery_time_hours, avg_stride_cm, avg_ground_contact_ms, tz_offset_min
        FROM workouts WHERE date >= ? AND date <= ? ORDER BY date DESC, start_ts DESC`,
       [startDate, endDate],
     );
@@ -736,6 +810,14 @@ export class CapacitorSqliteHealthStore implements MobileHealthStore {
       steps: number | null;
       avg_cadence: number | null;
       zones_json: string;
+      elevation_gain_m: number | null;
+      elevation_loss_m: number | null;
+      aerobic_effect: number | null;
+      anaerobic_effect: number | null;
+      recovery_time_hours: number | null;
+      avg_stride_cm: number | null;
+      avg_ground_contact_ms: number | null;
+      tz_offset_min: number | null;
     }>).map((r) => ({
       startTime: r.start_ts,
       endTime: r.end_ts,
@@ -767,6 +849,14 @@ export class CapacitorSqliteHealthStore implements MobileHealthStore {
           return { warmup: 0, fatBurn: 0, aerobic: 0, anaerobic: 0, extreme: 0 };
         }
       })(),
+      elevationGainM: r.elevation_gain_m,
+      elevationLossM: r.elevation_loss_m,
+      aerobicEffect: r.aerobic_effect,
+      anaerobicEffect: r.anaerobic_effect,
+      recoveryTimeHours: r.recovery_time_hours,
+      avgStrideCm: r.avg_stride_cm,
+      avgGroundContactMs: r.avg_ground_contact_ms,
+      tzOffsetMin: r.tz_offset_min,
     }));
   }
 }
@@ -842,7 +932,7 @@ export class InMemoryHealthStore implements MobileHealthStore {
     }
     for (const s of batch.heartRate) {
       this.hr.set(s.timestamp, {
-        date: formatDateInTz(s.timestamp, timeZone),
+        date: formatDateWithTzOffset(s.timestamp, s.tzOffsetMin, timeZone),
         sample: { ...s },
       });
     }
@@ -852,10 +942,11 @@ export class InMemoryHealthStore implements MobileHealthStore {
     for (const s of batch.sleep) {
       const existing = this.sleep.get(s.startTime);
       const hasStages = s.deepMin + s.lightMin + s.remMin > 0;
+      const mergedTzOffsetMin = s.tzOffsetMin ?? existing?.tzOffsetMin ?? null;
       this.sleep.set(s.startTime, {
         startTime: s.startTime,
         endTime: s.endTime,
-        date: formatDateInTz(s.endTime, timeZone),
+        date: formatDateWithTzOffset(s.endTime, mergedTzOffsetMin, timeZone),
         durationMin: s.durationMin > 0 ? s.durationMin : (existing?.durationMin ?? 0),
         deepMin: hasStages ? s.deepMin : (existing?.deepMin ?? 0),
         lightMin: hasStages ? s.lightMin : (existing?.lightMin ?? 0),
@@ -872,38 +963,50 @@ export class InMemoryHealthStore implements MobileHealthStore {
         inBedEndTs: s.inBedEndTs ?? existing?.inBedEndTs ?? null,
         breathRate: s.breathRate ?? existing?.breathRate ?? null,
         breathQuality: s.breathQuality ?? existing?.breathQuality ?? null,
+        tzOffsetMin: mergedTzOffsetMin,
       });
     }
     for (const s of batch.spo2) {
       this.spo2.set(s.timestamp, {
-        date: formatDateInTz(s.timestamp, timeZone),
+        date: formatDateWithTzOffset(s.timestamp, s.tzOffsetMin, timeZone),
         value: s.value,
       });
     }
     for (const s of batch.stress ?? []) {
       this.stress.set(s.timestamp, {
-        date: formatDateInTz(s.timestamp, timeZone),
+        date: formatDateWithTzOffset(s.timestamp, s.tzOffsetMin, timeZone),
         sample: { ...s },
       });
     }
     for (const r of batch.steps) {
       const prev = this.steps.get(r.timestamp)?.steps ?? 0;
       this.steps.set(r.timestamp, {
-        date: formatDateInTz(r.timestamp, timeZone),
+        date: formatDateWithTzOffset(r.timestamp, r.tzOffsetMin, timeZone),
         steps: r.steps > 0 ? r.steps : prev,
       });
     }
     for (const r of batch.calories) {
       const prev = this.calories.get(r.timestamp)?.calories ?? 0;
       this.calories.set(r.timestamp, {
-        date: formatDateInTz(r.timestamp, timeZone),
+        date: formatDateWithTzOffset(r.timestamp, r.tzOffsetMin, timeZone),
         calories: r.calories > 0 ? r.calories : prev,
       });
     }
     for (const w of batch.workouts) {
-      this.workouts.set(`${w.startTime}:${w.sportKey}`, {
+      const key = `${w.startTime}:${w.sportKey}`;
+      const existing = this.workouts.get(key);
+      const mergedTzOffsetMin = w.tzOffsetMin ?? existing?.tzOffsetMin ?? null;
+      this.workouts.set(key, {
         ...w,
-        date: formatDateInTz(w.startTime, timeZone),
+        date: formatDateWithTzOffset(w.startTime, mergedTzOffsetMin, timeZone),
+        elevationGainM: w.elevationGainM ?? existing?.elevationGainM ?? null,
+        elevationLossM: w.elevationLossM ?? existing?.elevationLossM ?? null,
+        aerobicEffect: w.aerobicEffect ?? existing?.aerobicEffect ?? null,
+        anaerobicEffect: w.anaerobicEffect ?? existing?.anaerobicEffect ?? null,
+        recoveryTimeHours: w.recoveryTimeHours ?? existing?.recoveryTimeHours ?? null,
+        avgStrideCm: w.avgStrideCm ?? existing?.avgStrideCm ?? null,
+        avgGroundContactMs: w.avgGroundContactMs ?? existing?.avgGroundContactMs ?? null,
+        tzOffsetMin: mergedTzOffsetMin,
       });
     }
 

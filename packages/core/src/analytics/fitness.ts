@@ -18,6 +18,12 @@ export interface WorkoutVo2Estimate {
   method: 'running_calibrated' | 'walking_calibrated';
 }
 
+export interface WorkoutVo2Evaluation {
+  estimate: WorkoutVo2Estimate | null;
+  /** True only when a flat-eligible run/walk meets all pace/HR/duration guards but is excluded by hills/grade. */
+  excludedByElevation: boolean;
+}
+
 export interface WorkoutVo2Context {
   actualAge: number;
   sex: 'male' | 'female' | 'other';
@@ -36,6 +42,8 @@ export interface CardioFitnessResult {
   method: CardioFitnessMethod;
   /** Number of qualifying outdoor sessions (runs or brisk walks) used for calibration. */
   calibratedRunsCount: number;
+  /** Number of otherwise-qualifying runs/walks excluded from VO2 calibration due to hilly/steep terrain. */
+  excludedHillyWorkoutsCount?: number;
   maxHrUsed: number;
   restingHrUsed: number | null;
   normRange: Vo2NormRange;
@@ -54,6 +62,61 @@ function median(values: number[]): number {
   const mid = Math.floor(sorted.length / 2);
   if (sorted.length % 2 === 1) return sorted[mid];
   return (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+/**
+ * Sanitizes reported cumulative elevation gain/loss (meters) against sensor glitches:
+ * ignores null/negative values, values > 10000 m, and physically impossible spikes where
+ * elevation change exceeds horizontal workout distance (> 100% average slope over >= 1.5 km).
+ */
+function sanitizeElevationM(val: number | null | undefined, distanceM: number): number | null {
+  if (val == null || !Number.isFinite(val) || val < 0 || val > 10000) return null;
+  if (val > distanceM) return null;
+  return val;
+}
+
+/**
+ * Determines whether a workout's terrain is too hilly/steep for flat-ground ACSM running or
+ * Rockport walking VO2 max calibration.
+ *
+ * Safeguards against both misjudgment and regressions:
+ *  - Legacy / missing elevation (`gain == null && loss == null`) always returns `false`.
+ *  - GPS altitude spikes (`> distanceM`) are ignored rather than disqualifying flat runs.
+ *  - Guard 1 (Cumulative climb/descent): tolerant of 10–25 m/km GPS/bridge noise on flat city
+ *    runs, excluding loops/hills with `> 30 m/km & >= 50 m` (running) or `> 25 m/km & >= 40 m` (walking).
+ *  - Guard 2 (One-way net grade): when both plausible gain and loss exist, excludes sustained
+ *    one-way climbs AND steep downhills (`|gain - loss| / distance > 2.0%` & `>= 50 m` running / `>= 40 m` walking)
+ *    that would otherwise underestimate (uphill) or falsely inflate (downhill) VO2 max.
+ */
+export function isHillyForVo2(
+  w: Pick<WorkoutRecord, 'distanceM' | 'elevationGainM' | 'elevationLossM'>,
+  mode: 'running' | 'walking',
+): boolean {
+  if (w.distanceM == null || !Number.isFinite(w.distanceM) || w.distanceM <= 0) return false;
+  const gain = sanitizeElevationM(w.elevationGainM, w.distanceM);
+  const loss = sanitizeElevationM(w.elevationLossM, w.distanceM);
+  if (gain == null && loss == null) return false;
+
+  const distKm = w.distanceM / 1000;
+  const maxPerKm = mode === 'running' ? 30 : 25;
+  const minAbsM = mode === 'running' ? 50 : 40;
+
+  if (gain != null && gain >= minAbsM && gain / distKm > maxPerKm) {
+    return true;
+  }
+  if (loss != null && loss >= minAbsM && loss / distKm > maxPerKm) {
+    return true;
+  }
+
+  if (gain != null && loss != null) {
+    const netDeltaM = Math.abs(gain - loss);
+    const netGradePct = (netDeltaM / w.distanceM) * 100;
+    if (netDeltaM >= minAbsM && netGradePct > 2.0) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 /**
@@ -77,18 +140,14 @@ function hasSufficientActiveZoneCoverage(w: WorkoutRecord, minRatio: number): bo
 }
 
 /**
- * Estimates single-session VO2 max (mL/kg/min) for a qualifying flat outdoor workout:
- *   - Flat outdoor running (>= 15 min, >= 1.5 km, 90–350 m/min ≈ 5.4–21 km/h, 55–98% HRR,
- *     cadence >= 115 spm when reported): ACSM running equation `3.5 + (0.2 * speed) / %HRR`.
- *   - Flat outdoor brisk walking (>= 15 min, >= 1.6 km / 1 mile, 83–125 m/min ≈ 5.0–7.5 km/h,
- *     30–85% HRR): Kline et al. (1987) Rockport 1-Mile Walk Test equation.
- *
- * Returns null if the workout does not qualify or fails forgotten-timer / sanity guards.
+ * Detailed single-session VO2 max evaluation returning both the calibrated estimate and
+ * whether an otherwise-qualifying run/walk was excluded specifically by elevation/hills.
  */
-export function estimateWorkoutVo2Max(
+export function evaluateWorkoutVo2Detailed(
   w: WorkoutRecord,
   ctx: WorkoutVo2Context,
-): WorkoutVo2Estimate | null {
+): WorkoutVo2Evaluation {
+  const none: WorkoutVo2Evaluation = { estimate: null, excludedByElevation: false };
   if (
     w.avgHr == null ||
     !Number.isFinite(w.avgHr) ||
@@ -98,7 +157,7 @@ export function estimateWorkoutVo2Max(
     !Number.isFinite(w.distanceM) ||
     w.distanceM <= 0
   ) {
-    return null;
+    return none;
   }
 
   if (
@@ -106,14 +165,14 @@ export function estimateWorkoutVo2Max(
     ctx.restingHrUsed < 30 ||
     ctx.restingHrUsed >= ctx.maxHrUsed - 20
   ) {
-    return null;
+    return none;
   }
 
   const speedMPerMin = w.distanceM / (w.durationSec / 60);
-  if (!Number.isFinite(speedMPerMin)) return null;
+  if (!Number.isFinite(speedMPerMin)) return none;
 
   const pctHrr = (w.avgHr - ctx.restingHrUsed) / (ctx.maxHrUsed - ctx.restingHrUsed);
-  if (!Number.isFinite(pctHrr)) return null;
+  if (!Number.isFinite(pctHrr)) return none;
 
   const sportText = `${w.category} ${w.sportKey}`.toLowerCase();
 
@@ -122,23 +181,29 @@ export function estimateWorkoutVo2Max(
     sportText.includes('running') &&
     !/(trail|indoor|treadmill|mountain|cross_country|hike|walk)/.test(sportText);
   if (isFlatOutdoorRun) {
-    if (!hasSufficientActiveZoneCoverage(w, 0.65)) return null;
-    if (w.durationSec < 900 || w.distanceM < 1500) return null;
-    if (!(speedMPerMin >= 90 && speedMPerMin <= 350)) return null;
+    if (!hasSufficientActiveZoneCoverage(w, 0.65)) return none;
+    if (w.durationSec < 900 || w.distanceM < 1500) return none;
+    if (!(speedMPerMin >= 90 && speedMPerMin <= 350)) return none;
     if (
       w.avgCadence != null &&
       Number.isFinite(w.avgCadence) &&
       w.avgCadence > 0 &&
       w.avgCadence < 115
     ) {
-      return null;
+      return none;
     }
-    if (!(pctHrr >= 0.55 && pctHrr <= 0.98)) return null;
+    if (!(pctHrr >= 0.55 && pctHrr <= 0.98)) return none;
+    if (isHillyForVo2(w, 'running')) {
+      return { estimate: null, excludedByElevation: true };
+    }
 
     const vo2AtPace = 0.2 * speedMPerMin + 3.5;
     const vo2Run = clamp(3.5 + (vo2AtPace - 3.5) / pctHrr, 20, 78);
-    if (!Number.isFinite(vo2Run)) return null;
-    return { vo2Max: round1(vo2Run), method: 'running_calibrated' };
+    if (!Number.isFinite(vo2Run)) return none;
+    return {
+      estimate: { vo2Max: round1(vo2Run), method: 'running_calibrated' },
+      excludedByElevation: false,
+    };
   }
 
   // Mode 2: Flat outdoor brisk walking (Kline et al. 1987 Rockport 1-Mile Walk Test)
@@ -146,10 +211,10 @@ export function estimateWorkoutVo2Max(
     sportText.includes('walk') &&
     !/(indoor|treadmill|trail|mountain|hike)/.test(sportText);
   if (isFlatOutdoorWalk) {
-    if (!hasSufficientActiveZoneCoverage(w, 0.35)) return null;
-    if (w.durationSec < 900 || w.distanceM < 1600) return null;
-    if (!(speedMPerMin >= 83 && speedMPerMin <= 125)) return null;
-    if (!(pctHrr >= 0.3 && pctHrr <= 0.85)) return null;
+    if (!hasSufficientActiveZoneCoverage(w, 0.35)) return none;
+    if (w.durationSec < 900 || w.distanceM < 1600) return none;
+    if (!(speedMPerMin >= 83 && speedMPerMin <= 125)) return none;
+    if (!(pctHrr >= 0.3 && pctHrr <= 0.85)) return none;
     // Kline et al. (1987) is an adult equation requiring actual body weight (avoid fabricating weight).
     if (
       ctx.actualAge < 18 ||
@@ -158,7 +223,10 @@ export function estimateWorkoutVo2Max(
       ctx.weightKg < 30 ||
       ctx.weightKg > 250
     ) {
-      return null;
+      return none;
+    }
+    if (isHillyForVo2(w, 'walking')) {
+      return { estimate: null, excludedByElevation: true };
     }
 
     const weightLb = ctx.weightKg * 2.20462262;
@@ -171,11 +239,30 @@ export function estimateWorkoutVo2Max(
       6.315 * sexCoef -
       3.2649 * mileTimeMin -
       0.1565 * w.avgHr;
-    if (!Number.isFinite(vo2Walk)) return null;
-    return { vo2Max: round1(clamp(vo2Walk, 20, 62)), method: 'walking_calibrated' };
+    if (!Number.isFinite(vo2Walk)) return none;
+    return {
+      estimate: { vo2Max: round1(clamp(vo2Walk, 20, 62)), method: 'walking_calibrated' },
+      excludedByElevation: false,
+    };
   }
 
-  return null;
+  return none;
+}
+
+/**
+ * Estimates single-session VO2 max (mL/kg/min) for a qualifying flat outdoor workout:
+ *   - Flat outdoor running (>= 15 min, >= 1.5 km, 90–350 m/min ≈ 5.4–21 km/h, 55–98% HRR,
+ *     cadence >= 115 spm when reported, flat terrain): ACSM running equation `3.5 + (0.2 * speed) / %HRR`.
+ *   - Flat outdoor brisk walking (>= 15 min, >= 1.6 km / 1 mile, 83–125 m/min ≈ 5.0–7.5 km/h,
+ *     30–85% HRR, flat terrain): Kline et al. (1987) Rockport 1-Mile Walk Test equation.
+ *
+ * Returns null if the workout does not qualify or fails forgotten-timer / elevation / sanity guards.
+ */
+export function estimateWorkoutVo2Max(
+  w: WorkoutRecord,
+  ctx: WorkoutVo2Context,
+): WorkoutVo2Estimate | null {
+  return evaluateWorkoutVo2Detailed(w, ctx).estimate;
 }
 
 /**
@@ -227,6 +314,7 @@ export function calculateCardioFitness(input: {
       ageDelta: null,
       method: 'insufficient',
       calibratedRunsCount: 0,
+      excludedHillyWorkoutsCount: 0,
       maxHrUsed,
       restingHrUsed: null,
       normRange,
@@ -243,17 +331,22 @@ export function calculateCardioFitness(input: {
   };
 
   // Evaluate newest-first over deduplicated workouts, collecting up to 5 qualifying runs
-  // and up to 5 qualifying brisk walks.
+  // and up to 5 qualifying brisk walks, while counting elevation-excluded sessions across the window.
   const sortedWorkouts = dedupeStoredWorkouts(input.workouts);
   const validRunVo2s: number[] = [];
   const validWalkVo2s: number[] = [];
+  let excludedHillyWorkoutsCount = 0;
 
   for (const w of sortedWorkouts) {
-    if (validRunVo2s.length >= 5) break;
-    const est = estimateWorkoutVo2Max(w, ctx);
+    const evalResult = evaluateWorkoutVo2Detailed(w, ctx);
+    if (evalResult.excludedByElevation) {
+      excludedHillyWorkoutsCount += 1;
+      continue;
+    }
+    const est = evalResult.estimate;
     if (!est) continue;
     if (est.method === 'running_calibrated') {
-      validRunVo2s.push(est.vo2Max);
+      if (validRunVo2s.length < 5) validRunVo2s.push(est.vo2Max);
     } else if (validWalkVo2s.length < 5) {
       validWalkVo2s.push(est.vo2Max);
     }
@@ -279,6 +372,7 @@ export function calculateCardioFitness(input: {
       ageDelta: null,
       method: 'insufficient',
       calibratedRunsCount: 0,
+      excludedHillyWorkoutsCount,
       maxHrUsed,
       restingHrUsed,
       normRange,
@@ -308,6 +402,7 @@ export function calculateCardioFitness(input: {
     ageDelta,
     method,
     calibratedRunsCount,
+    excludedHillyWorkoutsCount,
     maxHrUsed,
     restingHrUsed,
     normRange,

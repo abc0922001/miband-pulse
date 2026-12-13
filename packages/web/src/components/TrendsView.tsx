@@ -275,6 +275,14 @@ export function TrendsView({ lang, trends, days, loading = false, onChangeDays }
                       mL/kg/min
                     </p>
                   )}
+                  {(fitness.excludedHillyWorkoutsCount ?? 0) > 0 && (
+                    <p className="pt-0.5 text-[11px] leading-relaxed text-amber-700 dark:text-amber-300">
+                      {t.cardioFitnessHillyExcludedHint.replace(
+                        '{n}',
+                        String(fitness.excludedHillyWorkoutsCount),
+                      )}
+                    </p>
+                  )}
                 </div>
               </div>
             ) : (
@@ -405,6 +413,15 @@ export function TrendsView({ lang, trends, days, loading = false, onChangeDays }
                       </div>
                     );
                   })()}
+
+                {(fitness.excludedHillyWorkoutsCount ?? 0) > 0 && (
+                  <p className="mt-2.5 text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+                    {t.cardioFitnessHillyExcludedHint.replace(
+                      '{n}',
+                      String(fitness.excludedHillyWorkoutsCount),
+                    )}
+                  </p>
+                )}
               </>
             )}
           </div>

@@ -8,12 +8,13 @@ import {
   Footprints,
   Heart,
   Moon,
+  Plane,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
   Wind,
 } from 'lucide-react';
-import { getDemoHealthAlertDate, IS_DEMO_MODE } from '../lib/demoMode';
+import { getDemoHealthAlertDate, getDemoTravelDate, IS_DEMO_MODE } from '../lib/demoMode';
 import { copy, formatMinutes, Lang } from '../lib/i18n';
 import {
   DailyOverview,
@@ -34,6 +35,16 @@ function shiftIsoDate(isoDate: string, delta: number): string {
   if (!y || !m || !d) return '';
   const dt = new Date(Date.UTC(y, m - 1, d + delta));
   return dt.toISOString().slice(0, 10);
+}
+
+function formatUtcOffsetShort(offsetMin: number): string {
+  const rounded = Math.round(offsetMin);
+  if (rounded === 0) return 'UTC+0';
+  const sign = rounded > 0 ? '+' : '-';
+  const abs = Math.abs(rounded);
+  const h = Math.floor(abs / 60);
+  const m = abs % 60;
+  return m === 0 ? `UTC${sign}${h}` : `UTC${sign}${h}:${String(m).padStart(2, '0')}`;
 }
 
 interface TodayViewProps {
@@ -483,6 +494,51 @@ export function TodayView({
         </div>
       </div>
 
+      {/* Conditional Cross-Timezone Travel Protection Banner */}
+      {data?.travelStatus?.active &&
+        data.travelStatus.originOffsetMin != null &&
+        data.travelStatus.currentOffsetMin != null &&
+        data.travelStatus.circadianShiftHours != null &&
+        data.travelStatus.direction != null &&
+        data.travelStatus.daysSinceArrival != null &&
+        data.travelStatus.estimatedAdaptationDays != null && (
+          <div className="rounded-2xl border border-sky-500/30 bg-sky-500/8 p-4 shadow-xs dark:border-sky-400/25 dark:bg-sky-500/10 dark:shadow-none md:p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="flex items-center gap-1.5 text-[13px] font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+                <Plane className="h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400" />
+                <span>{t.travelTitle}</span>
+                <InfoTip text={t.tipTravelProtection} align="left" />
+              </h3>
+              <div className="flex items-center gap-2">
+                <span className="shrink-0 whitespace-nowrap rounded-full bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-sky-700 dark:bg-sky-500/20 dark:text-sky-300">
+                  {`${formatUtcOffsetShort(data.travelStatus.originOffsetMin)} → ${formatUtcOffsetShort(data.travelStatus.currentOffsetMin)}`}
+                </span>
+                {IS_DEMO_MODE && !isToday && (
+                  <button
+                    type="button"
+                    onClick={onGoToday}
+                    className="shrink-0 whitespace-nowrap rounded-full border border-zinc-300/80 bg-white/80 px-2.5 py-0.5 text-[10px] font-semibold text-zinc-700 transition hover:bg-white dark:border-white/15 dark:bg-zinc-900/70 dark:text-zinc-200 dark:hover:bg-zinc-900"
+                  >
+                    {t.backToToday}
+                  </button>
+                )}
+              </div>
+            </div>
+            <p className="mt-2 text-xs leading-relaxed text-zinc-700 dark:text-zinc-200">
+              {t.travelSummary
+                .replace(
+                  '{dir}',
+                  data.travelStatus.direction === 'eastward'
+                    ? t.travelDirectionEast
+                    : t.travelDirectionWest,
+                )
+                .replace('{shift}', String(Math.abs(data.travelStatus.circadianShiftHours)))
+                .replace('{day}', String(data.travelStatus.daysSinceArrival + 1))
+                .replace('{total}', String(data.travelStatus.estimatedAdaptationDays))}
+            </p>
+          </div>
+        )}
+
       {/* Conditional Health Monitor / Illness Radar */}
       {data?.healthMonitor &&
         (data.healthMonitor.status === 'alert' || data.healthMonitor.status === 'watch') &&
@@ -573,13 +629,16 @@ export function TodayView({
           );
         })()}
 
-      {/* Demo-only quick-jump bar so visitors can preview the Health Monitor alert state in 1 click */}
+      {/* Demo-only quick-jump bar so visitors can preview Health Monitor & Travel Protection in 1 click */}
       {IS_DEMO_MODE &&
         data?.healthMonitor &&
         data.healthMonitor.status === 'normal' &&
+        !data.travelStatus?.active &&
         (() => {
-          const demoAlertDate = getDemoHealthAlertDate(todayDate || data.date);
-          if (!demoAlertDate) return null;
+          const baseDate = todayDate || data.date;
+          const demoAlertDate = getDemoHealthAlertDate(baseDate);
+          const demoTravelDate = getDemoTravelDate(baseDate);
+          if (!demoAlertDate && !demoTravelDate) return null;
           return (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-zinc-200/90 bg-white/90 px-4 py-2.5 shadow-xs dark:border-white/8 dark:bg-zinc-900/60 dark:shadow-none md:px-5">
               <div className="flex min-w-0 items-center gap-1.5 text-xs">
@@ -592,15 +651,30 @@ export function TodayView({
                   · {t.demoHealthNormalHint}
                 </span>
               </div>
-              <button
-                type="button"
-                onClick={() => onSelectDate(demoAlertDate)}
-                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-rose-500/30 bg-rose-500/10 px-3 py-1 text-[11px] font-semibold text-rose-700 transition active:scale-95 hover:bg-rose-500/20 dark:border-rose-400/25 dark:bg-rose-500/15 dark:text-rose-300 dark:hover:bg-rose-500/25"
-              >
-                <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
-                <span>{t.demoHealthPreviewBtn}</span>
-                <ChevronRight className="h-3 w-3 shrink-0" />
-              </button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {demoAlertDate && (
+                  <button
+                    type="button"
+                    onClick={() => onSelectDate(demoAlertDate)}
+                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-[11px] font-semibold text-rose-700 transition active:scale-95 hover:bg-rose-500/20 dark:border-rose-400/25 dark:bg-rose-500/15 dark:text-rose-300 dark:hover:bg-rose-500/25"
+                  >
+                    <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+                    <span>{t.demoHealthPreviewBtn}</span>
+                    <ChevronRight className="h-3 w-3 shrink-0" />
+                  </button>
+                )}
+                {demoTravelDate && (
+                  <button
+                    type="button"
+                    onClick={() => onSelectDate(demoTravelDate)}
+                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-sky-500/30 bg-sky-500/10 px-2.5 py-1 text-[11px] font-semibold text-sky-700 transition active:scale-95 hover:bg-sky-500/20 dark:border-sky-400/25 dark:bg-sky-500/15 dark:text-sky-300 dark:hover:bg-sky-500/25"
+                  >
+                    <Plane className="h-3.5 w-3.5 shrink-0" />
+                    <span>{t.demoTravelPreviewBtn}</span>
+                    <ChevronRight className="h-3 w-3 shrink-0" />
+                  </button>
+                )}
+              </div>
             </div>
           );
         })()}
@@ -825,15 +899,28 @@ export function TodayView({
                 })()}
               </div>
             </div>
-            {data.recovery.spo2Penalty > 0 && (
-              <p className="mt-3 text-[11px] font-medium text-amber-600 dark:text-amber-400">
-                {t.spo2PenaltyNote
-                  .replace('{val}', String(data.spo2Avg ?? '—'))
-                  .replace('{pts}', String(data.recovery.spo2Penalty))}
-              </p>
-            )}
-            {data.recovery.score != null && data.recovery.notes.includes('no_hrv') && (
-              <p className="mt-3 text-[11px] text-zinc-500 dark:text-zinc-400">{t.noHrvNote}</p>
+            {(data.recovery.spo2Penalty > 0 ||
+              (data.recovery.score != null &&
+                (data.recovery.notes.includes('no_hrv') ||
+                  data.recovery.notes.includes('jet_lag_protected')))) && (
+              <div className="mt-3 space-y-1.5">
+                {data.recovery.spo2Penalty > 0 && (
+                  <p className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                    {t.spo2PenaltyNote
+                      .replace('{val}', String(data.spo2Avg ?? '—'))
+                      .replace('{pts}', String(data.recovery.spo2Penalty))}
+                  </p>
+                )}
+                {data.recovery.score != null && data.recovery.notes.includes('no_hrv') && (
+                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{t.noHrvNote}</p>
+                )}
+                {data.recovery.score != null &&
+                  data.recovery.notes.includes('jet_lag_protected') && (
+                    <p className="text-[11px] font-medium text-sky-700 dark:text-sky-400">
+                      {t.jetLagRecoveryNote}
+                    </p>
+                  )}
+              </div>
             )}
           </div>
 

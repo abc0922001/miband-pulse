@@ -121,6 +121,7 @@ export interface StoredSleepRow {
   inBedEndTs?: number | null;
   breathRate?: number | null;
   breathQuality?: number | null;
+  tzOffsetMin?: number | null;
 }
 
 export interface StoredWorkoutRow extends WorkoutRecord {

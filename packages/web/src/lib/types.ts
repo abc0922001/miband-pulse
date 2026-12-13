@@ -241,10 +241,33 @@ export interface WorkoutSummary {
   steps: number | null;
   avgCadence: number | null;
   zonesSec: WorkoutHrZonesSec;
+  elevationGainM?: number | null;
+  elevationLossM?: number | null;
+  aerobicEffect?: number | null;
+  anaerobicEffect?: number | null;
+  recoveryTimeHours?: number | null;
+  avgStrideCm?: number | null;
+  avgGroundContactMs?: number | null;
+  tzOffsetMin?: number | null;
   spo2Avg: number | null;
   spo2Min: number | null;
   spo2Max: number | null;
   vo2MaxEstimate?: number | null;
+  vo2ExcludedByElevation?: boolean;
+}
+
+export type TravelDirection = 'eastward' | 'westward';
+
+export interface TravelStatusResult {
+  active: boolean;
+  originOffsetMin: number | null;
+  currentOffsetMin: number | null;
+  circadianShiftHours: number | null;
+  direction: TravelDirection | null;
+  transitionDate: string | null;
+  daysSinceArrival: number | null;
+  estimatedAdaptationDays: number | null;
+  remainingAdaptationDays: number | null;
 }
 
 export type CardioFitnessRating = 'superior' | 'excellent' | 'good' | 'fair' | 'poor';
@@ -266,6 +289,7 @@ export interface CardioFitnessResult {
   ageDelta: number | null;
   method: CardioFitnessMethod;
   calibratedRunsCount: number;
+  excludedHillyWorkoutsCount?: number;
   maxHrUsed: number;
   restingHrUsed: number | null;
   normRange?: Vo2NormRange;
@@ -275,6 +299,7 @@ export interface DailyOverview {
   date: string;
   recovery: RecoveryResult;
   healthMonitor?: HealthMonitorResult;
+  travelStatus?: TravelStatusResult;
   strain: StrainResult;
   sleep: SleepAnalysisResult;
   stress?: StressAnalysisResult;

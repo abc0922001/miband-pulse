@@ -156,6 +156,7 @@ describe('i18n multi-language support (zh-TW, zh-CN, en)', () => {
       'healthMonitorTitle',
       'daytimeStressTitle',
       'stressTrendTitle',
+      'travelTitle',
     ];
 
     const compactLabelsAndBtns: CopyKey[] = [
@@ -182,6 +183,14 @@ describe('i18n multi-language support (zh-TW, zh-CN, en)', () => {
       'sleepRegularityLabel',
       'breathRateLabel',
       'avgStressLabel',
+      'elevationGainLabel',
+      'elevationLossLabel',
+      'aerobicEffectLabel',
+      'anaerobicEffectLabel',
+      'recoveryTimeLabel',
+      'cadenceLabel',
+      'strideLabel',
+      'gctLabel',
     ];
 
     // Paired header + badge/button rows that share a single horizontal line on 390px phones

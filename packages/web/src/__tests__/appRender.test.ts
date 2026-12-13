@@ -76,6 +76,21 @@ describe('App render smoke check', () => {
     const today = await demoApiRequest<DailyOverview>('/api/dashboard/today');
     const alertDay: DailyOverview = {
       ...today,
+      recovery: {
+        ...today.recovery,
+        notes: [...today.recovery.notes, 'jet_lag_protected'],
+      },
+      travelStatus: {
+        active: true,
+        originOffsetMin: 480,
+        currentOffsetMin: -480,
+        circadianShiftHours: 8,
+        direction: 'eastward',
+        transitionDate: today.date,
+        daysSinceArrival: 1,
+        estimatedAdaptationDays: 7,
+        remainingAdaptationDays: 6,
+      },
       healthMonitor: {
         status: 'alert',
         flaggedCount: 2,
@@ -107,12 +122,16 @@ describe('App render smoke check', () => {
           onGoSettings: () => {},
         }),
       );
+      expect(todayHtml).toContain(t.travelTitle);
+      expect(todayHtml).toContain('UTC+8 → UTC-8');
+      expect(todayHtml).toContain(t.jetLagRecoveryNote);
       expect(todayHtml).toContain(t.healthMonitorTitle);
       expect(todayHtml).toContain(t.healthStatusAlert);
       expect(todayHtml).toContain(t.sleepLatencyLabel);
       expect(todayHtml).toContain(t.sleepRegularityLabel);
       expect(todayHtml).toContain(t.breathRateLabel);
       expect(todayHtml).toContain(t.daytimeStressTitle);
+      expect(todayHtml).toContain(t.workoutDetailsExpand);
 
       const trendsHtml = renderToString(
         createElement(TrendsView, {
@@ -124,6 +143,8 @@ describe('App render smoke check', () => {
       );
       expect(trendsHtml).toContain(t.stressTrendTitle);
       expect(trendsHtml).toContain(t.stressHrvCalloutTitle);
+      expect(trendsHtml).toContain(t.cardioFitnessHillyExcludedHint.replace('{n}', '1'));
+      expect(trendsHtml).toContain(t.workoutDetailsExpand);
     }
   });
 });

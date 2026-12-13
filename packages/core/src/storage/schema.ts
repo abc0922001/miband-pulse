@@ -39,7 +39,8 @@ export const STANDALONE_SQLITE_SCHEMA_STATEMENTS: readonly string[] = [
     in_bed_start_ts INTEGER,
     in_bed_end_ts INTEGER,
     breath_rate REAL,
-    breath_quality INTEGER
+    breath_quality INTEGER,
+    tz_offset_min INTEGER
   );`,
   `CREATE INDEX IF NOT EXISTS idx_sleep_date_ts ON sleep_sessions(date, start_ts);`,
   `CREATE TABLE IF NOT EXISTS spo2_samples (
@@ -85,6 +86,14 @@ export const STANDALONE_SQLITE_SCHEMA_STATEMENTS: readonly string[] = [
     steps INTEGER,
     avg_cadence INTEGER,
     zones_json TEXT NOT NULL,
+    elevation_gain_m REAL,
+    elevation_loss_m REAL,
+    aerobic_effect REAL,
+    anaerobic_effect REAL,
+    recovery_time_hours INTEGER,
+    avg_stride_cm INTEGER,
+    avg_ground_contact_ms INTEGER,
+    tz_offset_min INTEGER,
     PRIMARY KEY (start_ts, sport_key)
   );`,
   `CREATE INDEX IF NOT EXISTS idx_workouts_date_ts ON workouts(date, start_ts);`,

@@ -7,7 +7,7 @@ import {
   DEFAULT_USER_ID,
   DEFAULT_USER_PROFILE,
   EMPTY_SYNC_STATUS,
-  formatDateInTz,
+  formatDateWithTzOffset,
   HeartRateSample,
   MiCredentials,
   normalizeUserProfilePatch,
@@ -162,6 +162,7 @@ export class PulseDatabase implements PulseDataReader {
         in_bed_end_ts INTEGER,
         breath_rate REAL,
         breath_quality INTEGER,
+        tz_offset_min INTEGER,
         PRIMARY KEY (user_id, start_ts),
         FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
       );
@@ -214,6 +215,14 @@ export class PulseDatabase implements PulseDataReader {
         steps INTEGER,
         avg_cadence INTEGER,
         zones_json TEXT NOT NULL,
+        elevation_gain_m REAL,
+        elevation_loss_m REAL,
+        aerobic_effect REAL,
+        anaerobic_effect REAL,
+        recovery_time_hours INTEGER,
+        avg_stride_cm INTEGER,
+        avg_ground_contact_ms INTEGER,
+        tz_offset_min INTEGER,
         PRIMARY KEY (user_id, start_ts, sport_key),
         FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
       );
@@ -240,7 +249,7 @@ export class PulseDatabase implements PulseDataReader {
       DROP INDEX IF EXISTS idx_workouts_user_date;
     `);
 
-    // Upgrade existing v2/v3 sleep_sessions tables with nullable deep-sleep columns
+    // Upgrade existing v2/v3/v4 sleep_sessions and workouts tables with nullable v4/v5 columns
     const sleepCols = new Set(
       (
         this.db.prepare('PRAGMA table_info(sleep_sessions)').all() as Array<{ name: string }>
@@ -251,6 +260,7 @@ export class PulseDatabase implements PulseDataReader {
       ['in_bed_end_ts', 'INTEGER'],
       ['breath_rate', 'REAL'],
       ['breath_quality', 'INTEGER'],
+      ['tz_offset_min', 'INTEGER'],
     ];
     for (const [col, type] of sleepAdditions) {
       if (!sleepCols.has(col)) {
@@ -258,8 +268,29 @@ export class PulseDatabase implements PulseDataReader {
       }
     }
 
-    if (this.getKv('schema_version') !== '4') {
-      this.setKv('schema_version', '4');
+    const workoutCols = new Set(
+      (
+        this.db.prepare('PRAGMA table_info(workouts)').all() as Array<{ name: string }>
+      ).map((c) => c.name),
+    );
+    const workoutAdditions: Array<[string, string]> = [
+      ['elevation_gain_m', 'REAL'],
+      ['elevation_loss_m', 'REAL'],
+      ['aerobic_effect', 'REAL'],
+      ['anaerobic_effect', 'REAL'],
+      ['recovery_time_hours', 'INTEGER'],
+      ['avg_stride_cm', 'INTEGER'],
+      ['avg_ground_contact_ms', 'INTEGER'],
+      ['tz_offset_min', 'INTEGER'],
+    ];
+    for (const [col, type] of workoutAdditions) {
+      if (!workoutCols.has(col)) {
+        this.db.exec(`ALTER TABLE workouts ADD COLUMN ${col} ${type};`);
+      }
+    }
+
+    if (this.getKv('schema_version') !== '5') {
+      this.setKv('schema_version', '5');
     }
   }
 
@@ -930,7 +961,7 @@ export class PulseDatabase implements PulseDataReader {
         stmt.run(
           userId,
           s.timestamp,
-          formatDateInTz(s.timestamp, timeZone),
+          formatDateWithTzOffset(s.timestamp, s.tzOffsetMin, timeZone),
           s.bpm,
           s.source ?? 'heart_rate',
         );
@@ -965,11 +996,11 @@ export class PulseDatabase implements PulseDataReader {
       `INSERT INTO sleep_sessions (
          user_id, start_ts, end_ts, date, duration_min, deep_min, light_min, rem_min, awake_min,
          efficiency, stages_json, avg_hrv, min_hrv, max_hrv, hrv_ts, avg_hr,
-         in_bed_start_ts, in_bed_end_ts, breath_rate, breath_quality
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         in_bed_start_ts, in_bed_end_ts, breath_rate, breath_quality, tz_offset_min
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(user_id, start_ts) DO UPDATE SET
          end_ts = excluded.end_ts,
-         date = excluded.date,
+         date = CASE WHEN excluded.tz_offset_min IS NOT NULL OR sleep_sessions.tz_offset_min IS NULL THEN excluded.date ELSE sleep_sessions.date END,
          duration_min = excluded.duration_min,
          deep_min = CASE WHEN (excluded.deep_min + excluded.light_min + excluded.rem_min) > 0 THEN excluded.deep_min ELSE sleep_sessions.deep_min END,
          light_min = CASE WHEN (excluded.deep_min + excluded.light_min + excluded.rem_min) > 0 THEN excluded.light_min ELSE sleep_sessions.light_min END,
@@ -985,12 +1016,13 @@ export class PulseDatabase implements PulseDataReader {
          in_bed_start_ts = COALESCE(excluded.in_bed_start_ts, sleep_sessions.in_bed_start_ts),
          in_bed_end_ts = COALESCE(excluded.in_bed_end_ts, sleep_sessions.in_bed_end_ts),
          breath_rate = COALESCE(excluded.breath_rate, sleep_sessions.breath_rate),
-         breath_quality = COALESCE(excluded.breath_quality, sleep_sessions.breath_quality)`,
+         breath_quality = COALESCE(excluded.breath_quality, sleep_sessions.breath_quality),
+         tz_offset_min = COALESCE(excluded.tz_offset_min, sleep_sessions.tz_offset_min)`,
     );
     this.runInTransaction(() => {
       for (const s of sessions) {
-        // Assign sleep session to wake-up date (standard for Recovery morning reports)
-        const date = formatDateInTz(s.endTime, timeZone);
+        // Assign sleep session to local wake-up date (standard for Recovery morning reports)
+        const date = formatDateWithTzOffset(s.endTime, s.tzOffsetMin, timeZone);
         stmt.run(
           userId,
           s.startTime,
@@ -1012,6 +1044,7 @@ export class PulseDatabase implements PulseDataReader {
           s.inBedEndTs ?? null,
           s.breathRate ?? null,
           s.breathQuality ?? null,
+          s.tzOffsetMin ?? null,
         );
       }
     });
@@ -1027,7 +1060,12 @@ export class PulseDatabase implements PulseDataReader {
     );
     this.runInTransaction(() => {
       for (const s of samples) {
-        stmt.run(userId, s.timestamp, formatDateInTz(s.timestamp, timeZone), s.value);
+        stmt.run(
+          userId,
+          s.timestamp,
+          formatDateWithTzOffset(s.timestamp, s.tzOffsetMin, timeZone),
+          s.value,
+        );
       }
     });
     this.bumpDataVersion(userId);
@@ -1049,7 +1087,7 @@ export class PulseDatabase implements PulseDataReader {
         stmt.run(
           userId,
           s.timestamp,
-          formatDateInTz(s.timestamp, timeZone),
+          formatDateWithTzOffset(s.timestamp, s.tzOffsetMin, timeZone),
           s.value,
           s.source ?? 'stress',
         );
@@ -1069,7 +1107,12 @@ export class PulseDatabase implements PulseDataReader {
     );
     this.runInTransaction(() => {
       for (const r of records) {
-        stmt.run(userId, r.timestamp, formatDateInTz(r.timestamp, timeZone), r.steps);
+        stmt.run(
+          userId,
+          r.timestamp,
+          formatDateWithTzOffset(r.timestamp, r.tzOffsetMin, timeZone),
+          r.steps,
+        );
       }
     });
     this.bumpDataVersion(userId);
@@ -1082,11 +1125,13 @@ export class PulseDatabase implements PulseDataReader {
       `INSERT INTO workouts (
          user_id, start_ts, end_ts, date, sport_key, category, sport_type,
          duration_sec, distance_m, calories, avg_hr, max_hr, min_hr,
-         avg_pace, max_speed, steps, avg_cadence, zones_json
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         avg_pace, max_speed, steps, avg_cadence, zones_json,
+         elevation_gain_m, elevation_loss_m, aerobic_effect, anaerobic_effect,
+         recovery_time_hours, avg_stride_cm, avg_ground_contact_ms, tz_offset_min
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(user_id, start_ts, sport_key) DO UPDATE SET
          end_ts = excluded.end_ts,
-         date = excluded.date,
+         date = CASE WHEN excluded.tz_offset_min IS NOT NULL OR workouts.tz_offset_min IS NULL THEN excluded.date ELSE workouts.date END,
          category = excluded.category,
          sport_type = excluded.sport_type,
          duration_sec = excluded.duration_sec,
@@ -1099,7 +1144,15 @@ export class PulseDatabase implements PulseDataReader {
          max_speed = excluded.max_speed,
          steps = excluded.steps,
          avg_cadence = excluded.avg_cadence,
-         zones_json = excluded.zones_json`,
+         zones_json = excluded.zones_json,
+         elevation_gain_m = COALESCE(excluded.elevation_gain_m, workouts.elevation_gain_m),
+         elevation_loss_m = COALESCE(excluded.elevation_loss_m, workouts.elevation_loss_m),
+         aerobic_effect = COALESCE(excluded.aerobic_effect, workouts.aerobic_effect),
+         anaerobic_effect = COALESCE(excluded.anaerobic_effect, workouts.anaerobic_effect),
+         recovery_time_hours = COALESCE(excluded.recovery_time_hours, workouts.recovery_time_hours),
+         avg_stride_cm = COALESCE(excluded.avg_stride_cm, workouts.avg_stride_cm),
+         avg_ground_contact_ms = COALESCE(excluded.avg_ground_contact_ms, workouts.avg_ground_contact_ms),
+         tz_offset_min = COALESCE(excluded.tz_offset_min, workouts.tz_offset_min)`,
     );
     this.runInTransaction(() => {
       for (const w of records) {
@@ -1107,7 +1160,7 @@ export class PulseDatabase implements PulseDataReader {
           userId,
           w.startTime,
           w.endTime,
-          formatDateInTz(w.startTime, timeZone),
+          formatDateWithTzOffset(w.startTime, w.tzOffsetMin, timeZone),
           w.sportKey,
           w.category,
           w.sportType,
@@ -1122,6 +1175,14 @@ export class PulseDatabase implements PulseDataReader {
           w.steps,
           w.avgCadence,
           JSON.stringify(w.zonesSec),
+          w.elevationGainM ?? null,
+          w.elevationLossM ?? null,
+          w.aerobicEffect ?? null,
+          w.anaerobicEffect ?? null,
+          w.recoveryTimeHours ?? null,
+          w.avgStrideCm ?? null,
+          w.avgGroundContactMs ?? null,
+          w.tzOffsetMin ?? null,
         );
       }
     });
@@ -1139,7 +1200,12 @@ export class PulseDatabase implements PulseDataReader {
     );
     this.runInTransaction(() => {
       for (const r of records) {
-        stmt.run(userId, r.timestamp, formatDateInTz(r.timestamp, timeZone), r.calories);
+        stmt.run(
+          userId,
+          r.timestamp,
+          formatDateWithTzOffset(r.timestamp, r.tzOffsetMin, timeZone),
+          r.calories,
+        );
       }
     });
     this.bumpDataVersion(userId);
@@ -1178,7 +1244,13 @@ export class PulseDatabase implements PulseDataReader {
            ON CONFLICT(user_id, ts) DO UPDATE SET date = excluded.date, bpm = excluded.bpm, source = excluded.source`,
         );
         for (const s of batch.heartRate) {
-          stmt.run(userId, s.timestamp, formatDateInTz(s.timestamp, timeZone), s.bpm, s.source ?? 'heart_rate');
+          stmt.run(
+            userId,
+            s.timestamp,
+            formatDateWithTzOffset(s.timestamp, s.tzOffsetMin, timeZone),
+            s.bpm,
+            s.source ?? 'heart_rate',
+          );
         }
       }
       if (batch.restingHr.length > 0) {
@@ -1195,10 +1267,12 @@ export class PulseDatabase implements PulseDataReader {
           `INSERT INTO sleep_sessions (
              user_id, start_ts, end_ts, date, duration_min, deep_min, light_min, rem_min, awake_min,
              efficiency, stages_json, avg_hrv, min_hrv, max_hrv, hrv_ts, avg_hr,
-             in_bed_start_ts, in_bed_end_ts, breath_rate, breath_quality
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             in_bed_start_ts, in_bed_end_ts, breath_rate, breath_quality, tz_offset_min
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(user_id, start_ts) DO UPDATE SET
-             end_ts = excluded.end_ts, date = excluded.date, duration_min = excluded.duration_min,
+             end_ts = excluded.end_ts,
+             date = CASE WHEN excluded.tz_offset_min IS NOT NULL OR sleep_sessions.tz_offset_min IS NULL THEN excluded.date ELSE sleep_sessions.date END,
+             duration_min = excluded.duration_min,
              deep_min = CASE WHEN (excluded.deep_min + excluded.light_min + excluded.rem_min) > 0 THEN excluded.deep_min ELSE sleep_sessions.deep_min END,
              light_min = CASE WHEN (excluded.deep_min + excluded.light_min + excluded.rem_min) > 0 THEN excluded.light_min ELSE sleep_sessions.light_min END,
              rem_min = CASE WHEN (excluded.deep_min + excluded.light_min + excluded.rem_min) > 0 THEN excluded.rem_min ELSE sleep_sessions.rem_min END,
@@ -1213,14 +1287,16 @@ export class PulseDatabase implements PulseDataReader {
              in_bed_start_ts = COALESCE(excluded.in_bed_start_ts, sleep_sessions.in_bed_start_ts),
              in_bed_end_ts = COALESCE(excluded.in_bed_end_ts, sleep_sessions.in_bed_end_ts),
              breath_rate = COALESCE(excluded.breath_rate, sleep_sessions.breath_rate),
-             breath_quality = COALESCE(excluded.breath_quality, sleep_sessions.breath_quality)`,
+             breath_quality = COALESCE(excluded.breath_quality, sleep_sessions.breath_quality),
+             tz_offset_min = COALESCE(excluded.tz_offset_min, sleep_sessions.tz_offset_min)`,
         );
         for (const s of batch.sleep) {
           stmt.run(
-            userId, s.startTime, s.endTime, formatDateInTz(s.endTime, timeZone),
+            userId, s.startTime, s.endTime, formatDateWithTzOffset(s.endTime, s.tzOffsetMin, timeZone),
             s.durationMin, s.deepMin, s.lightMin, s.remMin, s.awakeMin, s.efficiency,
             JSON.stringify(s.stages), s.avgHrvMs, s.minHrvMs, s.maxHrvMs, s.hrvAnalysisTimeSec, s.avgHr,
             s.inBedStartTs ?? null, s.inBedEndTs ?? null, s.breathRate ?? null, s.breathQuality ?? null,
+            s.tzOffsetMin ?? null,
           );
         }
       }
@@ -1230,7 +1306,12 @@ export class PulseDatabase implements PulseDataReader {
            ON CONFLICT(user_id, ts) DO UPDATE SET date = excluded.date, value = excluded.value`,
         );
         for (const s of batch.spo2) {
-          stmt.run(userId, s.timestamp, formatDateInTz(s.timestamp, timeZone), s.value);
+          stmt.run(
+            userId,
+            s.timestamp,
+            formatDateWithTzOffset(s.timestamp, s.tzOffsetMin, timeZone),
+            s.value,
+          );
         }
       }
       if (batch.stress && batch.stress.length > 0) {
@@ -1242,7 +1323,7 @@ export class PulseDatabase implements PulseDataReader {
           stmt.run(
             userId,
             s.timestamp,
-            formatDateInTz(s.timestamp, timeZone),
+            formatDateWithTzOffset(s.timestamp, s.tzOffsetMin, timeZone),
             s.value,
             s.source ?? 'stress',
           );
@@ -1256,7 +1337,12 @@ export class PulseDatabase implements PulseDataReader {
              steps = CASE WHEN excluded.steps > 0 THEN excluded.steps ELSE steps_hourly.steps END`,
         );
         for (const r of batch.steps) {
-          stmt.run(userId, r.timestamp, formatDateInTz(r.timestamp, timeZone), r.steps);
+          stmt.run(
+            userId,
+            r.timestamp,
+            formatDateWithTzOffset(r.timestamp, r.tzOffsetMin, timeZone),
+            r.steps,
+          );
         }
       }
       if (batch.calories.length > 0) {
@@ -1267,7 +1353,12 @@ export class PulseDatabase implements PulseDataReader {
              calories = CASE WHEN excluded.calories > 0 THEN excluded.calories ELSE calories_hourly.calories END`,
         );
         for (const r of batch.calories) {
-          stmt.run(userId, r.timestamp, formatDateInTz(r.timestamp, timeZone), r.calories);
+          stmt.run(
+            userId,
+            r.timestamp,
+            formatDateWithTzOffset(r.timestamp, r.tzOffsetMin, timeZone),
+            r.calories,
+          );
         }
       }
       if (batch.workouts.length > 0) {
@@ -1275,22 +1366,38 @@ export class PulseDatabase implements PulseDataReader {
           `INSERT INTO workouts (
              user_id, start_ts, end_ts, date, sport_key, category, sport_type,
              duration_sec, distance_m, calories, avg_hr, max_hr, min_hr,
-             avg_pace, max_speed, steps, avg_cadence, zones_json
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             avg_pace, max_speed, steps, avg_cadence, zones_json,
+             elevation_gain_m, elevation_loss_m, aerobic_effect, anaerobic_effect,
+             recovery_time_hours, avg_stride_cm, avg_ground_contact_ms, tz_offset_min
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(user_id, start_ts, sport_key) DO UPDATE SET
-             end_ts = excluded.end_ts, date = excluded.date, category = excluded.category,
+             end_ts = excluded.end_ts,
+             date = CASE WHEN excluded.tz_offset_min IS NOT NULL OR workouts.tz_offset_min IS NULL THEN excluded.date ELSE workouts.date END,
+             category = excluded.category,
              sport_type = excluded.sport_type, duration_sec = excluded.duration_sec,
              distance_m = excluded.distance_m, calories = excluded.calories, avg_hr = excluded.avg_hr,
              max_hr = excluded.max_hr, min_hr = excluded.min_hr, avg_pace = excluded.avg_pace,
              max_speed = excluded.max_speed, steps = excluded.steps, avg_cadence = excluded.avg_cadence,
-             zones_json = excluded.zones_json`,
+             zones_json = excluded.zones_json,
+             elevation_gain_m = COALESCE(excluded.elevation_gain_m, workouts.elevation_gain_m),
+             elevation_loss_m = COALESCE(excluded.elevation_loss_m, workouts.elevation_loss_m),
+             aerobic_effect = COALESCE(excluded.aerobic_effect, workouts.aerobic_effect),
+             anaerobic_effect = COALESCE(excluded.anaerobic_effect, workouts.anaerobic_effect),
+             recovery_time_hours = COALESCE(excluded.recovery_time_hours, workouts.recovery_time_hours),
+             avg_stride_cm = COALESCE(excluded.avg_stride_cm, workouts.avg_stride_cm),
+             avg_ground_contact_ms = COALESCE(excluded.avg_ground_contact_ms, workouts.avg_ground_contact_ms),
+             tz_offset_min = COALESCE(excluded.tz_offset_min, workouts.tz_offset_min)`,
         );
         for (const w of batch.workouts) {
           stmt.run(
-            userId, w.startTime, w.endTime, formatDateInTz(w.startTime, timeZone),
+            userId, w.startTime, w.endTime, formatDateWithTzOffset(w.startTime, w.tzOffsetMin, timeZone),
             w.sportKey, w.category, w.sportType, w.durationSec, w.distanceM, w.calories,
             w.avgHr, w.maxHr, w.minHr, w.avgPaceSecPerKm, w.maxSpeedKmh, w.steps,
             w.avgCadence, JSON.stringify(w.zonesSec),
+            w.elevationGainM ?? null, w.elevationLossM ?? null,
+            w.aerobicEffect ?? null, w.anaerobicEffect ?? null,
+            w.recoveryTimeHours ?? null, w.avgStrideCm ?? null,
+            w.avgGroundContactMs ?? null, w.tzOffsetMin ?? null,
           );
         }
       }
@@ -1361,7 +1468,7 @@ export class PulseDatabase implements PulseDataReader {
       .prepare(
         `SELECT start_ts, end_ts, date, duration_min, deep_min, light_min, rem_min, awake_min,
                 efficiency, stages_json, avg_hrv, min_hrv, max_hrv, hrv_ts, avg_hr,
-                in_bed_start_ts, in_bed_end_ts, breath_rate, breath_quality
+                in_bed_start_ts, in_bed_end_ts, breath_rate, breath_quality, tz_offset_min
          FROM sleep_sessions WHERE user_id = ? AND date >= ? AND date <= ? ORDER BY date ASC, start_ts ASC`,
       )
       .all(userId, startDate, endDate) as Array<{
@@ -1384,6 +1491,7 @@ export class PulseDatabase implements PulseDataReader {
       in_bed_end_ts: number | null;
       breath_rate: number | null;
       breath_quality: number | null;
+      tz_offset_min: number | null;
     }>;
 
     return rows.map((r) => ({
@@ -1413,6 +1521,7 @@ export class PulseDatabase implements PulseDataReader {
       inBedEndTs: r.in_bed_end_ts,
       breathRate: r.breath_rate,
       breathQuality: r.breath_quality,
+      tzOffsetMin: r.tz_offset_min,
     }));
   }
 
@@ -1489,7 +1598,9 @@ export class PulseDatabase implements PulseDataReader {
       .prepare(
         `SELECT start_ts, end_ts, date, sport_key, category, sport_type,
                 duration_sec, distance_m, calories, avg_hr, max_hr, min_hr,
-                avg_pace, max_speed, steps, avg_cadence, zones_json
+                avg_pace, max_speed, steps, avg_cadence, zones_json,
+                elevation_gain_m, elevation_loss_m, aerobic_effect, anaerobic_effect,
+                recovery_time_hours, avg_stride_cm, avg_ground_contact_ms, tz_offset_min
          FROM workouts
          WHERE user_id = ? AND date >= ? AND date <= ?
          ORDER BY date DESC, start_ts DESC`,
@@ -1512,6 +1623,14 @@ export class PulseDatabase implements PulseDataReader {
       steps: number | null;
       avg_cadence: number | null;
       zones_json: string;
+      elevation_gain_m: number | null;
+      elevation_loss_m: number | null;
+      aerobic_effect: number | null;
+      anaerobic_effect: number | null;
+      recovery_time_hours: number | null;
+      avg_stride_cm: number | null;
+      avg_ground_contact_ms: number | null;
+      tz_offset_min: number | null;
     }>;
 
     return rows.map((r) => ({
@@ -1545,6 +1664,14 @@ export class PulseDatabase implements PulseDataReader {
           return { warmup: 0, fatBurn: 0, aerobic: 0, anaerobic: 0, extreme: 0 };
         }
       })(),
+      elevationGainM: r.elevation_gain_m,
+      elevationLossM: r.elevation_loss_m,
+      aerobicEffect: r.aerobic_effect,
+      anaerobicEffect: r.anaerobic_effect,
+      recoveryTimeHours: r.recovery_time_hours,
+      avgStrideCm: r.avg_stride_cm,
+      avgGroundContactMs: r.avg_ground_contact_ms,
+      tzOffsetMin: r.tz_offset_min,
     }));
   }
 

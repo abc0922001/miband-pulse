@@ -128,6 +128,14 @@ function createMockMiTransport(nowSec: number): MiHttpTransport {
                     avg_hrm: 152,
                     max_hrm: 171,
                     avg_pace: 387,
+                    rise_height: 42.5,
+                    fall_height: 41.0,
+                    train_effect: 3.5,
+                    anaerobic_effect: 1.1,
+                    recover_time: 20,
+                    avg_stride: 1.07,
+                    avg_ground_contact_time: 245,
+                    timezone: 32,
                   }),
                 },
               ],
@@ -140,6 +148,7 @@ function createMockMiTransport(nowSec: number): MiHttpTransport {
                   key: 'sleep',
                   time: wakeTime,
                   sid: 'xiaomi.watch.miband11',
+                  zone_offset: 28800,
                   value: JSON.stringify({
                     bedtime,
                     wake_up_time: wakeTime,
@@ -157,6 +166,7 @@ function createMockMiTransport(nowSec: number): MiHttpTransport {
                     avg_hr: 51,
                     avg_breath_rate: 15.1,
                     breath_quality: 91,
+                    timezone: 32,
                   }),
                 },
               ],
@@ -319,6 +329,17 @@ describe('Standalone Mobile Backend Adapter (Zero-Server E2E)', () => {
     expect(today.bmrCalories).toBeGreaterThan(1500);
     expect(today.totalCalories).toBe((today.bmrCalories ?? 0) + 480);
     expect(today.workouts).toHaveLength(1);
+    expect(today.workouts[0].elevationGainM).toBe(42.5);
+    expect(today.workouts[0].elevationLossM).toBe(41);
+    expect(today.workouts[0].aerobicEffect).toBe(3.5);
+    expect(today.workouts[0].anaerobicEffect).toBe(1.1);
+    expect(today.workouts[0].recoveryTimeHours).toBe(20);
+    expect(today.workouts[0].avgStrideCm).toBe(107);
+    expect(today.workouts[0].avgGroundContactMs).toBe(245);
+    expect(today.workouts[0].tzOffsetMin).toBe(480);
+    expect(today.workouts[0].vo2ExcludedByElevation).toBe(false);
+    expect(today.workouts[0].vo2MaxEstimate).toBeGreaterThan(30);
+    expect(today.travelStatus.active).toBe(false);
     expect(today.recovery.score).toBeGreaterThan(0);
     expect(today.strain.strainPct).toBeGreaterThan(0);
     expect(today.sleep.sleepLatencyMin).toBe(12);

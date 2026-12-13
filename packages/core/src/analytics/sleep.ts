@@ -128,6 +128,9 @@ export function dedupeStoredSleepRows(sessions: StoredSleepRow[]): StoredSleepRo
     ) {
       target.inBedEndTs = donor.inBedEndTs;
     }
+    if (target.tzOffsetMin == null && donor.tzOffsetMin != null) {
+      target.tzOffsetMin = donor.tzOffsetMin;
+    }
   };
 
   // Suppress spanning summaries that bridge >= 2 strictly disjoint shorter segments covering
@@ -509,13 +512,37 @@ function circularStdMin(minutesList: number[]): { meanMin: number; stdMin: numbe
   return { meanMin: Math.round(meanMin) % 1440, stdMin: Math.round(stdMin) };
 }
 
+function getLocalMinutesWithOffset(
+  epochSec: number,
+  tzOffsetMin: number | null | undefined,
+  timeZone: string,
+): number {
+  if (
+    typeof tzOffsetMin === 'number' &&
+    Number.isFinite(tzOffsetMin) &&
+    tzOffsetMin >= -720 &&
+    tzOffsetMin <= 840
+  ) {
+    const dt = new Date((epochSec + tzOffsetMin * 60) * 1000);
+    return dt.getUTCHours() * 60 + dt.getUTCMinutes();
+  }
+  return getLocalMinutesOfDay(epochSec, timeZone);
+}
+
 /**
  * Computes rolling 7–14 day Sleep Regularity (bedtime & wake-time circular variability)
  * and Social Jetlag (weekend vs. weekday sleep midpoint shift).
+ * Evaluates each night in its recorded local timezone (`tzOffsetMin`) when available so
+ * cross-timezone travel does not artificially inflate bedtime/wake variability.
  * Requires >= 4 overnight episodes so sparse histories never emit noisy estimates.
  */
 export function calculateSleepRegularity(
-  overnightNights: Array<{ date: string; startTime: number; endTime: number }>,
+  overnightNights: Array<{
+    date: string;
+    startTime: number;
+    endTime: number;
+    tzOffsetMin?: number | null;
+  }>,
   timeZone: string,
 ): SleepRegularityResult | null {
   const valid = overnightNights
@@ -523,8 +550,8 @@ export function calculateSleepRegularity(
     .slice(-14);
   if (valid.length < 4) return null;
 
-  const bedMins = valid.map((n) => getLocalMinutesOfDay(n.startTime, timeZone));
-  const wakeMins = valid.map((n) => getLocalMinutesOfDay(n.endTime, timeZone));
+  const bedMins = valid.map((n) => getLocalMinutesWithOffset(n.startTime, n.tzOffsetMin, timeZone));
+  const wakeMins = valid.map((n) => getLocalMinutesWithOffset(n.endTime, n.tzOffsetMin, timeZone));
 
   const bedStats = circularStdMin(bedMins);
   const wakeStats = circularStdMin(wakeMins);
@@ -538,7 +565,7 @@ export function calculateSleepRegularity(
   const weekendMids: number[] = [];
   for (const n of valid) {
     const midEpoch = Math.round((n.startTime + n.endTime) / 2);
-    const midMin = getLocalMinutesOfDay(midEpoch, timeZone);
+    const midMin = getLocalMinutesWithOffset(midEpoch, n.tzOffsetMin, timeZone);
     const [y, m, d] = n.date.split('-').map(Number);
     if (!y || !m || !d) continue;
     const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay(); // 0=Sun, 6=Sat

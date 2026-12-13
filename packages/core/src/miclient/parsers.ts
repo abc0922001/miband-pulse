@@ -79,8 +79,94 @@ function getMinuteFormatter(timeZone: string): Intl.DateTimeFormat {
   return fmt;
 }
 
+/**
+ * Normalizes Xiaomi timezone metadata into signed UTC offset minutes (`-720 .. +840`):
+ *  - Envelope / JSON `zone_offset` is reported in seconds (e.g. `28800` -> `+480`, `-28800` -> `-480`).
+ *  - JSON `timezone` / `tz` is reported in 15-minute ticks (e.g. `32` -> `+480`, `36` -> `+540`).
+ * When one field is `0` and the other is a valid non-zero offset (firmware default-zero bug),
+ * prefers the valid non-zero offset.
+ */
+export function normalizeTzOffsetMin(input: {
+  zoneOffsetSec?: number | null;
+  tzIn15Min?: number | null;
+}): number | null {
+  let fromSec: number | null = null;
+  const rawSec = input.zoneOffsetSec;
+  if (
+    typeof rawSec === 'number' &&
+    Number.isFinite(rawSec) &&
+    rawSec >= -43200 &&
+    rawSec <= 50400 &&
+    rawSec % 900 === 0
+  ) {
+    fromSec = Math.round(rawSec / 60);
+  }
+
+  let from15Min: number | null = null;
+  const raw15 = input.tzIn15Min;
+  if (
+    typeof raw15 === 'number' &&
+    Number.isFinite(raw15) &&
+    Number.isInteger(raw15) &&
+    raw15 >= -48 &&
+    raw15 <= 56
+  ) {
+    from15Min = raw15 * 15;
+  }
+
+  if (fromSec != null && from15Min != null) {
+    if (fromSec === 0 && from15Min !== 0) return from15Min;
+    if (from15Min === 0 && fromSec !== 0) return fromSec;
+    return fromSec;
+  }
+  return fromSec ?? from15Min;
+}
+
+function extractEntryTzOffsetMin(
+  obj: Record<string, unknown>,
+  envelopeZoneOffset?: number,
+): number | null {
+  const fromEnvelope = normalizeTzOffsetMin({ zoneOffsetSec: envelopeZoneOffset });
+  const fromPayloadSec = normalizeTzOffsetMin({
+    zoneOffsetSec: numField(obj, 'zone_offset', 'zoneOffset'),
+  });
+  const from15Min = normalizeTzOffsetMin({ tzIn15Min: numField(obj, 'timezone', 'tz') });
+
+  // Prefer a valid non-zero offset over a firmware default-zero (0) across all three sources.
+  const candidates = [fromEnvelope, fromPayloadSec, from15Min].filter(
+    (v): v is number => v != null,
+  );
+  if (candidates.length === 0) return null;
+  const nonZero = candidates.find((v) => v !== 0);
+  return nonZero ?? candidates[0];
+}
+
 export function formatDateInTz(epochSec: number, timeZone: string): string {
   return getDateFormatter(timeZone).format(new Date(epochSec * 1000));
+}
+
+/**
+ * Formats an epoch-second timestamp into `YYYY-MM-DD` using the record's own UTC offset
+ * (`tzOffsetMin`) when present, falling back to `fallbackTimeZone` for legacy rows without offset.
+ */
+export function formatDateWithTzOffset(
+  epochSec: number,
+  tzOffsetMin: number | null | undefined,
+  fallbackTimeZone: string,
+): string {
+  if (
+    typeof tzOffsetMin === 'number' &&
+    Number.isFinite(tzOffsetMin) &&
+    tzOffsetMin >= -720 &&
+    tzOffsetMin <= 840
+  ) {
+    const shifted = new Date((Math.floor(epochSec) + Math.round(tzOffsetMin) * 60) * 1000);
+    const y = shifted.getUTCFullYear();
+    const m = String(shifted.getUTCMonth() + 1).padStart(2, '0');
+    const d = String(shifted.getUTCDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  return formatDateInTz(epochSec, fallbackTimeZone);
 }
 
 /**
@@ -102,6 +188,25 @@ export function floorToLocalHourSec(epochSec: number, timeZone?: string): number
   return ts - localMin * 60 - sec;
 }
 
+export function floorToLocalHourWithOffset(
+  epochSec: number,
+  tzOffsetMin: number | null | undefined,
+  fallbackTimeZone?: string,
+): number {
+  if (
+    typeof tzOffsetMin === 'number' &&
+    Number.isFinite(tzOffsetMin) &&
+    tzOffsetMin >= -720 &&
+    tzOffsetMin <= 840
+  ) {
+    const ts = Math.floor(epochSec);
+    const localSec = ts + Math.round(tzOffsetMin) * 60;
+    const rem = ((localSec % 3600) + 3600) % 3600;
+    return ts - rem;
+  }
+  return floorToLocalHourSec(epochSec, fallbackTimeZone);
+}
+
 export function parseHeartRateSamples(entries: RawFitnessEntry[]): HeartRateSample[] {
   const map = new Map<number, HeartRateSample>();
   for (const entry of entries) {
@@ -110,10 +215,12 @@ export function parseHeartRateSamples(entries: RawFitnessEntry[]): HeartRateSamp
       const bpm = numField(obj, 'bpm', 'hr');
       const ts = numField(obj, 'time') ?? entry.time;
       if (bpm == null || bpm < 25 || bpm > 240 || !isValidEpochSec(ts)) continue;
+      const tzOffsetMin = extractEntryTzOffsetMin(obj, entry.zoneOffset);
       map.set(Math.floor(ts), {
         timestamp: Math.floor(ts),
         bpm: Math.round(bpm),
         source: entry.key ?? 'heart_rate',
+        ...(tzOffsetMin != null ? { tzOffsetMin } : {}),
       });
     } catch {
       // skip malformed row
@@ -133,13 +240,15 @@ export function parseRestingHeartRateSamples(
       const bpm = numField(obj, 'bpm', 'hr');
       const ts = numField(obj, 'date_time', 'time') ?? entry.time;
       if (bpm == null || bpm < 30 || bpm > 130 || !isValidEpochSec(ts)) continue;
-      const date = formatDateInTz(ts, timeZone);
+      const tzOffsetMin = extractEntryTzOffsetMin(obj, entry.zoneOffset);
+      const date = formatDateWithTzOffset(ts, tzOffsetMin, timeZone);
       const phone = isPhoneStream(entry.sid);
       const existing = byDate.get(date);
       const sample: RestingHrSample = {
         timestamp: Math.floor(ts),
         date,
         bpm: Math.round(bpm),
+        ...(tzOffsetMin != null ? { tzOffsetMin } : {}),
       };
       // Prefer wearable RHR over phone stream for the same date; break ties by latest timestamp.
       if (
@@ -306,6 +415,7 @@ export function parseSleepSessions(entries: RawFitnessEntry[]): SleepSession[] {
           ? Math.round(rawBreathQuality)
           : null;
       const tzIn15Min = numField(obj, 'timezone', 'tz');
+      const tzOffsetMin = extractEntryTzOffsetMin(obj, entry.zoneOffset);
 
       candidates.push({
         session: {
@@ -333,6 +443,7 @@ export function parseSleepSessions(entries: RawFitnessEntry[]): SleepSession[] {
           breathRate,
           breathQuality,
           tzIn15Min,
+          tzOffsetMin,
         },
         phone: isPhoneStream(entry.sid),
       });
@@ -361,6 +472,12 @@ export function parseSleepSessions(entries: RawFitnessEntry[]): SleepSession[] {
     if (target.breathRate == null && donor.breathRate != null) target.breathRate = donor.breathRate;
     if (target.breathQuality == null && donor.breathQuality != null) {
       target.breathQuality = donor.breathQuality;
+    }
+    if (target.tzOffsetMin == null && donor.tzOffsetMin != null) {
+      target.tzOffsetMin = donor.tzOffsetMin;
+    }
+    if (target.tzIn15Min == null && donor.tzIn15Min != null) {
+      target.tzIn15Min = donor.tzIn15Min;
     }
     if (
       target.inBedStartTs == null &&
@@ -586,7 +703,12 @@ export function parseSpO2Samples(entries: RawFitnessEntry[]): SpO2Sample[] {
       const val = numField(obj, 'spo2', 'value');
       const ts = numField(obj, 'time') ?? entry.time;
       if (val == null || val < 70 || val > 100 || !isValidEpochSec(ts)) continue;
-      map.set(Math.floor(ts), { timestamp: Math.floor(ts), value: Math.round(val) });
+      const tzOffsetMin = extractEntryTzOffsetMin(obj, entry.zoneOffset);
+      map.set(Math.floor(ts), {
+        timestamp: Math.floor(ts),
+        value: Math.round(val),
+        ...(tzOffsetMin != null ? { tzOffsetMin } : {}),
+      });
     } catch {
       // skip malformed row
     }
@@ -608,6 +730,7 @@ export function parseStressSamples(entries: RawFitnessEntry[]): StressSample[] {
       if (val == null || val < 1 || val > 100 || !isValidEpochSec(ts)) continue;
       const floored = Math.floor(ts);
       const phone = isPhoneStream(entry.sid);
+      const tzOffsetMin = extractEntryTzOffsetMin(obj, entry.zoneOffset);
       const existing = byTs.get(floored);
       if (!existing || (existing.phone && !phone) || existing.phone === phone) {
         byTs.set(floored, {
@@ -615,6 +738,7 @@ export function parseStressSamples(entries: RawFitnessEntry[]): StressSample[] {
             timestamp: floored,
             value: Math.round(val),
             source: entry.key ?? 'stress',
+            ...(tzOffsetMin != null ? { tzOffsetMin } : {}),
           },
           phone,
         });
@@ -632,7 +756,7 @@ function aggregateHourlyMetric(
   entries: RawFitnessEntry[],
   fieldNames: string[],
   timeZone?: string,
-): Array<{ timestamp: number; total: number }> {
+): Array<{ timestamp: number; total: number; tzOffsetMin?: number }> {
   // Partition both hardware wearable and phone streams by `sid` per local-hour bucket so
   // distinct sources never double-count, and an off-wrist `0` heartbeat never wipes phone steps.
   const buckets = new Map<
@@ -640,6 +764,7 @@ function aggregateHourlyMetric(
     {
       wearableBySid: Map<string, Map<number, number>>;
       phoneBySid: Map<string, Map<number, number>>;
+      tzOffsetMin?: number;
     }
   >();
 
@@ -650,11 +775,15 @@ function aggregateHourlyMetric(
       const ts = numField(obj, 'time') ?? entry.time;
       if (val == null || val < 0 || !isValidEpochSec(ts)) continue;
       const t = Math.floor(ts);
-      const hourTs = floorToLocalHourSec(t, timeZone);
+      const tzOffsetMin = extractEntryTzOffsetMin(obj, entry.zoneOffset);
+      const hourTs = floorToLocalHourWithOffset(t, tzOffsetMin, timeZone);
       let bucket = buckets.get(hourTs);
       if (!bucket) {
         bucket = { wearableBySid: new Map(), phoneBySid: new Map() };
         buckets.set(hourTs, bucket);
+      }
+      if (tzOffsetMin != null && bucket.tzOffsetMin == null) {
+        bucket.tzOffsetMin = tzOffsetMin;
       }
       const sidKey = (entry.sid ?? '').trim();
       const targetMap = isPhoneStream(entry.sid) ? bucket.phoneBySid : bucket.wearableBySid;
@@ -669,7 +798,7 @@ function aggregateHourlyMetric(
     }
   }
 
-  const out: Array<{ timestamp: number; total: number }> = [];
+  const out: Array<{ timestamp: number; total: number; tzOffsetMin?: number }> = [];
   for (const [hourTs, bucket] of buckets.entries()) {
     let bestWearableTotal = 0;
     for (const stream of bucket.wearableBySid.values()) {
@@ -684,16 +813,23 @@ function aggregateHourlyMetric(
       if (sum > bestPhoneTotal) bestPhoneTotal = sum;
     }
     const total = bestWearableTotal > 0 ? bestWearableTotal : bestPhoneTotal;
-    out.push({ timestamp: hourTs, total });
+    out.push({
+      timestamp: hourTs,
+      total,
+      ...(bucket.tzOffsetMin != null ? { tzOffsetMin: bucket.tzOffsetMin } : {}),
+    });
   }
   return out.sort((a, b) => a.timestamp - b.timestamp);
 }
 
 export function parseStepsRecords(entries: RawFitnessEntry[], timeZone?: string): StepsRecord[] {
-  return aggregateHourlyMetric(entries, ['steps', 'step'], timeZone).map(({ timestamp, total }) => ({
-    timestamp,
-    steps: total,
-  }));
+  return aggregateHourlyMetric(entries, ['steps', 'step'], timeZone).map(
+    ({ timestamp, total, tzOffsetMin }) => ({
+      timestamp,
+      steps: total,
+      ...(tzOffsetMin != null ? { tzOffsetMin } : {}),
+    }),
+  );
 }
 
 export function parseCaloriesRecords(
@@ -701,9 +837,10 @@ export function parseCaloriesRecords(
   timeZone?: string,
 ): CaloriesRecord[] {
   return aggregateHourlyMetric(entries, ['calories', 'calorie', 'cal'], timeZone).map(
-    ({ timestamp, total }) => ({
+    ({ timestamp, total, tzOffsetMin }) => ({
       timestamp,
       calories: total,
+      ...(tzOffsetMin != null ? { tzOffsetMin } : {}),
     }),
   );
 }
@@ -716,6 +853,10 @@ function workoutRichnessScore(record: WorkoutRecord, phone: boolean): number {
   if (record.calories != null) score += 5;
   if (record.avgPaceSecPerKm != null) score += 5;
   if (record.steps != null) score += 3;
+  if (record.elevationGainM != null || record.elevationLossM != null) score += 4;
+  if (record.aerobicEffect != null || record.anaerobicEffect != null) score += 4;
+  if (record.recoveryTimeHours != null) score += 2;
+  if (record.avgStrideCm != null || record.avgGroundContactMs != null) score += 3;
   if (
     record.zonesSec.warmup +
       record.zonesSec.fatBurn +
@@ -727,6 +868,52 @@ function workoutRichnessScore(record: WorkoutRecord, phone: boolean): number {
     score += 10;
   }
   return score;
+}
+
+function donateWorkoutSignals<T extends WorkoutRecord>(target: T, donor: T): void {
+  if (target.elevationGainM == null && donor.elevationGainM != null) {
+    target.elevationGainM = donor.elevationGainM;
+  }
+  if (target.elevationLossM == null && donor.elevationLossM != null) {
+    target.elevationLossM = donor.elevationLossM;
+  }
+  if (target.aerobicEffect == null && donor.aerobicEffect != null) {
+    target.aerobicEffect = donor.aerobicEffect;
+  }
+  if (target.anaerobicEffect == null && donor.anaerobicEffect != null) {
+    target.anaerobicEffect = donor.anaerobicEffect;
+  }
+  if (target.recoveryTimeHours == null && donor.recoveryTimeHours != null) {
+    target.recoveryTimeHours = donor.recoveryTimeHours;
+  }
+  if (target.avgStrideCm == null && donor.avgStrideCm != null) {
+    target.avgStrideCm = donor.avgStrideCm;
+  }
+  if (target.avgGroundContactMs == null && donor.avgGroundContactMs != null) {
+    target.avgGroundContactMs = donor.avgGroundContactMs;
+  }
+  if (target.tzOffsetMin == null && donor.tzOffsetMin != null) {
+    target.tzOffsetMin = donor.tzOffsetMin;
+  }
+}
+
+function parseElevationMeters(raw: number | null): number | null {
+  if (raw == null || !Number.isFinite(raw) || raw < 0 || raw > 10000) return null;
+  return Math.round(raw * 10) / 10;
+}
+
+function parseTrainingEffect(raw: number | null): number | null {
+  if (raw == null || !Number.isFinite(raw) || raw <= 0 || raw > 5.0) return null;
+  const rounded = Math.round(raw * 10) / 10;
+  return rounded > 0 ? rounded : null;
+}
+
+function parseStrideCm(raw: number | null): number | null {
+  if (raw == null || !Number.isFinite(raw)) return null;
+  // Unambiguously normalize meters (0.3–2.5 m) vs centimeters (30–250 cm)
+  if (raw >= 0.3 && raw <= 2.5) return Math.round(raw * 100);
+  if (raw >= 30 && raw <= 250) return Math.round(raw);
+  return null;
 }
 
 export function parseSportRecords(rawList: RawSportRecord[]): WorkoutRecord[] {
@@ -767,6 +954,30 @@ export function parseSportRecords(rawList: RawSportRecord[]): WorkoutRecord[] {
       const avgCadenceRaw = numField(obj, 'avg_cadence');
       const sportTypeRaw = numField(obj, 'sport_type');
 
+      const elevationGainM = parseElevationMeters(
+        numField(obj, 'rise_height', 'elevation_gain', 'total_ascent', 'ascent'),
+      );
+      const elevationLossM = parseElevationMeters(
+        numField(obj, 'fall_height', 'elevation_loss', 'total_descent', 'descent'),
+      );
+      const aerobicEffect = parseTrainingEffect(
+        numField(obj, 'aerobic_effect', 'aerobic_train_effect', 'train_effect', 'training_effect'),
+      );
+      const anaerobicEffect = parseTrainingEffect(
+        numField(obj, 'anaerobic_effect', 'anaerobic_train_effect'),
+      );
+      const recRaw = numField(obj, 'recover_time', 'recovery_time');
+      const recRounded = recRaw != null && Number.isFinite(recRaw) ? Math.round(recRaw) : null;
+      const recoveryTimeHours =
+        recRounded != null && recRounded >= 1 && recRounded <= 168 ? recRounded : null;
+      const avgStrideCm = parseStrideCm(
+        numField(obj, 'avg_stride', 'avg_stride_length', 'stride_length'),
+      );
+      const gctRaw = numField(obj, 'avg_ground_contact_time', 'ground_contact_time', 'avg_gct');
+      const avgGroundContactMs =
+        gctRaw != null && gctRaw >= 100 && gctRaw <= 600 ? Math.round(gctRaw) : null;
+      const tzOffsetMin = extractEntryTzOffsetMin(obj, item.zoneOffset);
+
       const record: WorkoutRecord = {
         startTime,
         endTime,
@@ -790,13 +1001,24 @@ export function parseSportRecords(rawList: RawSportRecord[]): WorkoutRecord[] {
           anaerobic: Math.max(0, Math.round(numField(obj, 'hrm_anaerobic_duration') ?? 0)),
           extreme: Math.max(0, Math.round(numField(obj, 'hrm_extreme_duration') ?? 0)),
         },
+        elevationGainM,
+        elevationLossM,
+        aerobicEffect,
+        anaerobicEffect,
+        recoveryTimeHours,
+        avgStrideCm,
+        avgGroundContactMs,
+        tzOffsetMin,
       };
 
       const key = `${startTime}:${sportKey}`;
       const richness = workoutRichnessScore(record, isPhoneStream(item.sid));
       const existing = deduped.get(key);
       if (!existing || richness > existing.richness) {
+        if (existing) donateWorkoutSignals(record, existing.record);
         deduped.set(key, { record, richness });
+      } else {
+        donateWorkoutSignals(existing.record, record);
       }
     } catch {
       // skip malformed sport record
@@ -831,14 +1053,17 @@ export function parseSportRecords(rawList: RawSportRecord[]): WorkoutRecord[] {
   }
 
   return clusters
-    .map((cluster) =>
-      cluster.reduce((best, cur) =>
-        cur.richness > best.richness ||
-        (cur.richness === best.richness && cur.record.durationSec > best.record.durationSec)
-          ? cur
-          : best,
-      ).record,
-    )
+    .map((cluster) => {
+      const ranked = [...cluster].sort(
+        (a, b) =>
+          b.richness - a.richness || b.record.durationSec - a.record.durationSec,
+      );
+      const winner = { ...ranked[0].record };
+      for (let i = 1; i < ranked.length; i++) {
+        donateWorkoutSignals(winner, ranked[i].record);
+      }
+      return winner;
+    })
     .sort((a, b) => b.startTime - a.startTime);
 }
 
@@ -888,14 +1113,17 @@ export function dedupeStoredWorkouts<T extends WorkoutRecord>(rows: T[]): T[] {
   }
 
   return clusters
-    .map((cluster) =>
-      cluster.reduce((best, cur) =>
-        cur.richness > best.richness ||
-        (cur.richness === best.richness && cur.record.durationSec > best.record.durationSec)
-          ? cur
-          : best,
-      ).record,
-    )
+    .map((cluster) => {
+      const sortedCluster = [...cluster].sort(
+        (a, b) =>
+          b.richness - a.richness || b.record.durationSec - a.record.durationSec,
+      );
+      const winner = { ...sortedCluster[0].record };
+      for (let i = 1; i < sortedCluster.length; i++) {
+        donateWorkoutSignals(winner, sortedCluster[i].record);
+      }
+      return winner;
+    })
     .sort((a, b) => b.startTime - a.startTime);
 }
 

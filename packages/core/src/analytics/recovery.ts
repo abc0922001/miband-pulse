@@ -11,6 +11,8 @@ export interface RecoveryInput {
   spo2Avg?: number | null;
   baselineHrvValues: number[];
   baselineRhrValues: number[];
+  /** When true (during active cross-timezone circadian adaptation), softens negative HRV/RHR Z-scores by 0.65x. */
+  jetLagProtection?: boolean;
 }
 
 export interface RecoveryResult {
@@ -98,6 +100,7 @@ export function calculateRecovery(input: RecoveryInput): RecoveryResult {
 
   let hrvComponent: number | null = null;
   let hrvDeltaPct: number | null = null;
+  let jetLagDamped = false;
   if (
     input.hrvMs != null &&
     Number.isFinite(input.hrvMs) &&
@@ -110,7 +113,9 @@ export function calculateRecovery(input: RecoveryInput): RecoveryResult {
       const geoMean = Math.exp(lnHrvStats.mean);
       hrvDeltaPct = Math.round(((input.hrvMs - geoMean) / geoMean) * 100);
       if (validHrv.length >= 3) {
-        const z = (Math.log(input.hrvMs) - lnHrvStats.mean) / lnHrvStats.std;
+        const rawZ = (Math.log(input.hrvMs) - lnHrvStats.mean) / lnHrvStats.std;
+        const z = input.jetLagProtection && rawZ < 0 ? rawZ * 0.65 : rawZ;
+        if (input.jetLagProtection && rawZ < 0) jetLagDamped = true;
         hrvComponent = zScoreToSubScore(z);
       } else {
         // Require >= 3 prior nights before applying full Z-score swings (prevents Day-2 cliff)
@@ -136,7 +141,9 @@ export function calculateRecovery(input: RecoveryInput): RecoveryResult {
       rhrDeltaBpm = Math.round((input.restingHrBpm - rhrStats.mean) * 10) / 10;
       if (validRhr.length >= 3) {
         // Lower RHR than baseline = better recovery (inverted Z-score)
-        const z = (rhrStats.mean - input.restingHrBpm) / rhrStats.std;
+        const rawZ = (rhrStats.mean - input.restingHrBpm) / rhrStats.std;
+        const z = input.jetLagProtection && rawZ < 0 ? rawZ * 0.65 : rawZ;
+        if (input.jetLagProtection && rawZ < 0) jetLagDamped = true;
         rhrComponent = zScoreToSubScore(z);
       } else {
         rhrComponent = 70;
@@ -144,6 +151,10 @@ export function calculateRecovery(input: RecoveryInput): RecoveryResult {
     } else {
       rhrComponent = 70;
     }
+  }
+
+  if (jetLagDamped) {
+    notes.push('jet_lag_protected');
   }
 
   const sleepComponent =

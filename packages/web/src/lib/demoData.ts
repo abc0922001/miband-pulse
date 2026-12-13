@@ -19,7 +19,7 @@ import type {
   WorkoutSummary,
 } from './types';
 
-import { DEMO_HEALTH_ALERT_DAYS_AGO, IS_DEMO_MODE } from './demoMode';
+import { DEMO_HEALTH_ALERT_DAYS_AGO, DEMO_TRAVEL_DAYS_AGO, IS_DEMO_MODE } from './demoMode';
 export { IS_DEMO_MODE };
 
 interface DemoMemberState {
@@ -254,6 +254,7 @@ function buildDemoCardioFitness(member: DemoMemberState): CardioFitnessResult {
     ageDelta: fitnessAge - member.profile.age,
     method: 'running_calibrated',
     calibratedRunsCount: member.user.id === 'demo-alex' ? 3 : 2,
+    excludedHillyWorkoutsCount: 1,
     maxHrUsed: 208 - Math.round(0.7 * member.profile.age),
     restingHrUsed: member.rhrMean,
     normRange,
@@ -265,10 +266,62 @@ function buildWorkoutsForDay(
   isoDate: string,
   todayIso: string,
   dayOffsetFromStart: number,
+  isTravelDay: boolean,
 ): WorkoutSummary[] {
   const isToday = isoDate === todayIso;
   const dayStart = dayEpochStartSec(isoDate);
   const pattern = (dayOffsetFromStart + member.seedOffset) % 7;
+  const localTzAt = (epochSec: number) => -new Date(epochSec * 1000).getTimezoneOffset();
+
+  // On the simulated cross-timezone travel day, always generate an easy arrival walk tagged in the
+  // foreign timezone so visitors see both the Travel Banner and the workout's UTC offset pill.
+  if (isTravelDay) {
+    const startTime = dayStart + 10 * 3600 + 15 * 60;
+    const viewerTz = localTzAt(startTime);
+    const foreignTz = viewerTz >= 0 ? -480 : 480;
+    const durationSec = 1920;
+    const distanceM = 2840;
+    return [
+      {
+        startTime,
+        endTime: startTime + durationSec,
+        date: isoDate,
+        sportKey: 'outdoor_walking',
+        category: 'walking',
+        sportType: 2,
+        durationSec,
+        distanceM,
+        calories: 148,
+        avgHr: 102,
+        maxHr: 118,
+        minHr: 84,
+        avgPaceSecPerKm: Math.round(durationSec / (distanceM / 1000)),
+        maxSpeedKmh: 6.1,
+        steps: 3680,
+        avgCadence: 114,
+        zonesSec: {
+          warmup: Math.round(durationSec * 0.45),
+          fatBurn: Math.round(durationSec * 0.55),
+          aerobic: 0,
+          anaerobic: 0,
+          extreme: 0,
+        },
+        elevationGainM: 24,
+        elevationLossM: 22,
+        aerobicEffect: 1.6,
+        anaerobicEffect: null,
+        recoveryTimeHours: 6,
+        avgStrideCm: 76,
+        avgGroundContactMs: null,
+        tzOffsetMin: foreignTz,
+        spo2Avg: 97.6,
+        spo2Min: 96,
+        spo2Max: 99,
+        vo2MaxEstimate: null,
+        vo2ExcludedByElevation: false,
+      },
+    ];
+  }
 
   if (!isToday && pattern !== 0 && pattern !== 2 && pattern !== 4 && pattern !== 5) {
     return [];
@@ -276,6 +329,10 @@ function buildWorkoutsForDay(
 
   const u = seededUnit(member.seedOffset * 13 + dayOffsetFromStart * 31);
   if (isToday || pattern === 0) {
+    // Exactly 1 recent non-today run per member (in the past 7 days) is a hilly trail/bridge run,
+    // matching `excludedHillyWorkoutsCount: 1` and appearing right on Page 1 of the Workout Log.
+    const isHillyRun =
+      !isToday && dayOffsetFromStart >= TOTAL_DAYS - 8 && dayOffsetFromStart < TOTAL_DAYS - 1;
     const startTime = dayStart + (isToday ? 7 * 3600 + 5 * 60 : 18 * 3600);
     const durationSec = isToday ? 1980 : Math.round(1680 + u * 720);
     const distanceM = Math.round((durationSec / 60) * (isToday ? 148 : 138 + u * 22));
@@ -296,7 +353,7 @@ function buildWorkoutsForDay(
         avgPaceSecPerKm: Math.round(durationSec / (distanceM / 1000)),
         maxSpeedKmh: 11.4,
         steps: Math.round(durationSec * 2.18),
-        avgCadence: 142,
+        avgCadence: isHillyRun ? 156 : 168,
         zonesSec: {
           warmup: Math.round(durationSec * 0.06),
           fatBurn: Math.round(durationSec * 0.22),
@@ -304,10 +361,23 @@ function buildWorkoutsForDay(
           anaerobic: Math.round(durationSec * 0.28),
           extreme: Math.round(durationSec * 0.02),
         },
+        elevationGainM: isHillyRun ? 215 : 32,
+        elevationLossM: isHillyRun ? 210 : 30,
+        aerobicEffect: isHillyRun ? 4.1 : 3.4,
+        anaerobicEffect: isHillyRun ? 1.9 : 0.8,
+        recoveryTimeHours: isHillyRun ? 32 : 18,
+        avgStrideCm: isHillyRun ? 102 : 108,
+        avgGroundContactMs: isHillyRun ? 262 : 248,
+        tzOffsetMin: localTzAt(startTime),
         spo2Avg: 97.4,
         spo2Min: 95,
         spo2Max: 99,
-        vo2MaxEstimate: member.user.id === 'demo-alex' ? round1(46.8 + u * 1.4) : round1(40.6 + u * 1.2),
+        vo2MaxEstimate: isHillyRun
+          ? null
+          : member.user.id === 'demo-alex'
+            ? round1(46.8 + u * 1.4)
+            : round1(40.6 + u * 1.2),
+        vo2ExcludedByElevation: isHillyRun,
       },
     ];
   }
@@ -341,6 +411,14 @@ function buildWorkoutsForDay(
           anaerobic: Math.round(durationSec * 0.04),
           extreme: 0,
         },
+        elevationGainM: 88,
+        elevationLossM: 85,
+        aerobicEffect: 2.8,
+        anaerobicEffect: 0.4,
+        recoveryTimeHours: 12,
+        avgStrideCm: null,
+        avgGroundContactMs: null,
+        tzOffsetMin: localTzAt(startTime),
         spo2Avg: 97.8,
         spo2Min: 96,
         spo2Max: 99,
@@ -377,6 +455,14 @@ function buildWorkoutsForDay(
           anaerobic: 0,
           extreme: 0,
         },
+        elevationGainM: 18,
+        elevationLossM: 18,
+        aerobicEffect: 1.4,
+        anaerobicEffect: null,
+        recoveryTimeHours: 6,
+        avgStrideCm: 74,
+        avgGroundContactMs: null,
+        tzOffsetMin: localTzAt(startTime),
         spo2Avg: 98.1,
         spo2Min: 96,
         spo2Max: 99,
@@ -411,6 +497,14 @@ function buildWorkoutsForDay(
         anaerobic: 180,
         extreme: 0,
       },
+      elevationGainM: null,
+      elevationLossM: null,
+      aerobicEffect: 2.3,
+      anaerobicEffect: 1.1,
+      recoveryTimeHours: 14,
+      avgStrideCm: null,
+      avgGroundContactMs: null,
+      tzOffsetMin: localTzAt(startTime),
       spo2Avg: 97.6,
       spo2Min: 96,
       spo2Max: 99,
@@ -442,6 +536,8 @@ function buildDayForMember(member: DemoMemberState, isoDate: string, todayIso: s
     !isToday &&
     (dayOffsetFromStart === TOTAL_DAYS - 1 - DEMO_HEALTH_ALERT_DAYS_AGO ||
       dayOffsetFromStart % 19 === 11);
+  const isTravelDay =
+    !isToday && !isAlertDay && dayOffsetFromStart === TOTAL_DAYS - 1 - DEMO_TRAVEL_DAYS_AGO;
   // Mildly higher stress on periodic work-crunch days, coupled to next day's recovery
   const isHighStressDay =
     !isToday && (dayOffsetFromStart % 5 === 1 || dayOffsetFromStart % 5 === 3 || dayOffsetFromStart % 19 === 10);
@@ -679,7 +775,7 @@ function buildDayForMember(member: DemoMemberState, isoDate: string, todayIso: s
     hrvDeltaPct,
     rhrDeltaBpm,
     spo2Penalty: isAlertDay ? 4 : 0,
-    notes: [],
+    notes: isTravelDay ? ['jet_lag_protected'] : [],
   };
 
   const healthMonitor: HealthMonitorResult = isAlertDay
@@ -781,7 +877,13 @@ function buildDayForMember(member: DemoMemberState, isoDate: string, todayIso: s
   const progressStatus: 'below' | 'in_zone' | 'above' =
     strainPct < minPct ? 'below' : strainPct > maxPct ? 'above' : 'in_zone';
 
-  const dayWorkouts = buildWorkoutsForDay(member, isoDate, todayIso, dayOffsetFromStart);
+  const dayWorkouts = buildWorkoutsForDay(
+    member,
+    isoDate,
+    todayIso,
+    dayOffsetFromStart,
+    isTravelDay,
+  );
   const cardioFitness = buildDemoCardioFitness(member);
   const workoutCals = dayWorkouts.reduce((s, w) => s + (w.calories ?? 0), 0);
   const activeCalories = Math.round(workoutCals + Math.round((steps / 1000) * 32) + 120);
@@ -792,6 +894,29 @@ function buildDayForMember(member: DemoMemberState, isoDate: string, todayIso: s
     date: isoDate,
     recovery,
     healthMonitor,
+    travelStatus: isTravelDay
+      ? {
+          active: true,
+          originOffsetMin: 480,
+          currentOffsetMin: -480,
+          circadianShiftHours: 8,
+          direction: 'eastward',
+          transitionDate: isoDate,
+          daysSinceArrival: 0,
+          estimatedAdaptationDays: 7,
+          remainingAdaptationDays: 7,
+        }
+      : {
+          active: false,
+          originOffsetMin: null,
+          currentOffsetMin: null,
+          circadianShiftHours: null,
+          direction: null,
+          transitionDate: null,
+          daysSinceArrival: null,
+          estimatedAdaptationDays: null,
+          remainingAdaptationDays: null,
+        },
     strain: {
       strainPct,
       strainIndex,
