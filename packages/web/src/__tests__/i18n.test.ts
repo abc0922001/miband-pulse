@@ -81,4 +81,144 @@ describe('i18n multi-language support (zh-TW, zh-CN, en)', () => {
     const footerHtml = renderToStaticMarkup(createElement(AppFooter, { lang: 'zh-CN' }));
     expect(footerHtml).toContain('请作者喝杯咖啡');
   });
+
+  it('keeps interpolation placeholders ({var}) identical across all supported languages', () => {
+    const extractPlaceholders = (text: string) =>
+      Array.from(new Set(text.match(/\{[a-zA-Z0-9_]+\}/g) ?? [])).sort();
+
+    const baseDict = copy['zh-TW'];
+    for (const key of Object.keys(baseDict) as (keyof typeof baseDict)[]) {
+      const expected = extractPlaceholders(baseDict[key]);
+      for (const lang of SUPPORTED_LANGUAGES) {
+        const actual = extractPlaceholders(copy[lang.code][key]);
+        expect(actual, `${lang.code}.${key} placeholders mismatch`).toEqual(expected);
+      }
+    }
+  });
+
+  it('enforces single-line display-width budgets so compact badges, headers, and forms stay balanced across all locales', () => {
+    // Approximate rendered display width: CJK / full-width chars ≈ 1.7× Latin chars
+    const visualWidth = (text: string): number => {
+      let width = 0;
+      for (const ch of text) {
+        width += /[\u3000-\u9fff\uf900-\ufaff\uff00-\uffef]/.test(ch) ? 1.7 : 1;
+      }
+      return Math.round(width * 10) / 10;
+    };
+
+    type CopyKey = keyof (typeof copy)['zh-TW'];
+
+    const compactBadges: CopyKey[] = [
+      'miConnected',
+      'miDisconnected',
+      'targetInZoneBadge',
+      'targetBelowBadge',
+      'targetAboveBadge',
+      'loadStatusProductive',
+      'loadStatusMaintaining',
+      'loadStatusUndertraining',
+      'loadStatusOverreaching',
+      'loadStatusCalibrating',
+      'loadStatusWeeklyNeeded',
+      'ratingSuperior',
+      'ratingExcellent',
+      'ratingGood',
+      'ratingFair',
+      'ratingPoor',
+      'estimatedBadge',
+      'standaloneBadge',
+      'nightlyChannelBadge',
+      'syncLatestBadge',
+      'roleAdmin',
+      'roleMember',
+    ];
+
+    const cardHeaderTitles: CopyKey[] = [
+      'trainingLoadTitle',
+      'cardioFitnessTitle',
+      'targetStrainTitle',
+      'sleepStages',
+      'recoveryBreakdown',
+      'hrCurve',
+      'dailyBurnTitle',
+      'workoutsTitle',
+      'updateSectionTitle',
+      'standaloneSection',
+      'analyticsToggleTitle',
+      'miAccountSection',
+      'profileSection',
+      'trendsTitle',
+    ];
+
+    const compactLabelsAndBtns: CopyKey[] = [
+      'syncNow',
+      'syncLatestBtn',
+      'checkUpdateBtn',
+      'saveProfile',
+      'disconnectMi',
+      'sex',
+      'age',
+      'heightCmLabel',
+      'weightKgLabel',
+      'baseSleepNeed',
+      'stepGoalLabel',
+      'language',
+      'sleepNeed',
+      'vo2NormRangeLabel',
+      'targetRangeLabel',
+      'targetCurrentLabel',
+      'lockSession',
+      'clearLocalCacheBtn',
+    ];
+
+    // Paired header + badge/button rows that share a single horizontal line on 390px phones
+    const pairedHeaderRows: Array<[CopyKey, CopyKey, number]> = [
+      ['trainingLoadTitle', 'loadStatusProductive', 36],
+      ['trainingLoadTitle', 'loadStatusUndertraining', 36],
+      ['trainingLoadTitle', 'loadStatusMaintaining', 36],
+      ['trainingLoadTitle', 'loadStatusOverreaching', 36],
+      ['trainingLoadTitle', 'loadStatusWeeklyNeeded', 36],
+      ['cardioFitnessTitle', 'ratingExcellent', 34],
+      ['cardioFitnessTitle', 'ratingPoor', 34],
+      ['targetStrainTitle', 'targetInZoneBadge', 34],
+      ['targetStrainTitle', 'targetBelowBadge', 34],
+      ['targetStrainTitle', 'targetAboveBadge', 34],
+      ['miAccountSection', 'miConnected', 34],
+      ['miAccountSection', 'miDisconnected', 34],
+      ['updateSectionTitle', 'checkUpdateBtn', 34],
+      ['standaloneSection', 'standaloneBadge', 34],
+    ];
+
+    const violations: string[] = [];
+    for (const lang of SUPPORTED_LANGUAGES) {
+      const dict = copy[lang.code];
+      for (const key of compactBadges) {
+        const w = visualWidth(dict[key]);
+        if (w > 21) {
+          violations.push(`${lang.code}.${key} ("${dict[key]}") width ${w} > 21 (badge)`);
+        }
+      }
+      for (const key of cardHeaderTitles) {
+        const w = visualWidth(dict[key]);
+        if (w > 24) {
+          violations.push(`${lang.code}.${key} ("${dict[key]}") width ${w} > 24 (title)`);
+        }
+      }
+      for (const key of compactLabelsAndBtns) {
+        const w = visualWidth(dict[key]);
+        if (w > 22) {
+          violations.push(`${lang.code}.${key} ("${dict[key]}") width ${w} > 22 (label/btn)`);
+        }
+      }
+      for (const [titleKey, badgeKey, maxCombined] of pairedHeaderRows) {
+        const combined = Math.round((visualWidth(dict[titleKey]) + visualWidth(dict[badgeKey])) * 10) / 10;
+        if (combined > maxCombined) {
+          violations.push(
+            `${lang.code} paired ${titleKey} ("${dict[titleKey]}") + ${badgeKey} ("${dict[badgeKey]}") = ${combined} > ${maxCombined}`,
+          );
+        }
+      }
+    }
+    expect(violations, violations.join('\n')).toEqual([]);
+  });
 });

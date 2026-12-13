@@ -55,6 +55,7 @@ After running the script, **always inspect at least one desktop screenshot and o
 
 When a new locale (e.g. `ja`) is added to `SUPPORTED_LANGUAGES` in `packages/web/src/lib/i18n.ts`:
 
-1. Run `node .agents/skills/site-screenshots/scripts/capture-screenshots.mjs --langs ja` to generate `site/screenshots/ja/*.webp`.
-2. Add the locale entry to `LANG_META` (and `SHOT_ALTS`) in `site/index.html` and add its `<button data-lang-option="ja">` in `#langMenu`.
-3. Update `scripts/site-i18n.test.mjs` and run `npm test && npm run build:pages` to confirm every localized screenshot file exists and passes verification.
+1. Run `node .agents/skills/i18n-ui-audit/scripts/audit-i18n-layout.mjs` (see `i18n-ui-audit` skill) to verify zero overflow, badge/header wrapping, or height drift across the new locale.
+2. Run `node .agents/skills/site-screenshots/scripts/capture-screenshots.mjs --langs ja` to generate `site/screenshots/ja/*.webp`.
+3. Add the locale entry to `LANG_META` (and `SHOT_ALTS`) in `site/index.html` and add its `<button data-lang-option="ja">` in `#langMenu`.
+4. Update `scripts/site-i18n.test.mjs` and run `npm test && npm run build:pages` to confirm every localized screenshot file exists and passes verification.
