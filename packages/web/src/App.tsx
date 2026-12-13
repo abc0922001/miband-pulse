@@ -5,6 +5,7 @@ import {
   Check,
   ChevronDown,
   Download,
+  Flame,
   Moon,
   RefreshCw,
   Settings,
@@ -48,6 +49,9 @@ import { TodayView } from './components/TodayView';
 const TrendsView = lazy(() =>
   import('./components/TrendsView').then((m) => ({ default: m.TrendsView })),
 );
+const ActivityView = lazy(() =>
+  import('./components/ActivityView').then((m) => ({ default: m.ActivityView })),
+);
 const SettingsView = lazy(() =>
   import('./components/SettingsView').then((m) => ({ default: m.SettingsView })),
 );
@@ -59,7 +63,7 @@ function isAbortError(err: unknown): boolean {
   return err instanceof Error && err.name === 'AbortError';
 }
 
-type Tab = 'today' | 'trends' | 'settings';
+type Tab = 'today' | 'trends' | 'activity' | 'settings';
 
 function shiftIsoDate(isoDate: string, delta: number): string {
   const [y, m, d] = isoDate.split('-').map(Number);
@@ -69,7 +73,9 @@ function shiftIsoDate(isoDate: string, delta: number): string {
 
 function resolveInitialTab(): Tab {
   const param = new URLSearchParams(window.location.search).get('tab');
-  return param === 'today' || param === 'trends' || param === 'settings' ? param : 'today';
+  return param === 'today' || param === 'trends' || param === 'activity' || param === 'settings'
+    ? param
+    : 'today';
 }
 
 function resolveInitialLang(): Lang {
@@ -597,7 +603,7 @@ export function App() {
 
   useEffect(() => {
     if (!api) return;
-    if (initialDashLoadedRef.current || tab === 'trends') {
+    if (initialDashLoadedRef.current || tab === 'trends' || tab === 'activity') {
       void loadTrends(trendDays);
     }
   }, [api, loadTrends, tab, trendDays]);
@@ -1027,6 +1033,7 @@ export function App() {
   const navItems = [
     { id: 'today' as const, label: t.tabToday, icon: Activity },
     { id: 'trends' as const, label: t.tabTrends, icon: BarChart3 },
+    { id: 'activity' as const, label: t.tabActivity, icon: Flame },
     { id: 'settings' as const, label: t.tabSettings, icon: Settings },
   ];
 
@@ -1089,7 +1096,7 @@ export function App() {
                   key={item.id}
                   type="button"
                   onClick={() => handleSelectTab(item.id)}
-                  className={`flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium transition ${
+                  className={`flex items-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-xs font-medium transition lg:px-3.5 ${
                     active
                       ? 'bg-emerald-500/15 text-emerald-700 ring-1 ring-emerald-500/30 dark:text-emerald-400 dark:ring-emerald-400/25'
                       : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-white/5 dark:hover:text-zinc-100'
@@ -1273,7 +1280,7 @@ export function App() {
           )}
 
           <PullToRefresh
-            enabled={tab === 'today' || tab === 'trends'}
+            enabled={tab === 'today' || tab === 'trends' || tab === 'activity'}
             refreshing={isAnySyncing}
             pullLabel={t.pullToRefresh}
             releaseLabel={t.releaseToRefresh}
@@ -1308,6 +1315,24 @@ export function App() {
                   }
                 >
                   <TrendsView
+                    lang={lang}
+                    trends={trends}
+                    days={trendDays}
+                    loading={trendsLoading}
+                    onChangeDays={(d) => setTrendDays(d)}
+                  />
+                </Suspense>
+              )}
+              {tab === 'activity' && (
+                <Suspense
+                  fallback={
+                    <div className="space-y-4">
+                      <div className="h-36 animate-pulse rounded-2xl bg-zinc-200/70 dark:bg-zinc-900/70" />
+                      <div className="h-56 animate-pulse rounded-2xl bg-zinc-200/70 dark:bg-zinc-900/70" />
+                    </div>
+                  }
+                >
+                  <ActivityView
                     lang={lang}
                     trends={trends}
                     days={trendDays}
@@ -1376,7 +1401,7 @@ export function App() {
       {/* Mobile Bottom Tab Bar (hidden while on-screen soft keyboard is active) */}
       {!keyboardOpen && (
       <nav className="safe-bottom fixed inset-x-0 bottom-0 z-20 border-t border-zinc-200/85 bg-white dark:border-white/10 dark:bg-zinc-950 md:hidden">
-        <div className="mx-auto grid max-w-lg grid-cols-3 px-2 pt-1.5">
+        <div className="mx-auto grid max-w-lg grid-cols-4 px-2 pt-1.5">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = tab === item.id;

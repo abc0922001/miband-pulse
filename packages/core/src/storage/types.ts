@@ -228,6 +228,12 @@ export interface PulseDataReader {
     endDate: string,
     userId?: string,
   ): Map<string, number>;
+  /** Optional hourly step buckets keyed by YYYY-MM-DD (used for HR + Steps timeline overlay). */
+  getHourlyStepsByDateRange?(
+    startDate: string,
+    endDate: string,
+    userId?: string,
+  ): Map<string, Array<{ ts: number; steps: number }>>;
   getCaloriesByDateRange(
     startDate: string,
     endDate: string,
@@ -284,6 +290,12 @@ export interface AsyncPulseDataReader {
     endDate: string,
     userId?: string,
   ): Promise<Map<string, number>>;
+  /** Optional hourly step buckets keyed by YYYY-MM-DD (used for HR + Steps timeline overlay). */
+  getHourlyStepsByDateRange?(
+    startDate: string,
+    endDate: string,
+    userId?: string,
+  ): Promise<Map<string, Array<{ ts: number; steps: number }>>>;
   getCaloriesByDateRange(
     startDate: string,
     endDate: string,

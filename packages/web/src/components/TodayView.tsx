@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Activity,
   Brain,
@@ -79,6 +79,7 @@ export function TodayView({
   onGoSettings,
 }: TodayViewProps) {
   const t = copy[lang];
+  const [showStepsOverlay, setShowStepsOverlay] = useState(true);
   const activeDate = selectedDate || data?.date || todayDate;
   const prevDate = activeDate ? shiftIsoDate(activeDate, -1) : '';
   const nextDate = activeDate ? shiftIsoDate(activeDate, 1) : '';
@@ -1200,7 +1201,7 @@ export function TodayView({
                       <span>{t.hrCurve}</span>
                       <InfoTip text={t.tipHrCurve} align="left" />
                     </h3>
-                    <div className="flex items-center gap-3 text-[11px] tabular-nums text-zinc-500 dark:text-zinc-400">
+                    <div className="flex items-center gap-2.5 text-[11px] tabular-nums text-zinc-500 dark:text-zinc-400">
                       <span className="hidden md:inline">
                         {t.peakHr}:{' '}
                         <strong className="text-zinc-800 dark:text-zinc-200">
@@ -1219,10 +1220,30 @@ export function TodayView({
                           {data.strain.rawTrimp}
                         </strong>
                       </span>
+                      {(data.hourlyStepsSeries?.length ?? 0) > 0 && (
+                        <button
+                          type="button"
+                          aria-pressed={showStepsOverlay}
+                          onClick={() => setShowStepsOverlay((v) => !v)}
+                          className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-medium transition ${
+                            showStepsOverlay
+                              ? 'border-amber-500/35 bg-amber-500/12 text-amber-700 dark:border-amber-400/30 dark:bg-amber-400/15 dark:text-amber-300'
+                              : 'border-zinc-200 bg-zinc-50 text-zinc-500 hover:text-zinc-800 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
+                          }`}
+                        >
+                          <Footprints className="h-2.5 w-2.5 shrink-0" />
+                          <span>{t.stepsOverlayLabel}</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                   <div className="mt-2">
-                    <HeartRateLineChart series={data.heartRateSeries} />
+                    <HeartRateLineChart
+                      series={data.heartRateSeries}
+                      hourlySteps={data.hourlyStepsSeries}
+                      showSteps={showStepsOverlay}
+                      stepsUnitLabel={t.stepsPerHourUnit}
+                    />
                   </div>
                 </div>
                 <div>

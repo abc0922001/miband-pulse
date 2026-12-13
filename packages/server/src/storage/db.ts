@@ -1589,6 +1589,28 @@ export class PulseDatabase implements PulseDataReader {
     return map;
   }
 
+  getHourlyStepsByDateRange(
+    startDate: string,
+    endDate: string,
+    userId = DEFAULT_USER_ID,
+  ): Map<string, Array<{ ts: number; steps: number }>> {
+    const rows = this.db
+      .prepare(
+        'SELECT date, ts, steps FROM steps_hourly WHERE user_id = ? AND date >= ? AND date <= ? AND steps > 0 ORDER BY ts ASC',
+      )
+      .all(userId, startDate, endDate) as Array<{ date: string; ts: number; steps: number }>;
+    const map = new Map<string, Array<{ ts: number; steps: number }>>();
+    for (const r of rows) {
+      let arr = map.get(r.date);
+      if (!arr) {
+        arr = [];
+        map.set(r.date, arr);
+      }
+      arr.push({ ts: Number(r.ts), steps: Number(r.steps) });
+    }
+    return map;
+  }
+
   getWorkoutsByDateRange(
     startDate: string,
     endDate: string,

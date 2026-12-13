@@ -115,9 +115,17 @@ const TOOLTIP_PILL_CLS =
 
 interface HrChartProps {
   series: Array<{ ts: number; bpm: number }>;
+  hourlySteps?: Array<{ ts: number; steps: number }>;
+  showSteps?: boolean;
+  stepsUnitLabel?: string;
 }
 
-export const HeartRateLineChart = memo(function HeartRateLineChart({ series }: HrChartProps) {
+export const HeartRateLineChart = memo(function HeartRateLineChart({
+  series,
+  hourlySteps,
+  showSteps = true,
+  stepsUnitLabel = 'steps/h',
+}: HrChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const suppressedTouchRef = useRef<{ x: number; y: number } | null>(null);
   const [activeIdx, setActiveIdx] = useState<number | null>(null);
@@ -163,6 +171,38 @@ export const HeartRateLineChart = memo(function HeartRateLineChart({ series }: H
       .join(' ');
     const areaD = `${pathD} L ${toX(safeSeries[safeSeries.length - 1].ts).toFixed(1)} ${H - padY} L ${toX(safeSeries[0].ts).toFixed(1)} ${H - padY} Z`;
     const ticks = [minBpm, Math.round((minBpm + maxBpm) / 2), maxBpm];
+
+    const validSteps = (hourlySteps ?? []).filter(
+      (b) =>
+        Number.isFinite(b.ts) &&
+        Number.isFinite(b.steps) &&
+        b.steps > 0 &&
+        b.ts + 3600 >= minTs &&
+        b.ts <= maxTs,
+    );
+    const maxStepBucket = validSteps.reduce((m, b) => Math.max(m, b.steps), 0);
+    const plotH = H - padY * 2;
+    const spanSec = Math.max(3600, maxTs - minTs);
+    const rawSlotW = (3600 / spanSec) * (W - padX - padR);
+    const stepBarW = Math.max(4, Math.min(22, rawSlotW * 0.68));
+    const stepBars =
+      maxStepBucket > 0
+        ? validSteps.map((b) => {
+            const centerTs = Math.max(minTs, Math.min(maxTs, b.ts + 1800));
+            const bh = Math.max(3, (b.steps / maxStepBucket) * (plotH * 0.36));
+            const cx = toX(centerTs);
+            const x = Math.max(padX, Math.min(W - padR - stepBarW, cx - stepBarW / 2));
+            return {
+              ts: b.ts,
+              steps: b.steps,
+              x,
+              y: H - padY - bh,
+              w: stepBarW,
+              h: bh,
+            };
+          })
+        : [];
+
     return {
       minTs,
       maxTs,
@@ -171,10 +211,11 @@ export const HeartRateLineChart = memo(function HeartRateLineChart({ series }: H
       pathD,
       areaD,
       ticks,
+      stepBars,
       startLabel: formatHrTime(minTs),
       endLabel: formatHrTime(maxTs),
     };
-  }, [safeSeries, W]);
+  }, [safeSeries, hourlySteps, W]);
 
   if (!geometry) {
     return (
@@ -182,10 +223,14 @@ export const HeartRateLineChart = memo(function HeartRateLineChart({ series }: H
     );
   }
 
-  const { toX, toY, pathD, areaD, ticks, startLabel, endLabel } = geometry;
+  const { toX, toY, pathD, areaD, ticks, stepBars, startLabel, endLabel } = geometry;
   const activePoint = activeIdx != null ? safeSeries[activeIdx] : null;
   const ax = activePoint ? toX(activePoint.ts) : 0;
   const ay = activePoint ? toY(activePoint.bpm) : 0;
+  const activeStepBucket =
+    showSteps && activePoint && stepBars.length > 0
+      ? stepBars.find((b) => activePoint.ts >= b.ts && activePoint.ts < b.ts + 3600) ?? null
+      : null;
 
   function handlePointer(e: ReactPointerEvent<SVGSVGElement>, isTap = false) {
     if (!isTap && suppressedTouchRef.current) {
@@ -212,6 +257,14 @@ export const HeartRateLineChart = memo(function HeartRateLineChart({ series }: H
           <span className="text-zinc-500 dark:text-zinc-400">{formatHrTime(activePoint.ts)}</span>
           <span className="mx-1.5 text-zinc-300 dark:text-zinc-600">·</span>
           <strong className="text-cyan-600 dark:text-cyan-400">{activePoint.bpm} bpm</strong>
+          {activeStepBucket && (
+            <>
+              <span className="mx-1.5 text-zinc-300 dark:text-zinc-600">·</span>
+              <strong className="text-amber-600 dark:text-amber-400">
+                {activeStepBucket.steps.toLocaleString()} {stepsUnitLabel}
+              </strong>
+            </>
+          )}
         </div>
       )}
       <svg
@@ -251,6 +304,22 @@ export const HeartRateLineChart = memo(function HeartRateLineChart({ series }: H
             </text>
           </g>
         ))}
+        {showSteps &&
+          stepBars.map((bar) => {
+            const isActiveBar = activeStepBucket?.ts === bar.ts;
+            return (
+              <rect
+                key={`steps-${bar.ts}`}
+                x={bar.x}
+                y={bar.y}
+                width={bar.w}
+                height={bar.h}
+                rx="2.5"
+                fill="#f59e0b"
+                opacity={isActiveBar ? 0.38 : 0.16}
+              />
+            );
+          })}
         <path d={areaD} fill="url(#hrArea)" />
         <path d={pathD} fill="none" stroke="#06b6d4" strokeWidth="2.2" strokeLinejoin="round" />
         {activePoint && (

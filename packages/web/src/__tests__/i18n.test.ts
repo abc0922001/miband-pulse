@@ -157,6 +157,8 @@ describe('i18n multi-language support (zh-TW, zh-CN, en)', () => {
       'daytimeStressTitle',
       'stressTrendTitle',
       'travelTitle',
+      'activityTitle',
+      'comparisonTitle',
     ];
 
     const compactLabelsAndBtns: CopyKey[] = [
@@ -191,6 +193,17 @@ describe('i18n multi-language support (zh-TW, zh-CN, en)', () => {
       'cadenceLabel',
       'strideLabel',
       'gctLabel',
+      'tabActivity',
+      'comparisonColMetric',
+      'comparisonColToday',
+      'comparisonCol7d',
+      'comparisonCol30d',
+      'stepsOverlayLabel',
+      'workoutFilterAll',
+      'workoutFilterRun',
+      'workoutFilterRide',
+      'workoutFilterWalk',
+      'workoutFilterOther',
     ];
 
     // Paired header + badge/button rows that share a single horizontal line on 390px phones

@@ -3,6 +3,7 @@ import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { App } from '../App';
+import { ActivityView } from '../components/ActivityView';
 import { TodayView } from '../components/TodayView';
 import { TrendsView } from '../components/TrendsView';
 import { demoApiRequest } from '../lib/demoData';
@@ -141,10 +142,24 @@ describe('App render smoke check', () => {
           onChangeDays: () => {},
         }),
       );
+      expect(trendsHtml).toContain(t.comparisonTitle);
       expect(trendsHtml).toContain(t.stressTrendTitle);
       expect(trendsHtml).toContain(t.stressHrvCalloutTitle);
-      expect(trendsHtml).toContain(t.cardioFitnessHillyExcludedHint.replace('{n}', '1'));
-      expect(trendsHtml).toContain(t.workoutDetailsExpand);
+
+      const activityHtml = renderToString(
+        createElement(ActivityView, {
+          lang,
+          trends,
+          days: 30,
+          onChangeDays: () => {},
+        }),
+      );
+      expect(activityHtml.replaceAll('&amp;', '&')).toContain(t.activityTitle);
+      expect(activityHtml).toContain(t.trainingLoadTitle);
+      expect(activityHtml).toContain(t.cardioFitnessTitle);
+      expect(activityHtml).toContain(t.cardioFitnessHillyExcludedHint.replace('{n}', '1'));
+      expect(activityHtml).toContain(t.workoutDetailsExpand);
+      expect(activityHtml).toContain(t.workoutFilterAll);
     }
   });
 });

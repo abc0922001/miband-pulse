@@ -755,9 +755,9 @@ export function SettingsView({
   const isAdmin = !isStandalone && activeUser?.role === 'admin';
 
   return (
-    <div className="grid grid-cols-1 gap-4 md:grid-cols-2 md:items-start">
+    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         {/* Mi Fitness Account Card */}
-        <div className="rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs dark:border-white/8 dark:bg-zinc-900/70 dark:shadow-none md:p-5">
+        <div className="flex flex-col rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs dark:border-white/8 dark:bg-zinc-900/70 dark:shadow-none md:p-5">
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-[13px] font-semibold tracking-tight text-zinc-800 dark:text-zinc-200">
               {t.miAccountSection}
@@ -792,7 +792,7 @@ export function SettingsView({
               <div className="h-10 animate-pulse rounded-xl bg-zinc-100 dark:bg-zinc-800/50" />
             </div>
           ) : miStatus?.connected ? (
-            <div className="mt-3 space-y-3">
+            <div className="mt-3 flex flex-1 flex-col gap-3">
               <div className="rounded-xl border border-zinc-200/80 bg-zinc-50 p-3 text-xs text-zinc-700 dark:border-transparent dark:bg-zinc-950/80 dark:text-zinc-300">
                 <div>
                   {t.userIdLabel}:{' '}
@@ -904,7 +904,7 @@ export function SettingsView({
               </details>
 
               {confirmDisconnectMi ? (
-                <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3">
+                <div className="mt-auto rounded-xl border border-rose-500/30 bg-rose-500/10 p-3">
                   <p className="text-xs leading-relaxed text-rose-800 dark:text-rose-200">
                     {t.disconnectMiConfirm}
                   </p>
@@ -932,14 +932,14 @@ export function SettingsView({
                   type="button"
                   disabled={busy || syncBusy || bgSyncing}
                   onClick={() => setConfirmDisconnectMi(true)}
-                  className="w-full rounded-xl border border-rose-500/30 bg-rose-500/10 py-2 text-xs font-medium text-rose-700 hover:bg-rose-500/20 disabled:opacity-50 dark:text-rose-300"
+                  className="mt-auto w-full rounded-xl border border-rose-500/30 bg-rose-500/10 py-2.5 text-xs font-medium text-rose-700 hover:bg-rose-500/20 disabled:opacity-50 dark:text-rose-300"
                 >
                   {t.disconnectMi}
                 </button>
               )}
             </div>
           ) : (
-            <form onSubmit={handlePasswordLogin} className="mt-3 space-y-3">
+            <form onSubmit={handlePasswordLogin} className="mt-3 flex flex-1 flex-col gap-3">
               <div>
                 <label className="mb-1 block text-xs text-zinc-600 dark:text-zinc-400">
                   {t.emailLabel}
@@ -1132,7 +1132,7 @@ export function SettingsView({
         {profile ? (
           <form
             onSubmit={handleSaveProfile}
-            className="space-y-3 rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs dark:border-white/8 dark:bg-zinc-900/70 dark:shadow-none md:p-5"
+            className="flex flex-col gap-3 rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs dark:border-white/8 dark:bg-zinc-900/70 dark:shadow-none md:p-5"
           >
             <h3 className="flex items-center gap-1.5 text-[13px] font-semibold tracking-tight text-zinc-800 dark:text-zinc-200">
               <Sliders className="h-3.5 w-3.5 text-indigo-500 dark:text-indigo-400" />
@@ -1373,7 +1373,7 @@ export function SettingsView({
             <button
               type="submit"
               disabled={profileSaving}
-              className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-zinc-900 py-2.5 text-xs font-semibold text-white hover:bg-zinc-800 disabled:opacity-60 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-white"
+              className="mt-auto flex w-full items-center justify-center gap-1.5 rounded-xl bg-zinc-900 py-2.5 text-xs font-semibold text-white hover:bg-zinc-800 disabled:opacity-60 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-white"
             >
               {profileSaving ? (
                 <>

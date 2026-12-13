@@ -768,6 +768,27 @@ export class CapacitorSqliteHealthStore implements MobileHealthStore {
     return map;
   }
 
+  async getHourlyStepsByDateRange(
+    startDate: string,
+    endDate: string,
+  ): Promise<Map<string, Array<{ ts: number; steps: number }>>> {
+    const db = await this.ensureDb();
+    const res = await db.query(
+      'SELECT date, ts, steps FROM steps_hourly WHERE date >= ? AND date <= ? AND steps > 0 ORDER BY ts ASC',
+      [startDate, endDate],
+    );
+    const map = new Map<string, Array<{ ts: number; steps: number }>>();
+    for (const r of (res.values ?? []) as Array<{ date: string; ts: number; steps: number }>) {
+      let arr = map.get(r.date);
+      if (!arr) {
+        arr = [];
+        map.set(r.date, arr);
+      }
+      arr.push({ ts: Number(r.ts), steps: Number(r.steps) });
+    }
+    return map;
+  }
+
   async getCaloriesByDateRange(startDate: string, endDate: string): Promise<Map<string, number>> {
     const db = await this.ensureDb();
     const res = await db.query(
@@ -1143,6 +1164,25 @@ export class InMemoryHealthStore implements MobileHealthStore {
       if (v.date >= startDate && v.date <= endDate) {
         map.set(v.date, (map.get(v.date) ?? 0) + v.steps);
       }
+    }
+    return map;
+  }
+
+  async getHourlyStepsByDateRange(
+    startDate: string,
+    endDate: string,
+  ): Promise<Map<string, Array<{ ts: number; steps: number }>>> {
+    const map = new Map<string, Array<{ ts: number; steps: number }>>();
+    const entries = [...this.steps.entries()]
+      .filter(([, v]) => v.date >= startDate && v.date <= endDate && v.steps > 0)
+      .sort(([a], [b]) => a - b);
+    for (const [ts, v] of entries) {
+      let arr = map.get(v.date);
+      if (!arr) {
+        arr = [];
+        map.set(v.date, arr);
+      }
+      arr.push({ ts, steps: v.steps });
     }
     return map;
   }

@@ -295,6 +295,42 @@ export interface CardioFitnessResult {
   normRange?: Vo2NormRange;
 }
 
+export type ComparisonMetricKey =
+  | 'recovery'
+  | 'hrv'
+  | 'rhr'
+  | 'sleep'
+  | 'spo2'
+  | 'steps'
+  | 'activeCalories'
+  | 'strain'
+  | 'stress';
+
+export type ComparisonSentiment = 'positive' | 'negative' | 'neutral';
+
+export interface ComparisonWindowStat {
+  avg: number | null;
+  delta: number | null;
+  count: number;
+  sentiment: ComparisonSentiment;
+}
+
+export interface ComparisonMetricRow {
+  key: ComparisonMetricKey;
+  todayValue: number;
+  w7: ComparisonWindowStat;
+  w30: ComparisonWindowStat;
+}
+
+export interface PeriodComparisonResult {
+  targetDate: string;
+  isTargetToday: boolean;
+  days7d: number;
+  days30d: number;
+  rows: ComparisonMetricRow[];
+  excludedMetrics: ComparisonMetricKey[];
+}
+
 export interface DailyOverview {
   date: string;
   recovery: RecoveryResult;
@@ -323,6 +359,7 @@ export interface DailyOverview {
   sleepStages: SleepStage[];
   sleepWindow: { startTime: number; endTime: number } | null;
   heartRateSeries: Array<{ ts: number; bpm: number }>;
+  hourlyStepsSeries?: Array<{ ts: number; steps: number }>;
   stressSeries?: Array<{ ts: number; value: number }>;
   miConnected?: boolean;
   syncStatus?: SyncStatusInfo;
@@ -341,6 +378,7 @@ export interface TrendPoint {
   sleepDurationMin: number;
   hrvMs: number | null;
   restingHrBpm: number | null;
+  spo2Avg?: number | null;
   stressAvg?: number | null;
   highStressMin?: number;
   steps: number;
@@ -359,6 +397,7 @@ export interface TrendsResponse {
   bmrCalories?: number | null;
   avgStress?: number | null;
   stressHrvCorrelation?: StressHrvCorrelation | null;
+  periodComparison?: PeriodComparisonResult | null;
   workouts?: WorkoutSummary[];
   points: TrendPoint[];
 }

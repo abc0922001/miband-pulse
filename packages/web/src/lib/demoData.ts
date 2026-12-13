@@ -3,10 +3,15 @@ import type {
   AccountInfoResponse,
   AuthUser,
   CardioFitnessResult,
+  ComparisonMetricKey,
+  ComparisonMetricRow,
+  ComparisonSentiment,
+  ComparisonWindowStat,
   DailyOverview,
   FamilyMemberSummary,
   HealthMonitorResult,
   MiStatusResponse,
+  PeriodComparisonResult,
   RecoveryResult,
   SleepStage,
   StressAnalysisResult,
@@ -890,6 +895,34 @@ function buildDayForMember(member: DemoMemberState, isoDate: string, todayIso: s
   const bmrCalories = calcDemoBmr(member.profile);
   const totalCalories = bmrCalories != null ? bmrCalories + activeCalories : null;
 
+  // Hourly steps series distributed realistically across awake hours (peaking at workout & lunch)
+  const hourlyStepsSeries: Array<{ ts: number; steps: number }> = [];
+  const lastHourIdx = Math.min(22, Math.floor((endHourSec - dayStart) / 3600));
+  const rawWeights: Array<{ hour: number; w: number }> = [];
+  const workoutHour = Math.floor((workoutCenterSec - dayStart) / 3600);
+  for (let h = 6; h <= lastHourIdx; h++) {
+    let w = 0.35 + seededUnit(seed + h * 19) * 0.45;
+    if (isHardWorkoutDay && h === workoutHour) w += 4.2;
+    else if (h === 8 || h === 12 || h === 18) w += 1.3;
+    else if (h === 14 || h === 15) w *= 0.25; // sedentary afternoon desk block
+    rawWeights.push({ hour: h, w });
+  }
+  const weightSum = rawWeights.reduce((s, x) => s + x.w, 0);
+  if (weightSum > 0 && steps > 0) {
+    let allocated = 0;
+    for (let i = 0; i < rawWeights.length; i++) {
+      const { hour, w } = rawWeights[i];
+      const bucketSteps =
+        i === rawWeights.length - 1
+          ? Math.max(0, steps - allocated)
+          : Math.round((w / weightSum) * steps);
+      allocated += bucketSteps;
+      if (bucketSteps > 0) {
+        hourlyStepsSeries.push({ ts: dayStart + hour * 3600, steps: bucketSteps });
+      }
+    }
+  }
+
   const overview: DailyOverview = {
     date: isoDate,
     recovery,
@@ -986,6 +1019,7 @@ function buildDayForMember(member: DemoMemberState, isoDate: string, todayIso: s
     sleepStages,
     sleepWindow,
     heartRateSeries,
+    hourlyStepsSeries,
     stressSeries,
     miConnected: member.miStatus.connected,
     syncStatus: member.miStatus.syncStatus,
@@ -1004,6 +1038,7 @@ function buildDayForMember(member: DemoMemberState, isoDate: string, todayIso: s
     sleepDurationMin: durationMin,
     hrvMs,
     restingHrBpm,
+    spo2Avg,
     stressAvg,
     highStressMin: stress.highStressMin,
     steps,
@@ -1065,6 +1100,7 @@ function buildPendingDayOverview(member: DemoMemberState, isoDate: string): Dail
     sleepStages: [],
     sleepWindow: null,
     heartRateSeries: [],
+    hourlyStepsSeries: [],
     miConnected: member.miStatus.connected,
     syncStatus: member.miStatus.syncStatus,
     syncing: false,
@@ -1092,6 +1128,91 @@ function getMemberTrendsAndDays(member: DemoMemberState): {
 
   allWorkouts.sort((a, b) => b.startTime - a.startTime);
   return { daysByDate, points, allWorkouts };
+}
+
+function buildDemoPeriodComparison(
+  allPoints: TrendPoint[],
+  targetDate: string,
+): PeriodComparisonResult {
+  const byDate = new Map(allPoints.map((p) => [p.date, p]));
+  const target = byDate.get(targetDate) ?? allPoints[allPoints.length - 1];
+  const start7d = addDaysIso(targetDate, -7);
+  const start30d = addDaysIso(targetDate, -30);
+  const endPrior = addDaysIso(targetDate, -1);
+  const prior7d = allPoints.filter((p) => p.date >= start7d && p.date <= endPrior);
+  const prior30d = allPoints.filter((p) => p.date >= start30d && p.date <= endPrior);
+
+  type Spec = {
+    key: ComparisonMetricKey;
+    polarity: 'higher_better' | 'lower_better' | 'cumulative';
+    deadband: number;
+    decimals: 0 | 1;
+    geometric?: boolean;
+    extract: (p: TrendPoint) => number | null;
+  };
+
+  const specs: Spec[] = [
+    { key: 'recovery', polarity: 'higher_better', deadband: 2, decimals: 0, extract: (p) => p.recoveryScore },
+    { key: 'hrv', polarity: 'higher_better', deadband: 1, decimals: 1, geometric: true, extract: (p) => p.hrvMs },
+    { key: 'rhr', polarity: 'lower_better', deadband: 1, decimals: 1, extract: (p) => p.restingHrBpm },
+    { key: 'sleep', polarity: 'higher_better', deadband: 10, decimals: 0, extract: (p) => (p.sleepDurationMin > 0 ? p.sleepDurationMin : null) },
+    { key: 'spo2', polarity: 'higher_better', deadband: 0.5, decimals: 1, extract: (p) => p.spo2Avg ?? null },
+    { key: 'steps', polarity: 'cumulative', deadband: 300, decimals: 0, extract: (p) => (p.steps > 0 ? p.steps : null) },
+    { key: 'activeCalories', polarity: 'cumulative', deadband: 30, decimals: 0, extract: (p) => ((p.activeCalories ?? 0) > 0 ? (p.activeCalories ?? 0) : null) },
+    { key: 'strain', polarity: 'cumulative', deadband: 3, decimals: 0, extract: (p) => (p.strainPct > 0 ? p.strainPct : null) },
+    { key: 'stress', polarity: 'lower_better', deadband: 2, decimals: 0, extract: (p) => p.stressAvg ?? null },
+  ];
+
+  const roundVal = (v: number, dec: 0 | 1) => (dec === 1 ? round1(v) : Math.round(v));
+  const avgOf = (vals: number[], geo?: boolean): number | null => {
+    if (vals.length === 0) return null;
+    if (geo) {
+      const lnMean = vals.reduce((s, v) => s + Math.log(v), 0) / vals.length;
+      return Math.exp(lnMean);
+    }
+    return vals.reduce((s, v) => s + v, 0) / vals.length;
+  };
+  const makeStat = (todayVal: number, vals: number[], spec: Spec): ComparisonWindowStat => {
+    const rawAvg = avgOf(vals, spec.geometric);
+    if (rawAvg == null) return { avg: null, delta: null, count: 0, sentiment: 'neutral' };
+    const avg = roundVal(rawAvg, spec.decimals);
+    const delta = roundVal(todayVal - avg, spec.decimals);
+    let sentiment: ComparisonSentiment = 'neutral';
+    if (Math.abs(delta) >= spec.deadband) {
+      if (spec.polarity === 'higher_better') sentiment = delta > 0 ? 'positive' : 'negative';
+      else if (spec.polarity === 'lower_better') sentiment = delta < 0 ? 'positive' : 'negative';
+      else sentiment = delta > 0 ? 'positive' : 'neutral';
+    }
+    return { avg, delta, count: vals.length, sentiment };
+  };
+
+  const rows: ComparisonMetricRow[] = [];
+  const excludedMetrics: ComparisonMetricKey[] = [];
+  for (const spec of specs) {
+    const tv = target ? spec.extract(target) : null;
+    if (tv == null) {
+      excludedMetrics.push(spec.key);
+      continue;
+    }
+    const todayValue = roundVal(tv, spec.decimals);
+    const v7 = prior7d.map(spec.extract).filter((v): v is number => v != null);
+    const v30 = prior30d.map(spec.extract).filter((v): v is number => v != null);
+    rows.push({
+      key: spec.key,
+      todayValue,
+      w7: makeStat(todayValue, v7, spec),
+      w30: makeStat(todayValue, v30, spec),
+    });
+  }
+
+  return {
+    targetDate,
+    isTargetToday: true,
+    days7d: prior7d.length,
+    days30d: prior30d.length,
+    rows,
+    excludedMetrics,
+  };
 }
 
 export async function demoPingServer(): Promise<PingResult> {
@@ -1205,6 +1326,7 @@ export async function demoApiRequest<T>(path: string, init: RequestInit = {}): P
       bmrCalories: calcDemoBmr(active.profile),
       avgStress,
       stressHrvCorrelation,
+      periodComparison: buildDemoPeriodComparison(points, getTodayIsoDate()),
       workouts: allWorkouts.filter((w) => w.date >= startIso),
       points: slice,
     };

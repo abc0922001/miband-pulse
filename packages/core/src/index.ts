@@ -18,6 +18,7 @@ export * from './analytics/trainingLoad.js';
 export * from './analytics/fitness.js';
 export * from './analytics/energy.js';
 export * from './analytics/travel.js';
+export * from './analytics/comparison.js';
 export * from './analytics/dashboard.js';
 
 export * from './sync/engine.js';

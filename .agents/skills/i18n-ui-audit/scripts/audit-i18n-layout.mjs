@@ -50,6 +50,7 @@ const MIME_TYPES = {
 const APP_SCENARIOS = [
   { id: 'app-today-mobile', kind: 'app', path: '/miband-pulse/demo/', tab: 'today', theme: 'dark', width: 390, height: 1500, mobile: true },
   { id: 'app-trends-mobile', kind: 'app', path: '/miband-pulse/demo/', tab: 'trends', theme: 'light', width: 390, height: 1850, mobile: true },
+  { id: 'app-activity-mobile', kind: 'app', path: '/miband-pulse/demo/', tab: 'activity', theme: 'dark', width: 390, height: 1850, mobile: true },
   { id: 'app-settings-mobile', kind: 'app', path: '/miband-pulse/demo/', tab: 'settings', theme: 'dark', width: 390, height: 1850, mobile: true },
   { id: 'app-today-desktop', kind: 'app', path: '/miband-pulse/demo/', tab: 'today', theme: 'dark', width: 1280, height: 900, mobile: false },
 ];
