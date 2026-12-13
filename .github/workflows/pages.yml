@@ -40,7 +40,9 @@ jobs:
           cache: "npm"
       - run: npm ci
       - name: Verify landing-page & distribution link contracts
-        run: npx vitest run scripts/obtainium-links.test.mjs scripts/generate-altstore-source.test.mjs
+        run: npx vitest run scripts/obtainium-links.test.mjs scripts/generate-altstore-source.test.mjs scripts/site-i18n.test.mjs
+      - name: Build @miband-pulse/core
+        run: npm run build -w @miband-pulse/core
       - name: Build Nightly Web Demo (from main)
         run: |
           BASE_VER="$(node -p "require('./package.json').version")"

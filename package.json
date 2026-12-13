@@ -26,7 +26,7 @@
     "typecheck": "npm run build -w @miband-pulse/core && npm run typecheck -w @miband-pulse/server && npm run typecheck -w @miband-pulse/web && npm run typecheck -w @miband-pulse/mobile",
     "test": "vitest run",
     "telemetry:verify": "node scripts/verify-umami.mjs",
-    "build:pages": "npm run build:demo -w @miband-pulse/web && npm run build:demo:nightly -w @miband-pulse/web && node scripts/build-site.mjs"
+    "build:pages": "npm run build -w @miband-pulse/core && npm run build:demo -w @miband-pulse/web && npm run build:demo:nightly -w @miband-pulse/web && node scripts/build-site.mjs"
   },
   "devDependencies": {
     "concurrently": "^9.1.2",
