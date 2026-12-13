@@ -417,7 +417,10 @@ export function SettingsView({
       const errMsg = err instanceof Error ? err.message : String(err);
       if (
         challenge?.type === 'captcha' ||
-        (challenge?.type === 'otp' && /verification session expired|sign in again/i.test(errMsg))
+        (challenge?.type === 'otp' &&
+          /verification session expired|sign in again|sign in here again|account\.xiaomi\.com/i.test(
+            errMsg,
+          ))
       ) {
         setChallenge(null);
         setCaptchaCode('');

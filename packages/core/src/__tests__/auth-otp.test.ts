@@ -386,6 +386,95 @@ describe('Xiaomi Passport OTP Login (Phone SMS & Email)', () => {
     );
   });
 
+  it('prioritizes phone when /identity/list returns empty options for a phone login and surfaces setEmail security-setup guidance', async () => {
+    const seenUrls: string[] = [];
+
+    const transport: MiHttpTransport = {
+      async request(req: MiHttpRequest): Promise<MiHttpResponse> {
+        seenUrls.push(req.url);
+        if (req.url.includes('/pass/serviceLogin?sid=miothealth')) {
+          return jsonRes({
+            _sign: 'sign_bind',
+            qs: '?sid=miothealth&_json=true',
+            callback: 'https://sts-hlth.io.mi.com/healthapp/sts',
+          });
+        }
+        if (req.url.includes('/pass/serviceLoginAuth2')) {
+          return jsonRes({
+            code: 0,
+            desc: '成功',
+            notificationUrl:
+              'https://account.xiaomi.com/fe/service/identity/authStart?context=ctx_bind&sid=miothealth',
+          });
+        }
+        if (req.url.includes('/fe/service/identity/authStart')) {
+          return { status: 200, ok: true, headers: {}, setCookies: [], text: 'html' };
+        }
+        if (req.url.includes('/identity/list')) {
+          return jsonRes(
+            {
+              code: 0,
+              flag: 0,
+              option: 0,
+              options: [],
+              retrieveType: 'bind',
+              location: 'https://account.xiaomi.com/identity/set/security/info/strat',
+            },
+            { setCookies: ['identity_session=sess_bind; Path=/'] },
+          );
+        }
+        if (req.url.includes('/identity/auth/verifyPhone?_flag=4')) {
+          return jsonRes({ code: 0, maskedPhone: '+886975****19' });
+        }
+        if (req.url.includes('/identity/auth/sendPhoneTicket')) {
+          return jsonRes({ code: 0, desc: '成功' });
+        }
+        if (req.url.includes('/identity/auth/verifyPhone?')) {
+          return jsonRes({
+            code: 0,
+            location: 'https://account.xiaomi.com/identity/set/security/info/strat',
+          });
+        }
+        if (req.url.includes('/identity/set/security/info/strat')) {
+          return {
+            status: 302,
+            ok: false,
+            headers: { location: 'https://account.xiaomi.com/pass2/userinfo/start?userId=1' },
+            setCookies: [],
+            text: '',
+          };
+        }
+        if (req.url.includes('/pass2/userinfo/start')) {
+          return {
+            status: 302,
+            ok: false,
+            headers: { location: 'https://account.xiaomi.com/fe/service/setEmail?userId=1' },
+            setCookies: [],
+            text: '',
+          };
+        }
+        if (req.url.includes('/fe/service/setEmail')) {
+          return { status: 200, ok: true, headers: {}, setCookies: [], text: '<html>setEmail</html>' };
+        }
+        throw new Error(`Unexpected request: ${req.method ?? 'GET'} ${req.url}`);
+      },
+    };
+
+    const outcome = await loginWithPassword('+886975692219', 'secret', 'wb_bind', undefined, transport);
+    expect(outcome.status).toBe('challenge');
+    if (outcome.status !== 'challenge') return;
+
+    // Phone was tried first without hitting sendEmailTicket
+    expect(outcome.challenge.channel).toBe('phone');
+    expect(outcome.challenge.maskedTarget).toBe('+886975****19');
+    expect(seenUrls.some((u) => u.includes('sendEmailTicket'))).toBe(false);
+
+    // Post-OTP redirect to /fe/service/setEmail produces clear actionable guidance
+    await expect(verifyEmailOtp(outcome.challenge.challengeId, '088742', transport)).rejects.toThrow(
+      /account\.xiaomi\.com/i,
+    );
+  });
+
   it('prevents stale host-only identity_session from shadowing refreshed .xiaomi.com cookie', () => {
     const jar = new SimpleCookieJar();
     jar.ingestSetCookies(['identity_session=stale_host_only; Path=/'], 'account.xiaomi.com');

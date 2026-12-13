@@ -388,6 +388,7 @@ async function followStsRedirects(
   cUserId: string;
   userId: string;
   passToken: string;
+  finalUrl: string;
 }> {
   let currentUrl = startUrl;
   let region = extractRegionFromUrl(startUrl) ?? '';
@@ -453,7 +454,7 @@ async function followStsRedirects(
     break;
   }
 
-  return { serviceToken, ssecurity, region, cUserId, userId, passToken };
+  return { serviceToken, ssecurity, region, cUserId, userId, passToken, finalUrl: currentUrl };
 }
 
 export type OtpChannel = 'email' | 'phone';
@@ -620,9 +621,21 @@ async function exchangeAuthObject(
   };
 }
 
+function looksLikePhoneIdentifier(identifier: string): boolean {
+  const trimmed = identifier.trim();
+  return !trimmed.includes('@') && /^\+?[\d][\d\s-]{6,18}$/.test(trimmed);
+}
+
+function isSecuritySetupInterstitialUrl(url: string): boolean {
+  return /\/(?:fe\/service\/setEmail|pass2\/userinfo\/start|identity\/set\/security\/info)/i.test(
+    url,
+  );
+}
+
 function parseSupportedOtpFlags(
   listObj: Record<string, unknown> | null,
   notificationUrl: string,
+  loginIdentifier = '',
 ): OtpFlag[] {
   const ordered: OtpFlag[] = [];
   const pushUnique = (val: unknown) => {
@@ -646,13 +659,17 @@ function parseSupportedOtpFlags(
 
   if (ordered.length > 0) return ordered;
 
-  // Fallback when `/identity/list` did not return structured options: check URL hint, try both.
+  // Fallback when `/identity/list` returned empty options (e.g. phone-login bind check):
+  // check URL hint or phone-shaped login identifier so SMS is tried first.
   try {
     const u = new URL(notificationUrl);
     const hint = u.searchParams.get('flag') ?? u.searchParams.get('_flag');
     if (hint === '4') return [4, 8];
   } catch {
     // ignore malformed URL
+  }
+  if (looksLikePhoneIdentifier(loginIdentifier)) {
+    return [4, 8];
   }
   return [8, 4];
 }
@@ -707,7 +724,7 @@ async function warmOtpSession(session: PendingSession, transport: MiHttpTranspor
     }
   }
 
-  const flags = parseSupportedOtpFlags(listObj, finalNotificationUrl);
+  const flags = parseSupportedOtpFlags(listObj, finalNotificationUrl, session.email);
   session.availableFlags = flags;
   if (!session.activeFlag || !flags.includes(session.activeFlag)) {
     session.activeFlag = flags[0];
@@ -934,7 +951,8 @@ export async function sendEmailOtp(
     }
 
     lastError = attempt.desc;
-    if (attempt.unavailable && session.availableFlags && session.availableFlags.length > 1) {
+    const channelUnusable = attempt.unavailable || attempt.code === 66108;
+    if (channelUnusable && session.availableFlags && session.availableFlags.length > 1) {
       session.availableFlags = session.availableFlags.filter((f) => f !== flag);
     }
   }
@@ -1081,6 +1099,7 @@ export async function verifyEmailOtp(
     cUserId: string;
     userId: string;
     passToken: string;
+    finalUrl: string;
   } | null = null;
 
   const finishUrl = obj.location
@@ -1226,6 +1245,14 @@ export async function verifyEmailOtp(
   }
 
   pendingSessions.delete(challengeId);
+  if (
+    isSecuritySetupInterstitialUrl(finishUrl) ||
+    (finishSts?.finalUrl && isSecuritySetupInterstitialUrl(finishSts.finalUrl))
+  ) {
+    throw new Error(
+      'Xiaomi requires completing account security setup (such as binding a recovery email) before signing in. Please sign in once at account.xiaomi.com, finish the prompt, and then sign in here again.',
+    );
+  }
   throw new Error(
     `OTP verified, but final login returned code ${authCode} (${String(authObj.desc ?? authObj.description ?? '')}). Please try signing in again.`,
   );
