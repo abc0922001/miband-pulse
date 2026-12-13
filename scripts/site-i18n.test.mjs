@@ -1,0 +1,49 @@
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+describe('Landing page (site/index.html) multi-language i18n parity', () => {
+  const siteHtml = readFileSync(join(root, 'site/index.html'), 'utf8');
+
+  it('has zero legacy lang="zh" elements and exact parity across zh-TW, zh-CN, and en', () => {
+    const legacyZh = siteHtml.match(/(?<![-\w])lang="zh"/g) ?? [];
+    const zhTW = siteHtml.match(/(?<![-\w])lang="zh-TW"/g) ?? [];
+    const zhCN = siteHtml.match(/(?<![-\w])lang="zh-CN"/g) ?? [];
+    const en = siteHtml.match(/(?<![-\w])lang="en"/g) ?? [];
+
+    expect(legacyZh).toHaveLength(0);
+    expect(zhTW.length).toBeGreaterThan(100);
+    expect(zhCN).toHaveLength(zhTW.length);
+    expect(en).toHaveLength(zhTW.length);
+  });
+
+  it('renders the scalable Globe language dropdown with zh-TW, zh-CN, and en options', () => {
+    expect(siteHtml).toContain('id="langSwitcher"');
+    expect(siteHtml).toContain('id="langMenu"');
+    expect(siteHtml).toContain('data-lang-option="zh-TW"');
+    expect(siteHtml).toContain('data-lang-option="zh-CN"');
+    expect(siteHtml).toContain('data-lang-option="en"');
+  });
+
+  it('preserves latest APK & IPA version placeholders across pill and all 3 languages', () => {
+    expect(siteHtml.match(/__LATEST_APK_VERSION__/g) ?? []).toHaveLength(4);
+    expect(siteHtml.match(/__LATEST_IPA_VERSION__/g) ?? []).toHaveLength(4);
+    expect(siteHtml).toContain('__LATEST_APK_URL__');
+    expect(siteHtml).toContain('__LATEST_IPA_URL__');
+  });
+
+  it('contains CSS visibility rules for all 3 language states and H1 CJK typography', () => {
+    expect(siteHtml).toContain("[data-lang='zh-TW'] [lang='zh-CN']");
+    expect(siteHtml).toContain("[data-lang='zh-CN'] [lang='zh-TW']");
+    expect(siteHtml).toContain("[data-lang='en'] [lang='zh-CN']");
+    expect(siteHtml).toContain("[data-lang='zh-CN'] h1");
+  });
+
+  it('wires demo links with data-demo-base so language preference carries into the live Demo', () => {
+    const demoBases = siteHtml.match(/data-demo-base="\.\/demo\/(?:nightly\/)?"/g) ?? [];
+    expect(demoBases.length).toBeGreaterThanOrEqual(4);
+  });
+});

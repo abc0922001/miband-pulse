@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-Hant" data-lang="zh">
+<html lang="zh-Hant" data-lang="zh-TW">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -63,24 +63,58 @@
     ></script>
     <script>
       (function () {
+        var TITLES = {
+          'zh-TW': 'MiBand Pulse — 小米手環的恢復度、負荷與睡眠分析',
+          'zh-CN': 'MiBand Pulse — 小米手环的恢复度、负荷与睡眠分析',
+          en: 'MiBand Pulse — Recovery, Strain & Sleep for Mi Band',
+        };
+        var HTML_LANGS = { 'zh-TW': 'zh-Hant', 'zh-CN': 'zh-Hans', en: 'en' };
+        function resolveLang(raw) {
+          var s = String(raw || '').trim().toLowerCase().replace(/_/g, '-');
+          if (!s) return null;
+          if (s === 'en' || s.indexOf('en-') === 0) return 'en';
+          if (
+            s === 'zh-cn' ||
+            s.indexOf('zh-cn-') === 0 ||
+            s === 'zh-sg' ||
+            s.indexOf('zh-sg-') === 0 ||
+            s === 'zh-hans' ||
+            s.indexOf('zh-hans-') === 0
+          ) {
+            return 'zh-CN';
+          }
+          if (s === 'zh' || s.indexOf('zh-') === 0) return 'zh-TW';
+          return null;
+        }
+        function detectBrowserLang() {
+          var list = Array.isArray(navigator.languages) && navigator.languages.length
+            ? navigator.languages
+            : [navigator.language || ''];
+          for (var i = 0; i < list.length; i++) {
+            var matched = resolveLang(list[i]);
+            if (matched) return matched;
+          }
+          return 'en';
+        }
         var t = null;
         var l = null;
         try {
+          var q = new URLSearchParams(window.location.search).get('lang');
+          if (q) l = resolveLang(q);
+        } catch (_) {}
+        try {
           t = localStorage.getItem('mp-site-theme');
-          l = localStorage.getItem('mp-site-lang');
+          if (!l) l = resolveLang(localStorage.getItem('mp-site-lang'));
         } catch (_) {}
         if (!t) t = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
         document.documentElement.dataset.theme = t;
         var tc = document.querySelector('meta[name="theme-color"]');
         if (tc) tc.setAttribute('content', t === 'light' ? '#f6f6f7' : '#09090b');
-        if (!l) l = /^zh/i.test(navigator.language || '') ? 'zh' : 'en';
+        if (!l) l = detectBrowserLang();
         document.documentElement.dataset.lang = l;
-        document.documentElement.lang = l === 'zh' ? 'zh-Hant' : 'en';
+        document.documentElement.lang = HTML_LANGS[l] || 'en';
         document.documentElement.classList.add('js-ready');
-        document.title =
-          l === 'zh'
-            ? 'MiBand Pulse — 小米手環的恢復度、負荷與睡眠分析'
-            : 'MiBand Pulse — Recovery, Strain & Sleep for Mi Band';
+        document.title = TITLES[l] || TITLES.en;
       })();
     </script>
     <style>
@@ -118,8 +152,12 @@
         --code-bg: #18181b;
         --shadow: 0 30px 70px -35px rgba(24, 24, 27, 0.35);
       }
-      [data-lang='zh'] [lang='en'],
-      [data-lang='en'] [lang='zh'] {
+      [data-lang='zh-TW'] [lang='zh-CN'],
+      [data-lang='zh-TW'] [lang='en'],
+      [data-lang='zh-CN'] [lang='zh-TW'],
+      [data-lang='zh-CN'] [lang='en'],
+      [data-lang='en'] [lang='zh-TW'],
+      [data-lang='en'] [lang='zh-CN'] {
         display: none !important;
       }
       * {
@@ -134,10 +172,14 @@
         background: var(--bg);
         color: var(--text);
         font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto,
-          'PingFang TC', 'Noto Sans TC', sans-serif;
+          'PingFang TC', 'Noto Sans TC', 'PingFang SC', 'Noto Sans SC', sans-serif;
         -webkit-font-smoothing: antialiased;
         line-height: 1.6;
         overflow-x: clip;
+      }
+      [data-lang='zh-CN'] body {
+        font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto,
+          'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif;
       }
       a {
         color: inherit;
@@ -230,6 +272,94 @@
         width: 16px;
         height: 16px;
       }
+      .icon-btn:hover {
+        background: color-mix(in srgb, var(--card) 75%, var(--text) 8%);
+      }
+      .lang-switcher {
+        position: relative;
+      }
+      .lang-trigger {
+        gap: 6px;
+        padding: 0 11px;
+        white-space: nowrap;
+        transition: background 0.15s ease, border-color 0.15s ease;
+      }
+      .lang-trigger .lang-globe {
+        width: 15px;
+        height: 15px;
+        color: var(--muted);
+        flex-shrink: 0;
+      }
+      .lang-trigger .lang-chevron {
+        width: 13px;
+        height: 13px;
+        color: var(--faint);
+        flex-shrink: 0;
+        transition: transform 0.16s ease;
+      }
+      .lang-switcher.open .lang-chevron {
+        transform: rotate(180deg);
+      }
+      .lang-menu {
+        position: absolute;
+        top: calc(100% + 8px);
+        right: 0;
+        z-index: 40;
+        min-width: 158px;
+        max-height: 264px;
+        overflow-y: auto;
+        padding: 5px;
+        border-radius: 13px;
+        border: 1px solid var(--border);
+        background: color-mix(in srgb, var(--bg-soft) 92%, transparent);
+        backdrop-filter: saturate(180%) blur(18px);
+        -webkit-backdrop-filter: saturate(180%) blur(18px);
+        box-shadow: 0 18px 44px -12px rgba(0, 0, 0, 0.55);
+        display: none;
+      }
+      [data-theme='light'] .lang-menu {
+        background: rgba(255, 255, 255, 0.96);
+        box-shadow: 0 18px 40px -14px rgba(24, 24, 27, 0.2);
+      }
+      .lang-switcher.open .lang-menu {
+        display: block;
+      }
+      .lang-option {
+        width: 100%;
+        border: 0;
+        background: transparent;
+        color: var(--muted);
+        font: inherit;
+        font-size: 13px;
+        font-weight: 550;
+        padding: 9px 11px;
+        border-radius: 9px;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        text-align: left;
+        transition: background 0.12s ease, color 0.12s ease;
+      }
+      .lang-option:hover {
+        background: color-mix(in srgb, var(--text) 7%, transparent);
+        color: var(--text);
+      }
+      .lang-option.active {
+        background: color-mix(in srgb, var(--emerald) 14%, transparent);
+        color: var(--emerald);
+        font-weight: 650;
+      }
+      .lang-option .lang-check {
+        width: 14px;
+        height: 14px;
+        opacity: 0;
+        flex-shrink: 0;
+      }
+      .lang-option.active .lang-check {
+        opacity: 1;
+      }
       @media (max-width: 760px) {
         .nav-links {
           display: none;
@@ -272,7 +402,8 @@
         letter-spacing: -0.035em;
         font-weight: 800;
       }
-      [data-lang='zh'] h1 {
+      [data-lang='zh-TW'] h1,
+      [data-lang='zh-CN'] h1 {
         letter-spacing: -0.01em;
         line-height: 1.18;
       }
@@ -1393,10 +1524,10 @@
       <div class="wrap">
         <a class="brand" href="#top"><img src="./icon.svg" alt="" />MiBand Pulse</a>
         <div class="nav-links">
-          <a href="#features"><span lang="zh">功能</span><span lang="en">Features</span></a>
-          <a href="#science"><span lang="zh">計算原理</span><span lang="en">The Science</span></a>
-          <a href="#start"><span lang="zh">下載與部署</span><span lang="en">Download &amp; Setup</span></a>
-          <a href="#support" class="nav-support">☕ <span lang="zh">贊助</span><span lang="en">Support</span></a>
+          <a href="#features"><span lang="zh-TW">功能</span><span lang="zh-CN">功能</span><span lang="en">Features</span></a>
+          <a href="#science"><span lang="zh-TW">計算原理</span><span lang="zh-CN">计算原理</span><span lang="en">The Science</span></a>
+          <a href="#start"><span lang="zh-TW">下載與部署</span><span lang="zh-CN">下载与部署</span><span lang="en">Download &amp; Setup</span></a>
+          <a href="#support" class="nav-support">☕ <span lang="zh-TW">贊助</span><span lang="zh-CN">赞助</span><span lang="en">Support</span></a>
           <a href="https://github.com/chiehmin/miband-pulse" target="_blank" rel="noopener">GitHub</a>
         </div>
         <div class="nav-actions">
@@ -1409,9 +1540,40 @@
               <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
             </svg>
           </button>
-          <button type="button" class="icon-btn" id="langBtn" aria-label="Switch language">
-            <span lang="zh">EN</span><span lang="en">中文</span>
-          </button>
+          <div class="lang-switcher" id="langSwitcher">
+            <button
+              type="button"
+              class="icon-btn lang-trigger"
+              id="langBtn"
+              aria-label="Switch language"
+              aria-haspopup="menu"
+              aria-expanded="false"
+            >
+              <svg class="lang-globe" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="10" />
+                <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" />
+                <path d="M2 12h20" />
+              </svg>
+              <span lang="zh-TW">繁中</span><span lang="zh-CN">简中</span><span lang="en">EN</span>
+              <svg class="lang-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="6 9 12 15 18 9" />
+              </svg>
+            </button>
+            <div class="lang-menu" id="langMenu" role="menu" aria-label="Language">
+              <button type="button" class="lang-option" role="menuitemradio" aria-checked="false" data-lang-option="zh-TW">
+                <span>繁體中文</span>
+                <svg class="lang-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12" /></svg>
+              </button>
+              <button type="button" class="lang-option" role="menuitemradio" aria-checked="false" data-lang-option="zh-CN">
+                <span>简体中文</span>
+                <svg class="lang-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12" /></svg>
+              </button>
+              <button type="button" class="lang-option" role="menuitemradio" aria-checked="false" data-lang-option="en">
+                <span>English</span>
+                <svg class="lang-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12" /></svg>
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     </nav>
@@ -1420,16 +1582,21 @@
       <div class="wrap">
         <span class="pill"
           ><span class="dot"></span
-          ><span lang="zh">開源 · Android &amp; iOS 手機 App · 零伺服器免訂閱</span
+          ><span lang="zh-TW">開源 · Android &amp; iOS 手機 App · 零伺服器免訂閱</span
+          ><span lang="zh-CN">开源 · Android &amp; iOS 手机 App · 零服务器免订阅</span
           ><span lang="en">Open source · Android &amp; iOS App · Zero-Server &amp; Free</span></span
         >
         <h1>
-          <span lang="zh">你的小米手環，<br /><span class="grad">其實知道你今天該不該練</span></span>
+          <span lang="zh-TW">你的小米手環，<br /><span class="grad">其實知道你今天該不該練</span></span>
+          <span lang="zh-CN">你的小米手环，<br /><span class="grad">其实知道你今天该不该练</span></span>
           <span lang="en">Your Mi Band already knows<br /><span class="grad">if you're ready to train.</span></span>
         </h1>
         <p class="lead">
-          <span lang="zh"
+          <span lang="zh-TW"
             >MiBand Pulse 直接取用小米手環的原始心率、HRV、睡眠與運動數據，用公開的運動科學模型算出<strong>恢復度、運動負荷、睡眠分數、最大攝氧量與體能年齡</strong>——手機下載 App 即可開用，免架設任何伺服器。</span
+          >
+          <span lang="zh-CN"
+            >MiBand Pulse 直接读取小米手环的原始心率、HRV、睡眠与运动数据，用公开的运动科学模型算出<strong>恢复度、运动负荷、睡眠分数、最大摄氧量与体能年龄</strong>——手机下载 App 即可使用，无需架设任何服务器。</span
           >
           <span lang="en"
             >MiBand Pulse turns your band's raw heart rate, HRV, sleep and workout data into
@@ -1444,15 +1611,16 @@
             data-umami-event="download-app-hero"
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>
-            <span lang="zh">下載與安裝 App</span><span lang="en">Download Mobile App</span>
+            <span lang="zh-TW">下載與安裝 App</span><span lang="zh-CN">下载与安装 App</span><span lang="en">Download Mobile App</span>
           </a>
-          <a class="btn btn-ghost" href="./demo/" data-umami-event="open-demo-hero">
+          <a class="btn btn-ghost" href="./demo/" data-demo-base="./demo/" data-umami-event="open-demo-hero">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 3 20 12 6 21 6 3" /></svg>
-            <span lang="zh">立即試玩 Demo</span><span lang="en">Try live demo</span>
+            <span lang="zh-TW">立即試玩 Demo</span><span lang="zh-CN">立即试玩 Demo</span><span lang="en">Try live demo</span>
           </a>
         </div>
         <div class="hero-note">
-          <span lang="zh">支援 Android 官方簽章 APK 與 iOS AltStore 安裝，資料留在本機；進階使用者亦選配 <a href="#docker-deploy" style="text-decoration: underline">Docker 自架</a></span>
+          <span lang="zh-TW">支援 Android 官方簽章 APK 與 iOS AltStore 安裝，資料留在本機；進階使用者亦選配 <a href="#docker-deploy" style="text-decoration: underline">Docker 自架</a></span>
+          <span lang="zh-CN">支持 Android 官方签名 APK 与 iOS AltStore 安装，数据留在本地；进阶用户也可选配 <a href="#docker-deploy" style="text-decoration: underline">Docker 自建</a></span>
           <span lang="en">Signed Android APK &amp; iOS AltStore install with local storage — or explore the <a href="#docker-deploy" style="text-decoration: underline">optional Docker self-host</a></span>
         </div>
 
@@ -1462,21 +1630,21 @@
               <svg viewBox="0 0 110 110"><circle class="track" cx="55" cy="55" r="46" fill="none" stroke-width="10" /><circle class="val" cx="55" cy="55" r="46" fill="none" stroke="var(--emerald)" stroke-width="10" style="--off: 46" /></svg>
               <div class="num">84%</div>
             </div>
-            <span lang="zh">恢復度</span><span lang="en">Recovery</span>
+            <span lang="zh-TW">恢復度</span><span lang="zh-CN">恢复度</span><span lang="en">Recovery</span>
           </div>
           <div class="ring">
             <div class="box">
               <svg viewBox="0 0 110 110"><circle class="track" cx="55" cy="55" r="46" fill="none" stroke-width="10" /><circle class="val" cx="55" cy="55" r="46" fill="none" stroke="var(--cyan)" stroke-width="10" style="--off: 121" /></svg>
               <div class="num">58%</div>
             </div>
-            <span lang="zh">運動負荷</span><span lang="en">Strain</span>
+            <span lang="zh-TW">運動負荷</span><span lang="zh-CN">运动负荷</span><span lang="en">Strain</span>
           </div>
           <div class="ring">
             <div class="box">
               <svg viewBox="0 0 110 110"><circle class="track" cx="55" cy="55" r="46" fill="none" stroke-width="10" /><circle class="val" cx="55" cy="55" r="46" fill="none" stroke="var(--indigo)" stroke-width="10" style="--off: 38" /></svg>
               <div class="num">87%</div>
             </div>
-            <span lang="zh">睡眠</span><span lang="en">Sleep</span>
+            <span lang="zh-TW">睡眠</span><span lang="zh-CN">睡眠</span><span lang="en">Sleep</span>
           </div>
         </div>
       </div>
@@ -1522,29 +1690,30 @@
     <section id="why">
       <div class="wrap">
         <div class="reveal">
-          <div class="eyebrow"><span lang="zh">為什麼需要</span><span lang="en">Why it exists</span></div>
+          <div class="eyebrow"><span lang="zh-TW">為什麼需要</span><span lang="zh-CN">为什么需要</span><span lang="en">Why it exists</span></div>
           <h2>
-            <span lang="zh">數據都在手環裡，<br />只是沒人幫你解讀</span>
+            <span lang="zh-TW">數據都在手環裡，<br />只是沒人幫你解讀</span>
+            <span lang="zh-CN">数据都在手环里，<br />只是没人帮你解读</span>
             <span lang="en">The data is on your wrist.<br />Nobody's reading it for you.</span>
           </h2>
         </div>
         <div class="split">
           <div class="card reveal">
-            <h3><span lang="zh">原廠 App 的缺口</span><span lang="en">What's missing today</span></h3>
+            <h3><span lang="zh-TW">原廠 App 的缺口</span><span lang="zh-CN">官方 App 的缺口</span><span lang="en">What's missing today</span></h3>
             <ul class="list neg">
-              <li><span lang="zh">只有步數、睡眠時數這類基本摘要，沒有以個人基準線判讀的恢復度</span><span lang="en">Only basic step &amp; sleep summaries — no baseline-driven readiness</span></li>
-              <li><span lang="zh">夜間 HRV 量得到，卻沒有被拿來指導訓練</span><span lang="en">Overnight HRV is measured but never turned into training guidance</span></li>
-              <li><span lang="zh">沒有運動負荷、每週負荷平衡、最大攝氧量與體能年齡</span><span lang="en">No strain, weekly load balance, VO₂ max or fitness age</span></li>
-              <li><span lang="zh">iPhone 上無法把完整數據接到 Apple Health，第三方 App 用不到</span><span lang="en">On iPhone, the full data can't reach Apple Health, so third-party apps can't use it</span></li>
+              <li><span lang="zh-TW">只有步數、睡眠時數這類基本摘要，沒有以個人基準線判讀的恢復度</span><span lang="zh-CN">只有步数、睡眠时长这类基础摘要，没有基于个人基线判读的恢复度</span><span lang="en">Only basic step &amp; sleep summaries — no baseline-driven readiness</span></li>
+              <li><span lang="zh-TW">夜間 HRV 量得到，卻沒有被拿來指導訓練</span><span lang="zh-CN">夜间 HRV 测得到，却没有被拿来指导训练</span><span lang="en">Overnight HRV is measured but never turned into training guidance</span></li>
+              <li><span lang="zh-TW">沒有運動負荷、每週負荷平衡、最大攝氧量與體能年齡</span><span lang="zh-CN">没有运动负荷、每周负荷平衡、最大摄氧量与体能年龄</span><span lang="en">No strain, weekly load balance, VO₂ max or fitness age</span></li>
+              <li><span lang="zh-TW">iPhone 上無法把完整數據接到 Apple Health，第三方 App 用不到</span><span lang="zh-CN">iPhone 上无法将完整数据同步到 Apple 健康，第三方 App 用不到</span><span lang="en">On iPhone, the full data can't reach Apple Health, so third-party apps can't use it</span></li>
             </ul>
           </div>
           <div class="card reveal">
-            <h3><span lang="zh">MiBand Pulse 補上的部分</span><span lang="en">What MiBand Pulse adds</span></h3>
+            <h3><span lang="zh-TW">MiBand Pulse 補上的部分</span><span lang="zh-CN">MiBand Pulse 补上的部分</span><span lang="en">What MiBand Pulse adds</span></h3>
             <ul class="list">
-              <li><span lang="zh">直接同步小米雲端的心率、HRV、睡眠、血氧、步數與運動紀錄</span><span lang="en">Syncs HR, HRV, sleep, SpO₂, steps &amp; workouts straight from Mi Cloud</span></li>
-              <li><span lang="zh">以你自己 30–60 天的基準線計算每日恢復度與負荷</span><span lang="en">Scores every day against your own 30–60 day baseline</span></li>
-              <li><span lang="zh">每一個數字都來自公開、有單元測試的公式</span><span lang="en">Every number comes from open, unit-tested formulas</span></li>
-              <li><span lang="zh">手機裝 App 即用、資料全程留在本機 SQLite（另有選配的 Docker 自架模式）</span><span lang="en">Runs standalone on your phone with local SQLite (plus optional Docker self-host)</span></li>
+              <li><span lang="zh-TW">直接同步小米雲端的心率、HRV、睡眠、血氧、步數與運動紀錄</span><span lang="zh-CN">直接同步小米云端的心率、HRV、睡眠、血氧、步数与运动记录</span><span lang="en">Syncs HR, HRV, sleep, SpO₂, steps &amp; workouts straight from Mi Cloud</span></li>
+              <li><span lang="zh-TW">以你自己 30–60 天的基準線計算每日恢復度與負荷</span><span lang="zh-CN">以你自己 30–60 天的基线计算每日恢复度与负荷</span><span lang="en">Scores every day against your own 30–60 day baseline</span></li>
+              <li><span lang="zh-TW">每一個數字都來自公開、有單元測試的公式</span><span lang="zh-CN">每一个数字都来自公开、有单元测试的公式</span><span lang="en">Every number comes from open, unit-tested formulas</span></li>
+              <li><span lang="zh-TW">手機裝 App 即用、資料全程留在本機 SQLite（另有選配的 Docker 自架模式）</span><span lang="zh-CN">手机装 App 即用、数据全程留在本地 SQLite（另有选配的 Docker 自建模式）</span><span lang="en">Runs standalone on your phone with local SQLite (plus optional Docker self-host)</span></li>
             </ul>
           </div>
         </div>
@@ -1554,58 +1723,59 @@
     <section id="features">
       <div class="wrap">
         <div class="center reveal">
-          <div class="eyebrow"><span lang="zh">功能</span><span lang="en">Features</span></div>
-          <h2><span lang="zh">一眼看懂今天的身體狀態</span><span lang="en">Know your body at a glance</span></h2>
+          <div class="eyebrow"><span lang="zh-TW">功能</span><span lang="zh-CN">功能</span><span lang="en">Features</span></div>
+          <h2><span lang="zh-TW">一眼看懂今天的身體狀態</span><span lang="zh-CN">一眼看懂今天的身体状态</span><span lang="en">Know your body at a glance</span></h2>
           <p class="sub">
-            <span lang="zh">從起床那一刻的恢復度，到每週的訓練節奏，全部整合在一個漂亮的儀表板。</span>
+            <span lang="zh-TW">從起床那一刻的恢復度，到每週的訓練節奏，全部整合在一個漂亮的儀表板。</span>
+            <span lang="zh-CN">从起床那一刻的恢复度，到每周的训练节奏，全部整合在一个精致的仪表盘。</span>
             <span lang="en">From morning readiness to weekly training rhythm — one beautiful dashboard.</span>
           </p>
         </div>
         <div class="grid">
           <div class="feat reveal" style="--c: var(--emerald)">
             <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2" /></svg></div>
-            <h3><span lang="zh">恢復度</span><span lang="en">Recovery</span></h3>
-            <p><span lang="zh">結合夜間 HRV、靜息心率、睡眠與血氧，對照個人基準線，告訴你今天適合衝刺還是休息。</span><span lang="en">Overnight HRV, resting HR, sleep and SpO₂ versus your baseline — push hard or take it easy.</span></p>
+            <h3><span lang="zh-TW">恢復度</span><span lang="zh-CN">恢复度</span><span lang="en">Recovery</span></h3>
+            <p><span lang="zh-TW">結合夜間 HRV、靜息心率、睡眠與血氧，對照個人基準線，告訴你今天適合衝刺還是休息。</span><span lang="zh-CN">结合夜间 HRV、静息心率、睡眠与血氧，对照个人基线，告诉你今天适合冲刺还是休息。</span><span lang="en">Overnight HRV, resting HR, sleep and SpO₂ versus your baseline — push hard or take it easy.</span></p>
           </div>
           <div class="feat reveal" style="--c: var(--cyan)">
             <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.05 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.29 1-3a2.5 2.5 0 0 0 2.5 2.5z" /></svg></div>
-            <h3><span lang="zh">運動負荷與目標</span><span lang="en">Strain &amp; daily target</span></h3>
-            <p><span lang="zh">以 TRIMP 累積全天心血管負荷，並依恢復度給出今日建議的活動量區間。</span><span lang="en">All-day cardiovascular load via TRIMP, plus a recovery-guided target for today.</span></p>
+            <h3><span lang="zh-TW">運動負荷與目標</span><span lang="zh-CN">运动负荷与目标</span><span lang="en">Strain &amp; daily target</span></h3>
+            <p><span lang="zh-TW">以 TRIMP 累積全天心血管負荷，並依恢復度給出今日建議的活動量區間。</span><span lang="zh-CN">以 TRIMP 累积全天心血管负荷，并依据恢复度给出今日建议的活动量区间。</span><span lang="en">All-day cardiovascular load via TRIMP, plus a recovery-guided target for today.</span></p>
           </div>
           <div class="feat reveal" style="--c: var(--indigo)">
             <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" /></svg></div>
-            <h3><span lang="zh">睡眠分數與睡眠需求</span><span lang="en">Sleep score &amp; need</span></h3>
-            <p><span lang="zh">依目標睡眠、前一晚睡眠債與昨日負荷動態調整需求，評估時長、深睡/REM 與效率。</span><span lang="en">Dynamic sleep need from your goal, sleep debt and yesterday's strain; scores duration, deep/REM and efficiency.</span></p>
+            <h3><span lang="zh-TW">睡眠分數與睡眠需求</span><span lang="zh-CN">睡眠分数与睡眠需求</span><span lang="en">Sleep score &amp; need</span></h3>
+            <p><span lang="zh-TW">依目標睡眠、前一晚睡眠債與昨日負荷動態調整需求，評估時長、深睡/REM 與效率。</span><span lang="zh-CN">按目标睡眠、前一晚睡眠债与昨日负荷动态调整需求，评估时长、深睡/REM 与效率。</span><span lang="en">Dynamic sleep need from your goal, sleep debt and yesterday's strain; scores duration, deep/REM and efficiency.</span></p>
           </div>
           <div class="feat reveal" style="--c: var(--rose)">
             <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z" /><path d="M3.22 12H9.5l.5-1 2 4.5 2-7 1.5 3.5h5.27" /></svg></div>
-            <h3><span lang="zh">最大攝氧量與體能年齡</span><span lang="en">VO₂ max &amp; fitness age</span></h3>
-            <p><span lang="zh">依近 60 天戶外跑步或快走配速＋心率儲備校正 VO₂ max（不靠靜息心率硬猜），對照 FRIEND 常模算出體能年齡。</span><span lang="en">Calibrates VO₂ max strictly from outdoor runs or brisk walks (no RHR guessing), mapped to FRIEND age-sex norms.</span></p>
+            <h3><span lang="zh-TW">最大攝氧量與體能年齡</span><span lang="zh-CN">最大摄氧量与体能年龄</span><span lang="en">VO₂ max &amp; fitness age</span></h3>
+            <p><span lang="zh-TW">依近 60 天戶外跑步或快走配速＋心率儲備校正 VO₂ max（不靠靜息心率硬猜），對照 FRIEND 常模算出體能年齡。</span><span lang="zh-CN">根据近 60 天户外跑步或快走配速＋心率储备校准 VO₂ max（不靠静息心率硬猜），对照 FRIEND 常模算出体能年龄。</span><span lang="en">Calibrates VO₂ max strictly from outdoor runs or brisk walks (no RHR guessing), mapped to FRIEND age-sex norms.</span></p>
           </div>
           <div class="feat reveal" style="--c: var(--amber)">
             <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18" /><path d="m19 9-5 5-4-4-3 3" /></svg></div>
-            <h3><span lang="zh">每週負荷平衡</span><span lang="en">Weekly load balance</span></h3>
-            <p><span lang="zh">比較近 7 天與近 28 天的運動量，告訴你是在進步、維持，還是練過頭。</span><span lang="en">Compares 7-day vs 28-day load to show if you're building, maintaining or overreaching.</span></p>
+            <h3><span lang="zh-TW">每週負荷平衡</span><span lang="zh-CN">每周负荷平衡</span><span lang="en">Weekly load balance</span></h3>
+            <p><span lang="zh-TW">比較近 7 天與近 28 天的運動量，告訴你是在進步、維持，還是練過頭。</span><span lang="zh-CN">对比近 7 天与近 28 天的运动量，告诉你是在进步、维持，还是练过头了。</span><span lang="en">Compares 7-day vs 28-day load to show if you're building, maintaining or overreaching.</span></p>
           </div>
           <div class="feat reveal" style="--c: var(--emerald)">
             <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8" /><path d="M12 9v4l2 2M5 3 2 6M22 6l-3-3M12 2v3" /></svg></div>
-            <h3><span lang="zh">運動紀錄</span><span lang="en">Workout log</span></h3>
-            <p><span lang="zh">每次運動的時長、距離、配速、心率區間、熱量、血氧與達標單次 VO₂ max，一次列出。</span><span lang="en">Duration, distance, pace, HR zones, calories, SpO₂ and qualifying session VO₂ max in one place.</span></p>
+            <h3><span lang="zh-TW">運動紀錄</span><span lang="zh-CN">运动记录</span><span lang="en">Workout log</span></h3>
+            <p><span lang="zh-TW">每次運動的時長、距離、配速、心率區間、熱量、血氧與達標單次 VO₂ max，一次列出。</span><span lang="zh-CN">每次运动的时长、距离、配速、心率区间、热量、血氧与达标单次 VO₂ max，一目了然。</span><span lang="en">Duration, distance, pace, HR zones, calories, SpO₂ and qualifying session VO₂ max in one place.</span></p>
           </div>
           <div class="feat reveal" style="--c: var(--amber)">
             <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20M2 12h20" /><circle cx="12" cy="12" r="9" /></svg></div>
-            <h3><span lang="zh">心率熱量估算</span><span lang="en">HR-based calorie burn</span></h3>
-            <p><span lang="zh">用全天心率搭配身高體重估算活動消耗與基礎代謝，沒運動的日子也算得出來。</span><span lang="en">All-day HR plus height &amp; weight estimate active burn and BMR — even on rest days.</span></p>
+            <h3><span lang="zh-TW">心率熱量估算</span><span lang="zh-CN">心率热量估算</span><span lang="en">HR-based calorie burn</span></h3>
+            <p><span lang="zh-TW">用全天心率搭配身高體重估算活動消耗與基礎代謝，沒運動的日子也算得出來。</span><span lang="zh-CN">用全天心率结合身高体重估算活动消耗与基础代谢，没运动的日子也能算出来。</span><span lang="en">All-day HR plus height &amp; weight estimate active burn and BMR — even on rest days.</span></p>
           </div>
           <div class="feat reveal" style="--c: var(--cyan)">
             <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" /></svg></div>
-            <h3><span lang="zh">選配：多帳號與 Apple Health</span><span lang="en">Optional: family &amp; Apple Health</span></h3>
-            <p><span lang="zh">若選配自架伺服器，可支援全家人各自連結小米帳號，並用 iOS 捷徑將夜間 HRV 寫入 Apple Health。</span><span lang="en">Optional self-hosted mode adds isolated family accounts and iOS Shortcuts export to Apple Health.</span></p>
+            <h3><span lang="zh-TW">選配：多帳號與 Apple Health</span><span lang="zh-CN">选配：多账号与 Apple 健康</span><span lang="en">Optional: family &amp; Apple Health</span></h3>
+            <p><span lang="zh-TW">若選配自架伺服器，可支援全家人各自連結小米帳號，並用 iOS 捷徑將夜間 HRV 寫入 Apple Health。</span><span lang="zh-CN">若选配自建服务器，可支持全家人各自绑定小米账号，并用 iOS 快捷指令将夜间 HRV 写入 Apple 健康。</span><span lang="en">Optional self-hosted mode adds isolated family accounts and iOS Shortcuts export to Apple Health.</span></p>
           </div>
           <div class="feat reveal" style="--c: var(--indigo)">
             <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2" /><path d="M12 18h.01" /></svg></div>
-            <h3><span lang="zh">獨立手機 App &amp; 原生手感</span><span lang="en">Standalone Mobile App &amp; PWA</span></h3>
-            <p><span lang="zh">提供零伺服器 Android APK 與 iOS IPA（側載）（下拉更新、左右滑切日期、自動檢查更新），也支援 iPhone Safari PWA。</span><span lang="en">Zero-server Android APK &amp; sideloadable iOS IPA with pull-to-refresh, swipe-between-days &amp; auto-updates, plus installable PWA.</span></p>
+            <h3><span lang="zh-TW">獨立手機 App &amp; 原生手感</span><span lang="zh-CN">独立手机 App &amp; 原生手感</span><span lang="en">Standalone Mobile App &amp; PWA</span></h3>
+            <p><span lang="zh-TW">提供零伺服器 Android APK 與 iOS IPA（側載）（下拉更新、左右滑切日期、自動檢查更新），也支援 iPhone Safari PWA。</span><span lang="zh-CN">提供零服务器 Android APK 与 iOS IPA（侧载）（下拉刷新、左右滑切日期、自动检查更新），也支持 iPhone Safari PWA。</span><span lang="en">Zero-server Android APK &amp; sideloadable iOS IPA with pull-to-refresh, swipe-between-days &amp; auto-updates, plus installable PWA.</span></p>
           </div>
         </div>
       </div>
@@ -1614,8 +1784,8 @@
     <section id="gallery">
       <div class="wrap">
         <div class="center reveal">
-          <div class="eyebrow"><span lang="zh">畫面</span><span lang="en">Screens</span></div>
-          <h2><span lang="zh">為手機而生，也適合大螢幕</span><span lang="en">Made for your phone. Great on big screens.</span></h2>
+          <div class="eyebrow"><span lang="zh-TW">畫面</span><span lang="zh-CN">界面预览</span><span lang="en">Screens</span></div>
+          <h2><span lang="zh-TW">為手機而生，也適合大螢幕</span><span lang="zh-CN">为手机而生，也适合大屏幕</span><span lang="en">Made for your phone. Great on big screens.</span></h2>
         </div>
         <div class="gallery">
           <figure class="reveal">
@@ -1627,7 +1797,7 @@
                 </picture>
               </div>
             </div>
-            <figcaption><span lang="zh">今日總覽</span><span lang="en">Today</span></figcaption>
+            <figcaption><span lang="zh-TW">今日總覽</span><span lang="zh-CN">今日总览</span><span lang="en">Today</span></figcaption>
           </figure>
           <figure class="reveal">
             <div class="frame">
@@ -1638,7 +1808,7 @@
                 </picture>
               </div>
             </div>
-            <figcaption><span lang="zh">長期趨勢</span><span lang="en">Trends</span></figcaption>
+            <figcaption><span lang="zh-TW">長期趨勢</span><span lang="zh-CN">长期趋势</span><span lang="en">Trends</span></figcaption>
           </figure>
           <figure class="reveal">
             <div class="frame">
@@ -1649,7 +1819,7 @@
                 </picture>
               </div>
             </div>
-            <figcaption><span lang="zh">同步與設定</span><span lang="en">Sync &amp; settings</span></figcaption>
+            <figcaption><span lang="zh-TW">同步與設定</span><span lang="zh-CN">同步与设置</span><span lang="en">Sync &amp; settings</span></figcaption>
           </figure>
         </div>
       </div>
@@ -1658,25 +1828,25 @@
     <section id="how">
       <div class="wrap">
         <div class="reveal">
-          <div class="eyebrow"><span lang="zh">運作方式</span><span lang="en">How it works</span></div>
-          <h2><span lang="zh">從手腕到儀表板</span><span lang="en">From wrist to dashboard</span></h2>
+          <div class="eyebrow"><span lang="zh-TW">運作方式</span><span lang="zh-CN">工作方式</span><span lang="en">How it works</span></div>
+          <h2><span lang="zh-TW">從手腕到儀表板</span><span lang="zh-CN">从手腕到仪表盘</span><span lang="en">From wrist to dashboard</span></h2>
         </div>
         <div class="flow">
           <div class="step reveal">
-            <h3><span lang="zh">戴上手環</span><span lang="en">Wear your band</span></h3>
-            <p><span lang="zh">照常使用小米運動健康 App，數據會自動同步到小米雲端。</span><span lang="en">Keep using Mi Fitness as usual; data syncs to Mi Cloud.</span></p>
+            <h3><span lang="zh-TW">戴上手環</span><span lang="zh-CN">戴上手环</span><span lang="en">Wear your band</span></h3>
+            <p><span lang="zh-TW">照常使用小米運動健康 App，數據會自動同步到小米雲端。</span><span lang="zh-CN">照常使用小米运动健康 App，数据会自动同步到小米云端。</span><span lang="en">Keep using Mi Fitness as usual; data syncs to Mi Cloud.</span></p>
           </div>
           <div class="step reveal">
-            <h3><span lang="zh">安裝手機 App</span><span lang="en">Install the Mobile App</span></h3>
-            <p><span lang="zh">下載 Android APK 或透過 AltStore 安裝 iOS IPA，零伺服器即裝即用（進階可選 Docker）。</span><span lang="en">Install the Android APK or iOS IPA via AltStore with zero server (optional Docker also supported).</span></p>
+            <h3><span lang="zh-TW">安裝手機 App</span><span lang="zh-CN">安装手机 App</span><span lang="en">Install the Mobile App</span></h3>
+            <p><span lang="zh-TW">下載 Android APK 或透過 AltStore 安裝 iOS IPA，零伺服器即裝即用（進階可選 Docker）。</span><span lang="zh-CN">下载 Android APK 或通过 AltStore 安装 iOS IPA，零服务器即装即用（进阶可选 Docker）。</span><span lang="en">Install the Android APK or iOS IPA via AltStore with zero server (optional Docker also supported).</span></p>
           </div>
           <div class="step reveal">
-            <h3><span lang="zh">登入小米帳號</span><span lang="en">Link your Mi account</span></h3>
-            <p><span lang="zh">輸入帳號密碼自動偵測區域，憑證以 Keystore / Keychain 或 AES-256-GCM 加密保存。</span><span lang="en">Sign in with automatic fast region detection; tokens are encrypted in Keystore / Keychain or AES-256-GCM.</span></p>
+            <h3><span lang="zh-TW">登入小米帳號</span><span lang="zh-CN">登录小米账号</span><span lang="en">Link your Mi account</span></h3>
+            <p><span lang="zh-TW">輸入帳號密碼自動偵測區域，憑證以 Keystore / Keychain 或 AES-256-GCM 加密保存。</span><span lang="zh-CN">输入账号密码自动检测区域，凭据以 Keystore / Keychain 或 AES-256-GCM 加密保存。</span><span lang="en">Sign in with automatic fast region detection; tokens are encrypted in Keystore / Keychain or AES-256-GCM.</span></p>
           </div>
           <div class="step reveal">
-            <h3><span lang="zh">每天看結果</span><span lang="en">Check in daily</span></h3>
-            <p><span lang="zh">開啟自動同步，下拉更新、左右滑快速切換前幾天恢復度與睡眠。</span><span lang="en">Auto-syncs on launch; pull down to refresh and swipe horizontally across days.</span></p>
+            <h3><span lang="zh-TW">每天看結果</span><span lang="zh-CN">每天看结果</span><span lang="en">Check in daily</span></h3>
+            <p><span lang="zh-TW">開啟自動同步，下拉更新、左右滑快速切換前幾天恢復度與睡眠。</span><span lang="zh-CN">打开自动同步，下拉刷新、左右滑动快速查看前几天的恢复度与睡眠。</span><span lang="en">Auto-syncs on launch; pull down to refresh and swipe horizontally across days.</span></p>
           </div>
         </div>
       </div>
@@ -1685,20 +1855,29 @@
     <section id="science">
       <div class="wrap">
         <div class="reveal">
-          <div class="eyebrow"><span lang="zh">計算原理</span><span lang="en">The science</span></div>
-          <h2><span lang="zh">不是黑盒子，每個數字都有根據</span><span lang="en">No black box. Every number has a source.</span></h2>
+          <div class="eyebrow"><span lang="zh-TW">計算原理</span><span lang="zh-CN">计算原理</span><span lang="en">The science</span></div>
+          <h2><span lang="zh-TW">不是黑盒子，每個數字都有根據</span><span lang="zh-CN">不是黑盒，每个数字都有据可依</span><span lang="en">No black box. Every number has a source.</span></h2>
           <p class="sub">
-            <span lang="zh">所有指標都是公開、有單元測試的 TypeScript 函式，背後是經同儕審查的運動科學研究。</span>
+            <span lang="zh-TW">所有指標都是公開、有單元測試的 TypeScript 函式，背後是經同儕審查的運動科學研究。</span>
+            <span lang="zh-CN">所有指标都是公开、带单元测试的 TypeScript 函数，背后是经同行评审的运动科学研究。</span>
             <span lang="en">Every metric is an open, unit-tested TypeScript function grounded in peer-reviewed sports science.</span>
           </p>
           <div>
             <a
               class="sci-cta"
-              lang="zh"
+              lang="zh-TW"
               href="https://github.com/chiehmin/miband-pulse/wiki/Metrics-and-Algorithms-zh-TW"
               target="_blank"
               rel="noopener"
               >閱讀完整指標演算法 Wiki（含所有公式與邊界防呆） →</a
+            >
+            <a
+              class="sci-cta"
+              lang="zh-CN"
+              href="https://github.com/chiehmin/miband-pulse/wiki/Metrics-and-Algorithms-zh-TW"
+              target="_blank"
+              rel="noopener"
+              >阅读完整指标算法 Wiki（含所有公式与边界防护） →</a
             >
             <a
               class="sci-cta"
@@ -1712,62 +1891,68 @@
         </div>
         <div class="sci">
           <div class="card reveal">
-            <h3><span class="tag" style="--c: var(--emerald)">45 / 30 / 25</span><span lang="zh">恢復度</span><span lang="en">Recovery</span></h3>
-            <p><span lang="zh">夜間 HRV（對數空間）與靜息心率相對個人 60 天基準線的非對稱 Z 分數，再與睡眠分數加權合成。</span><span lang="en">Asymmetric Z-scores of overnight ln(HRV) and resting HR versus your 60-day baseline, blended with sleep score.</span></p>
+            <h3><span class="tag" style="--c: var(--emerald)">45 / 30 / 25</span><span lang="zh-TW">恢復度</span><span lang="zh-CN">恢复度</span><span lang="en">Recovery</span></h3>
+            <p><span lang="zh-TW">夜間 HRV（對數空間）與靜息心率相對個人 60 天基準線的非對稱 Z 分數，再與睡眠分數加權合成。</span><span lang="zh-CN">夜间 HRV（对数空间）与静息心率相对个人 60 天基线的非对称 Z 分数，再与睡眠分数加权合成。</span><span lang="en">Asymmetric Z-scores of overnight ln(HRV) and resting HR versus your 60-day baseline, blended with sleep score.</span></p>
             <div class="formula">z = (ln HRV<sub>today</sub> − μ<sub>ln HRV</sub>) / max(σ, 0.12)</div>
             <div class="sci-card-foot">
               <div class="cite">Plews, Laursen, Buchheit et al.</div>
-              <a class="wiki-link" lang="zh" href="https://github.com/chiehmin/miband-pulse/wiki/Metrics-and-Algorithms-zh-TW#1-%E6%81%A2%E5%BE%A9%E5%BA%A6-recovery-score0100" target="_blank" rel="noopener">完整公式 →</a>
+              <a class="wiki-link" lang="zh-TW" href="https://github.com/chiehmin/miband-pulse/wiki/Metrics-and-Algorithms-zh-TW#1-%E6%81%A2%E5%BE%A9%E5%BA%A6-recovery-score0100" target="_blank" rel="noopener">完整公式 →</a>
+              <a class="wiki-link" lang="zh-CN" href="https://github.com/chiehmin/miband-pulse/wiki/Metrics-and-Algorithms-zh-TW#1-%E6%81%A2%E5%BE%A9%E5%BA%A6-recovery-score0100" target="_blank" rel="noopener">完整公式 →</a>
               <a class="wiki-link" lang="en" href="https://github.com/chiehmin/miband-pulse/wiki/Metrics-and-Algorithms#1-recovery-score-0100" target="_blank" rel="noopener">Full formula →</a>
             </div>
           </div>
           <div class="card reveal">
-            <h3><span class="tag" style="--c: var(--cyan)">TRIMP</span><span lang="zh">運動負荷</span><span lang="en">Strain</span></h3>
-            <p><span lang="zh">心率儲備百分比的指數加權累積，搭配輕量活動漸進權重與 15 分鐘離腕保護。</span><span lang="en">Exponentially weighted heart-rate-reserve impulse with smooth light-activity ramp &amp; off-wrist guard.</span></p>
+            <h3><span class="tag" style="--c: var(--cyan)">TRIMP</span><span lang="zh-TW">運動負荷</span><span lang="zh-CN">运动负荷</span><span lang="en">Strain</span></h3>
+            <p><span lang="zh-TW">心率儲備百分比的指數加權累積，搭配輕量活動漸進權重與 15 分鐘離腕保護。</span><span lang="zh-CN">心率储备百分比的指数加权累积，搭配轻度活动渐进权重与 15 分钟离腕保护。</span><span lang="en">Exponentially weighted heart-rate-reserve impulse with smooth light-activity ramp &amp; off-wrist guard.</span></p>
             <div class="formula">ΔTRIMP = w · Δt · %HRR · a · e<sup>k·%HRR</sup></div>
             <div class="sci-card-foot">
               <div class="cite">Banister (1991) · Tanaka (2001)</div>
-              <a class="wiki-link" lang="zh" href="https://github.com/chiehmin/miband-pulse/wiki/Metrics-and-Algorithms-zh-TW#2-%E5%BF%83%E8%A1%80%E7%AE%A1%E9%81%8B%E5%8B%95%E8%B2%A0%E8%8D%B7-strain0100--021" target="_blank" rel="noopener">完整公式 →</a>
+              <a class="wiki-link" lang="zh-TW" href="https://github.com/chiehmin/miband-pulse/wiki/Metrics-and-Algorithms-zh-TW#2-%E5%BF%83%E8%A1%80%E7%AE%A1%E9%81%8B%E5%8B%95%E8%B2%A0%E8%8D%B7-strain0100--021" target="_blank" rel="noopener">完整公式 →</a>
+              <a class="wiki-link" lang="zh-CN" href="https://github.com/chiehmin/miband-pulse/wiki/Metrics-and-Algorithms-zh-TW#2-%E5%BF%83%E8%A1%80%E7%AE%A1%E9%81%8B%E5%8B%95%E8%B2%A0%E8%8D%B7-strain0100--021" target="_blank" rel="noopener">完整公式 →</a>
               <a class="wiki-link" lang="en" href="https://github.com/chiehmin/miband-pulse/wiki/Metrics-and-Algorithms#2-cardiovascular-strain-0100--021-index" target="_blank" rel="noopener">Full formula →</a>
             </div>
           </div>
           <div class="card reveal">
-            <h3><span class="tag" style="--c: var(--indigo)">Process S</span><span lang="zh">睡眠</span><span lang="en">Sleep</span></h3>
-            <p><span lang="zh">睡眠需求 = 目標睡眠 + 部分睡眠債 + 昨日高負荷加成；分數由時長、深眠/REM 與連續性組成。</span><span lang="en">Need = goal + partial sleep debt + strain bonus; score blends duration, Deep+REM &amp; continuity.</span></p>
+            <h3><span class="tag" style="--c: var(--indigo)">Process S</span><span lang="zh-TW">睡眠</span><span lang="zh-CN">睡眠</span><span lang="en">Sleep</span></h3>
+            <p><span lang="zh-TW">睡眠需求 = 目標睡眠 + 部分睡眠債 + 昨日高負荷加成；分數由時長、深眠/REM 與連續性組成。</span><span lang="zh-CN">睡眠需求 = 目标睡眠 + 部分睡眠债 + 昨日高负荷加成；分数由时长、深睡/REM 与连续性组成。</span><span lang="en">Need = goal + partial sleep debt + strain bonus; score blends duration, Deep+REM &amp; continuity.</span></p>
             <div class="formula">need = base + min(90, 0.4 · debt) + strain bonus</div>
             <div class="sci-card-foot">
               <div class="cite">Borbély — Two-Process Model</div>
-              <a class="wiki-link" lang="zh" href="https://github.com/chiehmin/miband-pulse/wiki/Metrics-and-Algorithms-zh-TW#3-%E7%9D%A1%E7%9C%A0%E5%88%86%E6%95%B8%E8%88%87%E5%8B%95%E6%85%8B%E7%9D%A1%E7%9C%A0%E9%9C%80%E6%B1%82" target="_blank" rel="noopener">完整公式 →</a>
+              <a class="wiki-link" lang="zh-TW" href="https://github.com/chiehmin/miband-pulse/wiki/Metrics-and-Algorithms-zh-TW#3-%E7%9D%A1%E7%9C%A0%E5%88%86%E6%95%B8%E8%88%87%E5%8B%95%E6%85%8B%E7%9D%A1%E7%9C%A0%E9%9C%80%E6%B1%82" target="_blank" rel="noopener">完整公式 →</a>
+              <a class="wiki-link" lang="zh-CN" href="https://github.com/chiehmin/miband-pulse/wiki/Metrics-and-Algorithms-zh-TW#3-%E7%9D%A1%E7%9C%A0%E5%88%86%E6%95%B8%E8%88%87%E5%8B%95%E6%85%8B%E7%9D%A1%E7%9C%A0%E9%9C%80%E6%B1%82" target="_blank" rel="noopener">完整公式 →</a>
               <a class="wiki-link" lang="en" href="https://github.com/chiehmin/miband-pulse/wiki/Metrics-and-Algorithms#3-sleep-performance-0100--dynamic-sleep-need" target="_blank" rel="noopener">Full formula →</a>
             </div>
           </div>
           <div class="card reveal">
-            <h3><span class="tag" style="--c: var(--rose)">VO₂ max</span><span lang="zh">心肺適能</span><span lang="en">Cardio fitness</span></h3>
-            <p><span lang="zh">純運動校正（不靠靜息心率硬猜）：優先用戶外跑步配速＋%HRR，無跑步改採戶外快走，並自動排除忘記停錶。</span><span lang="en">Exercise-only calibration (no RHR guessing): ACSM outdoor runs first or Rockport brisk walks, with forgotten-timer guards.</span></p>
+            <h3><span class="tag" style="--c: var(--rose)">VO₂ max</span><span lang="zh-TW">心肺適能</span><span lang="zh-CN">心肺适能</span><span lang="en">Cardio fitness</span></h3>
+            <p><span lang="zh-TW">純運動校正（不靠靜息心率硬猜）：優先用戶外跑步配速＋%HRR，無跑步改採戶外快走，並自動排除忘記停錶。</span><span lang="zh-CN">纯运动校准（不靠静息心率硬猜）：优先用户外跑步配速＋%HRR，无跑步时改用户外快走，并自动排除忘记停表。</span><span lang="en">Exercise-only calibration (no RHR guessing): ACSM outdoor runs first or Rockport brisk walks, with forgotten-timer guards.</span></p>
             <div class="formula">VO₂max = 3.5 + (0.2 · v<sub>m/min</sub>) / %HRR</div>
             <div class="sci-card-foot">
               <div class="cite">ACSM · Kline (1987) · FRIEND Registry</div>
-              <a class="wiki-link" lang="zh" href="https://github.com/chiehmin/miband-pulse/wiki/Metrics-and-Algorithms-zh-TW#5-%E5%BF%83%E8%82%BA%E9%81%A9%E8%83%BD%E6%8E%A8%E4%BC%B0-vo-max-%E8%88%87%E9%AB%94%E8%83%BD%E5%B9%B4%E9%BD%A1" target="_blank" rel="noopener">完整公式 →</a>
+              <a class="wiki-link" lang="zh-TW" href="https://github.com/chiehmin/miband-pulse/wiki/Metrics-and-Algorithms-zh-TW#5-%E5%BF%83%E8%82%BA%E9%81%A9%E8%83%BD%E6%8E%A8%E4%BC%B0-vo-max-%E8%88%87%E9%AB%94%E8%83%BD%E5%B9%B4%E9%BD%A1" target="_blank" rel="noopener">完整公式 →</a>
+              <a class="wiki-link" lang="zh-CN" href="https://github.com/chiehmin/miband-pulse/wiki/Metrics-and-Algorithms-zh-TW#5-%E5%BF%83%E8%82%BA%E9%81%A9%E8%83%BD%E6%8E%A8%E4%BC%B0-vo-max-%E8%88%87%E9%AB%94%E8%83%BD%E5%B9%B4%E9%BD%A1" target="_blank" rel="noopener">完整公式 →</a>
               <a class="wiki-link" lang="en" href="https://github.com/chiehmin/miband-pulse/wiki/Metrics-and-Algorithms#5-cardio-fitness-est-vo-max--fitness-age" target="_blank" rel="noopener">Full formula →</a>
             </div>
           </div>
           <div class="card reveal">
-            <h3><span class="tag" style="--c: var(--amber)">Flex-HR</span><span lang="zh">熱量消耗</span><span lang="en">Calorie burn</span></h3>
-            <p><span lang="zh">心率高於彈性門檻的每一分鐘以 Keytel 公式計算，加上 Mifflin–St Jeor 基礎代謝。</span><span lang="en">Each minute above the flex threshold uses the Keytel equation, plus Mifflin–St Jeor BMR.</span></p>
+            <h3><span class="tag" style="--c: var(--amber)">Flex-HR</span><span lang="zh-TW">熱量消耗</span><span lang="zh-CN">热量消耗</span><span lang="en">Calorie burn</span></h3>
+            <p><span lang="zh-TW">心率高於彈性門檻的每一分鐘以 Keytel 公式計算，加上 Mifflin–St Jeor 基礎代謝。</span><span lang="zh-CN">心率高于弹性阈值的每一分钟按 Keytel 公式计算，加上 Mifflin–St Jeor 基础代谢。</span><span lang="en">Each minute above the flex threshold uses the Keytel equation, plus Mifflin–St Jeor BMR.</span></p>
             <div class="formula">flex = RHR + 0.25 · (HR<sub>max</sub> − RHR)</div>
             <div class="sci-card-foot">
               <div class="cite">Spurr (1988) · Keytel (2005) · Mifflin–St Jeor</div>
-              <a class="wiki-link" lang="zh" href="https://github.com/chiehmin/miband-pulse/wiki/Metrics-and-Algorithms-zh-TW#6-%E6%AF%8F%E6%97%A5%E7%86%B1%E9%87%8F%E6%B6%88%E8%80%97%E6%B4%BB%E5%8B%95%E6%B6%88%E8%80%97%E8%88%87%E5%9F%BA%E7%A4%8E%E4%BB%A3%E8%AC%9D-bmr" target="_blank" rel="noopener">完整公式 →</a>
+              <a class="wiki-link" lang="zh-TW" href="https://github.com/chiehmin/miband-pulse/wiki/Metrics-and-Algorithms-zh-TW#6-%E6%AF%8F%E6%97%A5%E7%86%B1%E9%87%8F%E6%B6%88%E8%80%97%E6%B4%BB%E5%8B%95%E6%B6%88%E8%80%97%E8%88%87%E5%9F%BA%E7%A4%8E%E4%BB%A3%E8%AC%9D-bmr" target="_blank" rel="noopener">完整公式 →</a>
+              <a class="wiki-link" lang="zh-CN" href="https://github.com/chiehmin/miband-pulse/wiki/Metrics-and-Algorithms-zh-TW#6-%E6%AF%8F%E6%97%A5%E7%86%B1%E9%87%8F%E6%B6%88%E8%80%97%E6%B4%BB%E5%8B%95%E6%B6%88%E8%80%97%E8%88%87%E5%9F%BA%E7%A4%8E%E4%BB%A3%E8%AC%9D-bmr" target="_blank" rel="noopener">完整公式 →</a>
               <a class="wiki-link" lang="en" href="https://github.com/chiehmin/miband-pulse/wiki/Metrics-and-Algorithms#6-daily-calorie-burn-active-kcal--bmr" target="_blank" rel="noopener">Full formula →</a>
             </div>
           </div>
           <div class="card reveal">
-            <h3><span class="tag" style="--c: var(--emerald)">7 : 28</span><span lang="zh">負荷平衡</span><span lang="en">Load balance</span></h3>
-            <p><span lang="zh">近 7 天平均負荷與近 28 天基準相比，0.8–1.0 倍為維持期、1.0–1.35 倍是穩定進步的黃金區間。</span><span lang="en">7-day average load versus the 28-day baseline: 0.8–1.0× maintains fitness, 1.0–1.35× is the productive zone.</span></p>
+            <h3><span class="tag" style="--c: var(--emerald)">7 : 28</span><span lang="zh-TW">負荷平衡</span><span lang="zh-CN">负荷平衡</span><span lang="en">Load balance</span></h3>
+            <p><span lang="zh-TW">近 7 天平均負荷與近 28 天基準相比，0.8–1.0 倍為維持期、1.0–1.35 倍是穩定進步的黃金區間。</span><span lang="zh-CN">近 7 天平均负荷与近 28 天基线对比，0.8–1.0 倍为维持期、1.0–1.35 倍是稳定提升的黄金区间。</span><span lang="en">7-day average load versus the 28-day baseline: 0.8–1.0× maintains fitness, 1.0–1.35× is the productive zone.</span></p>
             <div class="formula">ratio = acute<sub>7d</sub> / max(8, chronic<sub>28d</sub>)</div>
             <div class="sci-card-foot">
               <div class="cite">Acute:Chronic Workload Ratio</div>
-              <a class="wiki-link" lang="zh" href="https://github.com/chiehmin/miband-pulse/wiki/Metrics-and-Algorithms-zh-TW#4-%E8%A8%93%E7%B7%B4%E8%B2%A0%E8%8D%B7%E5%B9%B3%E8%A1%A1acwr%E8%88%87%E6%AF%8F%E6%97%A5%E5%BB%BA%E8%AD%B0%E8%B2%A0%E8%8D%B7%E5%8D%80%E9%96%93" target="_blank" rel="noopener">完整公式 →</a>
+              <a class="wiki-link" lang="zh-TW" href="https://github.com/chiehmin/miband-pulse/wiki/Metrics-and-Algorithms-zh-TW#4-%E8%A8%93%E7%B7%B4%E8%B2%A0%E8%8D%B7%E5%B9%B3%E8%A1%A1acwr%E8%88%87%E6%AF%8F%E6%97%A5%E5%BB%BA%E8%AD%B0%E8%B2%A0%E8%8D%B7%E5%8D%80%E9%96%93" target="_blank" rel="noopener">完整公式 →</a>
+              <a class="wiki-link" lang="zh-CN" href="https://github.com/chiehmin/miband-pulse/wiki/Metrics-and-Algorithms-zh-TW#4-%E8%A8%93%E7%B7%B4%E8%B2%A0%E8%8D%B7%E5%B9%B3%E8%A1%A1acwr%E8%88%87%E6%AF%8F%E6%97%A5%E5%BB%BA%E8%AD%B0%E8%B2%A0%E8%8D%B7%E5%8D%80%E9%96%93" target="_blank" rel="noopener">完整公式 →</a>
               <a class="wiki-link" lang="en" href="https://github.com/chiehmin/miband-pulse/wiki/Metrics-and-Algorithms#4-training-load-acwr--daily-target-strain" target="_blank" rel="noopener">Full formula →</a>
             </div>
           </div>
@@ -1778,10 +1963,11 @@
     <section id="start">
       <div class="wrap">
         <div class="reveal">
-          <div class="eyebrow"><span lang="zh">下載與快速開始</span><span lang="en">Download &amp; quick start</span></div>
-          <h2><span lang="zh">在手機上下載安裝，馬上開用</span><span lang="en">Install on your phone in minutes</span></h2>
+          <div class="eyebrow"><span lang="zh-TW">下載與快速開始</span><span lang="zh-CN">下载与快速开始</span><span lang="en">Download &amp; quick start</span></div>
+          <h2><span lang="zh-TW">在手機上下載安裝，馬上開用</span><span lang="zh-CN">在手机上下载安装，立刻开启</span><span lang="en">Install on your phone in minutes</span></h2>
           <p class="sub">
-            <span lang="zh">依你的手機系統直接安裝獨立 App，免架設伺服器、資料安全留在手機本機。</span>
+            <span lang="zh-TW">依你的手機系統直接安裝獨立 App，免架設伺服器、資料安全留在手機本機。</span>
+            <span lang="zh-CN">按你的手机系统直接安装独立 App，无需架设服务器、数据安全保存在手机本地。</span>
             <span lang="en">Choose Android or iOS below to run MiBand Pulse directly on your phone with zero server setup.</span>
           </p>
         </div>
@@ -1800,23 +1986,27 @@
                 <span class="ver-pill" data-latest-apk-version>__LATEST_APK_VERSION__</span>
               </div>
               <p class="platform-desc">
-                <span lang="zh">點按鈕<strong>直接下載最新官方簽章 APK</strong>，免找 GitHub 檔案、點開就能安裝。本機 SQLite 保留 120+ 天健康歷史，未來新版可直接覆蓋升級不掉資料。</span>
+                <span lang="zh-TW">點按鈕<strong>直接下載最新官方簽章 APK</strong>，免找 GitHub 檔案、點開就能安裝。本機 SQLite 保留 120+ 天健康歷史，未來新版可直接覆蓋升級不掉資料。</span>
+                <span lang="zh-CN">点击按钮<strong>直接下载最新官方签名 APK</strong>，免去翻找 GitHub 文件、点开即可安装。本地 SQLite 保存 120+ 天健康历史，后续新版可直接覆盖升级不丢数据。</span>
                 <span lang="en">Tap below to <strong>download the latest signed APK directly</strong> — no GitHub browsing needed. Keeps 120+ days on-device in SQLite and upgrades cleanly in place.</span>
               </p>
               <ul class="mini-steps">
                 <li>
                   <span class="n">1</span>
-                  <span lang="zh">點擊下方按鈕，手機會直接下載最新版 <code>.apk</code> 安裝檔</span>
+                  <span lang="zh-TW">點擊下方按鈕，手機會直接下載最新版 <code>.apk</code> 安裝檔</span>
+                  <span lang="zh-CN">点击下方按钮，手机会直接下载最新版 <code>.apk</code> 安装包</span>
                   <span lang="en">Tap the download button to grab the latest <code>.apk</code> directly</span>
                 </li>
                 <li>
                   <span class="n">2</span>
-                  <span lang="zh">點開下載的 APK（首次需允許「安裝未知來源應用程式」）</span>
+                  <span lang="zh-TW">點開下載的 APK（首次需允許「安裝未知來源應用程式」）</span>
+                  <span lang="zh-CN">点开下载的 APK（首次需允许「安装未知来源应用」）</span>
                   <span lang="en">Open the APK to install (allow installing from browser if prompted)</span>
                 </li>
                 <li>
                   <span class="n">3</span>
-                  <span lang="zh">開啟 App 登入小米帳號，之後新版會自動在 App 內提示一鍵升級</span>
+                  <span lang="zh-TW">開啟 App 登入小米帳號，之後新版會自動在 App 內提示一鍵升級</span>
+                  <span lang="zh-CN">打开 App 登录小米账号，后续新版会自动在 App 内提示一键升级</span>
                   <span lang="en">Sign in to your Mi account — future releases notify you inside the app</span>
                 </li>
               </ul>
@@ -1831,7 +2021,8 @@
                   data-umami-event="download-android-apk"
                 >
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>
-                  <span lang="zh">直接下載最新 APK（<span data-latest-apk-version>__LATEST_APK_VERSION__</span>）</span>
+                  <span lang="zh-TW">直接下載最新 APK（<span data-latest-apk-version>__LATEST_APK_VERSION__</span>）</span>
+                  <span lang="zh-CN">直接下载最新 APK（<span data-latest-apk-version>__LATEST_APK_VERSION__</span>）</span>
                   <span lang="en">Download Latest APK (<span data-latest-apk-version>__LATEST_APK_VERSION__</span>)</span>
                 </a>
                 <a
@@ -1841,18 +2032,18 @@
                   rel="noopener"
                   data-umami-event="add-obtainium-stable"
                 >
-                  <span lang="zh">一鍵加入 Obtainium</span><span lang="en">Add to Obtainium</span>
+                  <span lang="zh-TW">一鍵加入 Obtainium</span><span lang="zh-CN">一键加入 Obtainium</span><span lang="en">Add to Obtainium</span>
                 </a>
               </div>
               <div class="platform-foot">
                 <span>Android 7.0+</span>
                 <span>·</span>
                 <a href="https://github.com/chiehmin/miband-pulse/releases" target="_blank" rel="noopener">
-                  <span lang="zh">查看歷史版本</span><span lang="en">All releases</span>
+                  <span lang="zh-TW">查看歷史版本</span><span lang="zh-CN">查看历史版本</span><span lang="en">All releases</span>
                 </a>
                 <span>·</span>
                 <a href="https://github.com/ImranR98/Obtainium" target="_blank" rel="noopener">
-                  <span lang="zh">下載 Obtainium</span><span lang="en">Get Obtainium</span>
+                  <span lang="zh-TW">下載 Obtainium</span><span lang="zh-CN">下载 Obtainium</span><span lang="en">Get Obtainium</span>
                 </a>
               </div>
             </div>
@@ -1871,23 +2062,27 @@
                 <span class="ver-pill" data-latest-ipa-version>__LATEST_IPA_VERSION__</span>
               </div>
               <p class="platform-desc">
-                <span lang="zh">iPhone 無法直接點擊安裝 IPA，請透過免費的 <strong>AltStore</strong> 訂閱我們的官方軟體源安裝——免付費開發者帳號，新版會自動在 AltStore 推送更新。</span>
+                <span lang="zh-TW">iPhone 無法直接點擊安裝 IPA，請透過免費的 <strong>AltStore</strong> 訂閱我們的官方軟體源安裝——免付費開發者帳號，新版會自動在 AltStore 推送更新。</span>
+                <span lang="zh-CN">iPhone 无法直接点击安装 IPA，请通过免费的 <strong>AltStore</strong> 订阅我们的官方软件源安装——无需付费开发者账号，新版会自动在 AltStore 推送更新。</span>
                 <span lang="en">iPhones cannot install raw IPA files directly. Install via free <strong>AltStore</strong> using our official source — no paid Apple Developer account needed, with automatic in-app updates.</span>
               </p>
               <ul class="mini-steps">
                 <li>
                   <span class="n">1</span>
-                  <span lang="zh">若還沒安裝，先透過電腦把 <strong>AltStore</strong> 裝到 iPhone（免費 Apple ID 即可）</span>
+                  <span lang="zh-TW">若還沒安裝，先透過電腦把 <strong>AltStore</strong> 裝到 iPhone（免費 Apple ID 即可）</span>
+                  <span lang="zh-CN">若还未安装，先通过电脑把 <strong>AltStore</strong> 安装到 iPhone（免费 Apple ID 即可）</span>
                   <span lang="en">Install <strong>AltStore</strong> onto your iPhone from macOS or Windows (free Apple ID)</span>
                 </li>
                 <li>
                   <span class="n">2</span>
-                  <span lang="zh">用 iPhone Safari 點下方 <strong>「一鍵加入 AltStore」</strong>，或點底部複製軟體源網址手動加入</span>
+                  <span lang="zh-TW">用 iPhone Safari 點下方 <strong>「一鍵加入 AltStore」</strong>，或點底部複製軟體源網址手動加入</span>
+                  <span lang="zh-CN">用 iPhone Safari 点击下方 <strong>「一键加入 AltStore」</strong>，或点击底部复制软件源地址手动添加</span>
                   <span lang="en">Tap <strong>Add to AltStore</strong> in iPhone Safari, or copy the source URL from the link below</span>
                 </li>
                 <li>
                   <span class="n">3</span>
-                  <span lang="zh">在 AltStore 裡點安裝即可；不想每 7 天續簽可改用下方 <strong>Docker + Safari PWA</strong></span>
+                  <span lang="zh-TW">在 AltStore 裡點安裝即可；不想每 7 天續簽可改用下方 <strong>Docker + Safari PWA</strong></span>
+                  <span lang="zh-CN">在 AltStore 里点安装即可；不想每 7 天续签可改用下方 <strong>Docker + Safari PWA</strong></span>
                   <span lang="en">Tap Install inside AltStore — or use <strong>Docker + Safari PWA</strong> below to skip 7-day refreshes</span>
                 </li>
               </ul>
@@ -1900,7 +2095,7 @@
                   href="altstore://source?url=https%3A%2F%2Fcmwang.dev%2Fmiband-pulse%2Faltstore-source.json"
                   data-umami-event="add-altstore-source"
                 >
-                  <span lang="zh">一鍵加入 AltStore</span><span lang="en">Add to AltStore</span>
+                  <span lang="zh-TW">一鍵加入 AltStore</span><span lang="zh-CN">一键加入 AltStore</span><span lang="en">Add to AltStore</span>
                 </a>
                 <a
                   class="btn btn-ghost btn-sm"
@@ -1909,7 +2104,7 @@
                   rel="noopener"
                   data-umami-event="get-altstore"
                 >
-                  <span lang="zh">下載 AltStore</span><span lang="en">Get AltStore</span>
+                  <span lang="zh-TW">下載 AltStore</span><span lang="zh-CN">下载 AltStore</span><span lang="en">Get AltStore</span>
                 </a>
               </div>
               <div class="platform-foot">
@@ -1919,7 +2114,7 @@
                   rel="noopener"
                   data-umami-event="open-ios-sideload-guide"
                 >
-                  <span lang="zh">完整 iOS 安裝指南</span><span lang="en">Full iOS guide</span>
+                  <span lang="zh-TW">完整 iOS 安裝指南</span><span lang="zh-CN">完整 iOS 安装指南</span><span lang="en">Full iOS guide</span>
                 </a>
                 <span>·</span>
                 <a
@@ -1927,7 +2122,8 @@
                   href="__LATEST_IPA_URL__"
                   data-umami-event="download-ios-ipa"
                 >
-                  <span lang="zh">手動下載 IPA（<span data-latest-ipa-version>__LATEST_IPA_VERSION__</span>）</span>
+                  <span lang="zh-TW">手動下載 IPA（<span data-latest-ipa-version>__LATEST_IPA_VERSION__</span>）</span>
+                  <span lang="zh-CN">手动下载 IPA（<span data-latest-ipa-version>__LATEST_IPA_VERSION__</span>）</span>
                   <span lang="en">Manual IPA (<span data-latest-ipa-version>__LATEST_IPA_VERSION__</span>)</span>
                 </a>
                 <span>·</span>
@@ -1937,7 +2133,7 @@
                   data-copy-text="https://cmwang.dev/miband-pulse/altstore-source.json"
                   data-umami-event="copy-altstore-source"
                 >
-                  <span lang="zh">複製軟體源網址</span><span lang="en">Copy source URL</span>
+                  <span lang="zh-TW">複製軟體源網址</span><span lang="zh-CN">复制软件源地址</span><span lang="en">Copy source URL</span>
                 </button>
               </div>
             </div>
@@ -1950,11 +2146,13 @@
             <div class="nightly-summary-copy">
               <div class="nightly-summary-title">
                 <span class="nightly-pill">Nightly</span>
-                <span lang="zh">搶先體驗測試通道（Nightly APK · iOS AltStore · 網頁 Demo）</span>
+                <span lang="zh-TW">搶先體驗測試通道（Nightly APK · iOS AltStore · 網頁 Demo）</span>
+                <span lang="zh-CN">抢先体验测试通道（Nightly APK · iOS AltStore · 网页 Demo）</span>
                 <span lang="en">Nightly Preview Channel (Pre-release APK · iOS AltStore · Web Demo)</span>
               </div>
               <p>
-                <span lang="zh">一般使用者建議直接安裝上方正式版；想提前體驗開發中功能或協助測試，點此展開加入自動更新來源。</span>
+                <span lang="zh-TW">一般使用者建議直接安裝上方正式版；想提前體驗開發中功能或協助測試，點此展開加入自動更新來源。</span>
+                <span lang="zh-CN">普通用户建议直接安装上方正式版；想抢先体验开发中功能或协助测试，点此展开添加自动更新源。</span>
                 <span lang="en">Most users should stay on the stable release above. Expand to follow rolling pre-release builds from <code>main</code>.</span>
               </p>
             </div>
@@ -1969,7 +2167,8 @@
               <div>
                 <h4>Android Nightly</h4>
                 <p>
-                  <span lang="zh">與正式版同簽章與套件 ID，會直接切換 Obtainium 追蹤通道並無縫覆蓋升級、保留全部本機資料。</span>
+                  <span lang="zh-TW">與正式版同簽章與套件 ID，會直接切換 Obtainium 追蹤通道並無縫覆蓋升級、保留全部本機資料。</span>
+                  <span lang="zh-CN">与正式版同签名与包名，会直接切换 Obtainium 跟踪通道并无缝覆盖升级、保留全部本地数据。</span>
                   <span lang="en">Same signing key &amp; package ID — switches your Obtainium channel and upgrades in place without losing local history.</span>
                 </p>
               </div>
@@ -1982,21 +2181,21 @@
                     rel="noopener"
                     data-umami-event="add-obtainium-nightly"
                   >
-                    <span lang="zh">一鍵加入 Obtainium</span><span lang="en">Add to Obtainium</span>
+                    <span lang="zh-TW">一鍵加入 Obtainium</span><span lang="zh-CN">一键加入 Obtainium</span><span lang="en">Add to Obtainium</span>
                   </a>
                   <a
                     class="btn btn-ghost btn-xs"
                     href="https://github.com/chiehmin/miband-pulse/releases/download/nightly/miband-pulse-nightly-android.apk"
                     data-umami-event="download-android-nightly-apk"
                   >
-                    <span lang="zh">下載 Nightly APK</span><span lang="en">Direct APK</span>
+                    <span lang="zh-TW">下載 Nightly APK</span><span lang="zh-CN">下载 Nightly APK</span><span lang="en">Direct APK</span>
                   </a>
                 </div>
                 <div class="platform-foot">
                   <span>Android 7.0+</span>
                   <span>·</span>
                   <a href="https://github.com/ImranR98/Obtainium" target="_blank" rel="noopener">
-                    <span lang="zh">下載 Obtainium</span><span lang="en">Get Obtainium</span>
+                    <span lang="zh-TW">下載 Obtainium</span><span lang="zh-CN">下载 Obtainium</span><span lang="en">Get Obtainium</span>
                   </a>
                 </div>
               </div>
@@ -2007,7 +2206,8 @@
               <div>
                 <h4>iOS Nightly (AltStore)</h4>
                 <p>
-                  <span lang="zh">訂閱 Nightly 軟體源後，在 AltStore 下拉即可更新最新測試版，設定頁會顯示 <code>-nightly+sha</code>。</span>
+                  <span lang="zh-TW">訂閱 Nightly 軟體源後，在 AltStore 下拉即可更新最新測試版，設定頁會顯示 <code>-nightly+sha</code>。</span>
+                  <span lang="zh-CN">订阅 Nightly 软件源后，在 AltStore 下拉即可更新最新测试版，设置页会显示 <code>-nightly+sha</code>。</span>
                   <span lang="en">Add the Nightly source once in AltStore and pull to refresh; Settings shows the exact <code>-nightly+sha</code> build.</span>
                 </p>
               </div>
@@ -2018,14 +2218,14 @@
                     href="altstore://source?url=https%3A%2F%2Fcmwang.dev%2Fmiband-pulse%2Faltstore-nightly-source.json"
                     data-umami-event="add-altstore-nightly-source"
                   >
-                    <span lang="zh">一鍵加入 AltStore</span><span lang="en">Add to AltStore</span>
+                    <span lang="zh-TW">一鍵加入 AltStore</span><span lang="zh-CN">一键加入 AltStore</span><span lang="en">Add to AltStore</span>
                   </a>
                   <a
                     class="btn btn-ghost btn-xs"
                     href="https://github.com/chiehmin/miband-pulse/releases/download/nightly/miband-pulse-nightly-ios-unsigned.ipa"
                     data-umami-event="download-ios-nightly-ipa"
                   >
-                    <span lang="zh">下載 Nightly IPA</span><span lang="en">Direct IPA</span>
+                    <span lang="zh-TW">下載 Nightly IPA</span><span lang="zh-CN">下载 Nightly IPA</span><span lang="en">Direct IPA</span>
                   </a>
                 </div>
                 <div class="platform-foot">
@@ -2035,7 +2235,7 @@
                     data-copy-text="https://cmwang.dev/miband-pulse/altstore-nightly-source.json"
                     data-umami-event="copy-altstore-nightly-source"
                   >
-                    <span lang="zh">複製 Nightly 軟體源網址</span><span lang="en">Copy Nightly source URL</span>
+                    <span lang="zh-TW">複製 Nightly 軟體源網址</span><span lang="zh-CN">复制 Nightly 软件源地址</span><span lang="en">Copy Nightly source URL</span>
                   </button>
                 </div>
               </div>
@@ -2044,9 +2244,10 @@
             <!-- Web Demo Nightly -->
             <div class="nightly-col">
               <div>
-                <h4><span lang="zh">網頁版 Nightly Demo</span><span lang="en">Web Demo Nightly</span></h4>
+                <h4><span lang="zh-TW">網頁版 Nightly Demo</span><span lang="zh-CN">网页版 Nightly Demo</span><span lang="en">Web Demo Nightly</span></h4>
                 <p>
-                  <span lang="zh">直接從最新 <code>main</code> 分支自動建置，免安裝即可檢查最新 UI 排版與指標互動（正式版 Demo 維持在 <code>/demo/</code>）。</span>
+                  <span lang="zh-TW">直接從最新 <code>main</code> 分支自動建置，免安裝即可檢查最新 UI 排版與指標互動（正式版 Demo 維持在 <code>/demo/</code>）。</span>
+                  <span lang="zh-CN">直接从最新 <code>main</code> 分支自动构建，免安装即可预览最新 UI 排版与指标交互（正式版 Demo 保留在 <code>/demo/</code>）。</span>
                   <span lang="en">Built straight from <code>main</code> so you can inspect upcoming UI polish in your browser while <code>/demo/</code> stays on Stable.</span>
                 </p>
               </div>
@@ -2055,9 +2256,10 @@
                   <a
                     class="btn btn-violet btn-xs"
                     href="./demo/nightly/"
+                    data-demo-base="./demo/nightly/"
                     data-umami-event="open-demo-nightly"
                   >
-                    <span lang="zh">開啟 Nightly Demo</span><span lang="en">Open Nightly Demo</span>
+                    <span lang="zh-TW">開啟 Nightly Demo</span><span lang="zh-CN">打开 Nightly Demo</span><span lang="en">Open Nightly Demo</span>
                   </a>
                   <a
                     class="btn btn-ghost btn-xs"
@@ -2065,12 +2267,12 @@
                     target="_blank"
                     rel="noopener"
                   >
-                    <span lang="zh">查看建置紀錄</span><span lang="en">Build notes</span>
+                    <span lang="zh-TW">查看建置紀錄</span><span lang="zh-CN">查看构建记录</span><span lang="en">Build notes</span>
                   </a>
                 </div>
                 <div class="platform-foot">
-                  <a href="./demo/">
-                    <span lang="zh">前往正式版 Demo</span><span lang="en">Open stable Demo</span>
+                  <a href="./demo/" data-demo-base="./demo/">
+                    <span lang="zh-TW">前往正式版 Demo</span><span lang="zh-CN">前往正式版 Demo</span><span lang="en">Open stable Demo</span>
                   </a>
                 </div>
               </div>
@@ -2083,22 +2285,32 @@
           <div class="selfhost-head">
             <div>
               <h3>
-                <span class="selfhost-pill"><span lang="zh">進階選配</span><span lang="en">Optional</span></span>
-                <span lang="zh">Docker / Node.js 自架伺服器（NAS · 樹莓派 · 家庭多帳號 · 免續簽 Safari PWA）</span>
+                <span class="selfhost-pill"><span lang="zh-TW">進階選配</span><span lang="zh-CN">进阶选配</span><span lang="en">Optional</span></span>
+                <span lang="zh-TW">Docker / Node.js 自架伺服器（NAS · 樹莓派 · 家庭多帳號 · 免續簽 Safari PWA）</span>
+                <span lang="zh-CN">Docker / Node.js 自建服务器（NAS · 树莓派 · 家庭多账号 · 免续签 Safari PWA）</span>
                 <span lang="en">Self-Hosted Docker / Node.js Server (Family Multi-User &amp; Safari PWA)</span>
               </h3>
               <p>
-                <span lang="zh">如果你有 NAS / 家用主機，想讓全家人共用帳號、免每 7 天替 iPhone 續簽，或用 iOS 捷徑將夜間 HRV 寫入 Apple Health，可以用 Docker 一行啟動後端。</span>
+                <span lang="zh-TW">如果你有 NAS / 家用主機，想讓全家人共用帳號、免每 7 天替 iPhone 續簽，或用 iOS 捷徑將夜間 HRV 寫入 Apple Health，可以用 Docker 一行啟動後端。</span>
+                <span lang="zh-CN">如果你有 NAS / 家用主机，想让全家人各自使用独立账号、免去每 7 天给 iPhone 续签，或用 iOS 快捷指令将夜间 HRV 写入 Apple 健康，可用 Docker 一行启动后端。</span>
                 <span lang="en">Run a container on Linux, macOS, NAS, or Raspberry Pi for 24/7 sync, isolated family accounts, a permanent Safari PWA, or Apple Health Shortcuts export.</span>
               </p>
             </div>
             <a
               class="wiki-link"
-              lang="zh"
+              lang="zh-TW"
               href="https://github.com/chiehmin/miband-pulse/wiki/Architecture-and-Self-Hosting-zh-TW"
               target="_blank"
               rel="noopener"
               >閱讀自架完整教學（Wiki） →</a
+            >
+            <a
+              class="wiki-link"
+              lang="zh-CN"
+              href="https://github.com/chiehmin/miband-pulse/wiki/Architecture-and-Self-Hosting-zh-TW"
+              target="_blank"
+              rel="noopener"
+              >阅读自建完整教程（Wiki） →</a
             >
             <a
               class="wiki-link"
@@ -2111,7 +2323,8 @@
           </div>
           <details class="selfhost-details">
             <summary>
-              <span lang="zh">展開 docker-compose.yml 與啟動指令</span>
+              <span lang="zh-TW">展開 docker-compose.yml 與啟動指令</span>
+              <span lang="zh-CN">展开 docker-compose.yml 与启动命令</span>
               <span lang="en">Show docker-compose.yml &amp; quick command</span>
             </summary>
             <div class="code">
@@ -2133,9 +2346,10 @@
         </div>
 
         <div class="final reveal">
-          <h2><span lang="zh">準備好解鎖你的<wbr /><span style="white-space: nowrap">小米手環</span>數據了嗎？</span><span lang="en">Ready to unlock your Mi Band data?</span></h2>
+          <h2><span lang="zh-TW">準備好解鎖你的<wbr /><span style="white-space: nowrap">小米手環</span>數據了嗎？</span><span lang="zh-CN">准备好解锁你的<wbr /><span style="white-space: nowrap">小米手环</span>数据了吗？</span><span lang="en">Ready to unlock your Mi Band data?</span></h2>
           <p class="sub" style="margin: 14px auto 0">
-            <span lang="zh">直接下載 Android APK / iOS IPA 開始使用，或先免登入點開線上 Demo 試玩完整介面。</span>
+            <span lang="zh-TW">直接下載 Android APK / iOS IPA 開始使用，或先免登入點開線上 Demo 試玩完整介面。</span>
+            <span lang="zh-CN">直接下载 Android APK / iOS IPA 立刻使用，或先免登录打开在线 Demo 体验完整界面。</span>
             <span lang="en">Download the Android APK or iOS IPA to start right away, or explore the sample-data demo with no sign-in required.</span>
           </p>
           <div class="cta">
@@ -2144,10 +2358,10 @@
               href="#start"
               data-umami-event="download-app-footer"
             >
-              <span lang="zh">下載與安裝 App</span><span lang="en">Download &amp; Install</span>
+              <span lang="zh-TW">下載與安裝 App</span><span lang="zh-CN">下载与安装 App</span><span lang="en">Download &amp; Install</span>
             </a>
-            <a class="btn btn-ghost" href="./demo/" data-umami-event="open-demo-footer"><span lang="zh">開啟 Demo</span><span lang="en">Open Demo</span></a>
-            <a class="btn btn-ghost" href="https://github.com/chiehmin/miband-pulse/wiki" target="_blank" rel="noopener"><span lang="zh">演算法 Wiki</span><span lang="en">Formulas Wiki</span></a>
+            <a class="btn btn-ghost" href="./demo/" data-demo-base="./demo/" data-umami-event="open-demo-footer"><span lang="zh-TW">開啟 Demo</span><span lang="zh-CN">打开 Demo</span><span lang="en">Open Demo</span></a>
+            <a class="btn btn-ghost" href="https://github.com/chiehmin/miband-pulse/wiki" target="_blank" rel="noopener"><span lang="zh-TW">演算法 Wiki</span><span lang="zh-CN">算法 Wiki</span><span lang="en">Formulas Wiki</span></a>
           </div>
         </div>
 
@@ -2155,11 +2369,13 @@
           <div class="support-copy">
             <h3>
               <span>☕</span>
-              <span lang="zh">喜歡 MiBand Pulse 嗎？請我喝杯咖啡</span>
+              <span lang="zh-TW">喜歡 MiBand Pulse 嗎？請我喝杯咖啡</span>
+              <span lang="zh-CN">喜欢 MiBand Pulse 吗？请我喝杯咖啡</span>
               <span lang="en">Enjoying MiBand Pulse? Buy Me a Coffee</span>
             </h3>
             <p>
-              <span lang="zh">本專案 100% 免費開源、無廣告、免訂閱。如果它對你的訓練、恢復或睡眠追蹤有幫助，歡迎小額贊助支持後續維護與新裝置相容。</span>
+              <span lang="zh-TW">本專案 100% 免費開源、無廣告、免訂閱。如果它對你的訓練、恢復或睡眠追蹤有幫助，歡迎小額贊助支持後續維護與新裝置相容。</span>
+              <span lang="zh-CN">本项目 100% 免费开源、无广告、免订阅。如果它对你的训练、恢复或睡眠追踪有帮助，欢迎小额赞助支持后续维护与新设备适配。</span>
               <span lang="en">MiBand Pulse is 100% free, open-source, and ad-free. If it helps your training, recovery, or sleep tracking, a small tip helps keep maintenance and new band support going.</span>
             </p>
           </div>
@@ -2170,12 +2386,13 @@
             rel="noopener"
             data-umami-event="donate-paypal-card"
           >
-            ☕ <span lang="zh">透過 PayPal 贊助</span><span lang="en">Support via PayPal</span>
+            ☕ <span lang="zh-TW">透過 PayPal 贊助</span><span lang="zh-CN">通过 PayPal 赞助</span><span lang="en">Support via PayPal</span>
           </a>
         </div>
 
         <p class="disclaimer">
-          <span lang="zh">MiBand Pulse 是開源的健康與訓練參考工具，並非醫療器材。本專案與小米公司無任何關聯。本頁使用無 Cookie 的匿名流量統計（Umami）。</span>
+          <span lang="zh-TW">MiBand Pulse 是開源的健康與訓練參考工具，並非醫療器材。本專案與小米公司無任何關聯。本頁使用無 Cookie 的匿名流量統計（Umami）。</span>
+          <span lang="zh-CN">MiBand Pulse 是开源的健康与训练参考工具，并非医疗器械。本项目与小米公司无任何关联。本页使用无 Cookie 的匿名流量统计（Umami）。</span>
           <span lang="en">MiBand Pulse is an open-source wellness tool, not a medical device. Not affiliated with Xiaomi. This page uses cookieless anonymous analytics (Umami).</span>
         </p>
       </div>
@@ -2207,17 +2424,74 @@
             localStorage.setItem('mp-site-theme', next);
           } catch (_) {}
         });
-        document.getElementById('langBtn').addEventListener('click', function () {
-          var next = root.dataset.lang === 'zh' ? 'en' : 'zh';
-          root.dataset.lang = next;
-          root.lang = next === 'zh' ? 'zh-Hant' : 'en';
-          document.title =
-            next === 'zh'
-              ? 'MiBand Pulse — 小米手環的恢復度、負荷與睡眠分析'
-              : 'MiBand Pulse — Recovery, Strain & Sleep for Mi Band';
-          try {
-            localStorage.setItem('mp-site-lang', next);
-          } catch (_) {}
+        var LANG_META = {
+          'zh-TW': {
+            htmlLang: 'zh-Hant',
+            title: 'MiBand Pulse — 小米手環的恢復度、負荷與睡眠分析',
+            copiedSource: '✓ 已複製軟體源網址',
+          },
+          'zh-CN': {
+            htmlLang: 'zh-Hans',
+            title: 'MiBand Pulse — 小米手环的恢复度、负荷与睡眠分析',
+            copiedSource: '✓ 已复制软件源地址',
+          },
+          en: {
+            htmlLang: 'en',
+            title: 'MiBand Pulse — Recovery, Strain & Sleep for Mi Band',
+            copiedSource: '✓ Copied source URL',
+          },
+        };
+        var langSwitcher = document.getElementById('langSwitcher');
+        var langBtn = document.getElementById('langBtn');
+        var langOptions = Array.prototype.slice.call(document.querySelectorAll('[data-lang-option]'));
+        function setLangMenuOpen(open) {
+          if (!langSwitcher || !langBtn) return;
+          langSwitcher.classList.toggle('open', open);
+          langBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+        }
+        function applyLang(next, persist) {
+          var code = LANG_META[next] ? next : 'en';
+          var meta = LANG_META[code];
+          root.dataset.lang = code;
+          root.lang = meta.htmlLang;
+          document.title = meta.title;
+          langOptions.forEach(function (opt) {
+            var active = opt.dataset.langOption === code;
+            opt.classList.toggle('active', active);
+            opt.setAttribute('aria-checked', active ? 'true' : 'false');
+          });
+          document.querySelectorAll('a[data-demo-base]').forEach(function (link) {
+            link.href = link.dataset.demoBase + '?lang=' + encodeURIComponent(code);
+          });
+          if (persist) {
+            try {
+              localStorage.setItem('mp-site-lang', code);
+            } catch (_) {}
+          }
+        }
+        applyLang(root.dataset.lang, false);
+        if (langBtn) {
+          langBtn.addEventListener('click', function (e) {
+            e.stopPropagation();
+            setLangMenuOpen(!langSwitcher.classList.contains('open'));
+          });
+        }
+        langOptions.forEach(function (opt) {
+          opt.addEventListener('click', function () {
+            applyLang(opt.dataset.langOption, true);
+            setLangMenuOpen(false);
+          });
+        });
+        document.addEventListener('click', function (e) {
+          if (langSwitcher && langSwitcher.classList.contains('open') && !langSwitcher.contains(e.target)) {
+            setLangMenuOpen(false);
+          }
+        });
+        window.addEventListener('keydown', function (e) {
+          if (e.key === 'Escape' && langSwitcher && langSwitcher.classList.contains('open')) {
+            setLangMenuOpen(false);
+            if (langBtn) langBtn.focus();
+          }
         });
         document.querySelectorAll('.copy').forEach(function (btn) {
           btn.addEventListener('click', function () {
@@ -2243,8 +2517,8 @@
             navigator.clipboard
               .writeText(text)
               .then(function () {
-                btn.innerHTML =
-                  root.dataset.lang === 'zh' ? '✓ 已複製軟體源網址' : '✓ Copied source URL';
+                var meta = LANG_META[root.dataset.lang] || LANG_META.en;
+                btn.textContent = meta.copiedSource;
                 if (resetTimer) clearTimeout(resetTimer);
                 resetTimer = setTimeout(function () {
                   btn.innerHTML = originalHtml;
