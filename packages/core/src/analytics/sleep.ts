@@ -1,4 +1,28 @@
 import { StoredSleepRow } from '../storage/types.js';
+import { computeStats } from './recovery.js';
+
+export type BreathStatus = 'normal' | 'elevated' | 'low' | 'watch';
+export type SleepRegularityStatus = 'consistent' | 'moderate' | 'irregular';
+
+export interface SleepRegularityResult {
+  /** 0–100 consistency index derived from circular bedtime & wake-time variability. */
+  score: number;
+  /** Sample standard deviation of sleep onset time across recent nights (minutes). */
+  bedtimeStdMin: number;
+  /** Sample standard deviation of wake-up time across recent nights (minutes). */
+  wakeTimeStdMin: number;
+  /** Average bedtime/wake variability (±minutes). */
+  avgStdMin: number;
+  /** Circular mean local sleep onset time (minutes from local midnight, 0–1439). */
+  avgBedtimeMin: number;
+  /** Circular mean local wake-up time (minutes from local midnight, 0–1439). */
+  avgWakeTimeMin: number;
+  /** Absolute weekend vs. weekday sleep midpoint shift in minutes (when >=2 weekdays & >=1 weekend night). */
+  socialJetlagMin: number | null;
+  /** Number of overnight sleep episodes included in the calculation (4–14). */
+  sampleDays: number;
+  status: SleepRegularityStatus;
+}
 
 export interface SleepAnalysisResult {
   score: number | null;
@@ -13,6 +37,20 @@ export interface SleepAnalysisResult {
   awakeMin: number;
   restorativePct: number;
   debtMin: number;
+  /** Sleep Onset Latency (minutes between bed_timestamp and sleep start) when reported by band. */
+  sleepLatencyMin?: number | null;
+  /** Number of wake-after-sleep-onset (WASO) bouts during the primary overnight episode. */
+  awakeningsCount?: number | null;
+  /** Overnight average respiratory rate (breaths/min) when reported by band. */
+  breathRate?: number | null;
+  /** Overnight breathing quality score (1–100) when reported by band. */
+  breathQuality?: number | null;
+  /** Rolling 60-day personal respiratory rate baseline (breaths/min). */
+  breathRateBaseline?: number | null;
+  /** Respiratory trend/quality status for overnight breathing alerts. */
+  breathStatus?: BreathStatus | null;
+  /** Rolling 7–14 day sleep schedule regularity & social jetlag summary. */
+  regularity?: SleepRegularityResult | null;
 }
 
 const SPLIT_NIGHT_MAX_GAP_SEC = 2 * 3600;
@@ -20,6 +58,7 @@ const SPLIT_NIGHT_MAX_TOTAL_GAP_SEC = 2 * 3600;
 const LONG_OVERNIGHT_MIN = 360;
 const SHORT_NAP_MAX_MIN = 90;
 const SHORT_NAP_MERGE_MAX_GAP_SEC = 60 * 60;
+const MAX_SOL_MIN = 240;
 
 function hasSleepStages(row: StoredSleepRow): boolean {
   return row.deepMin + row.lightMin + row.remMin > 0 || row.stages.length > 0;
@@ -69,6 +108,26 @@ export function dedupeStoredSleepRows(sessions: StoredSleepRow[]): StoredSleepRo
       target.hrvAnalysisTimeSec = donor.hrvAnalysisTimeSec;
     }
     if (target.avgHr == null && donor.avgHr != null) target.avgHr = donor.avgHr;
+    if (target.breathRate == null && donor.breathRate != null) target.breathRate = donor.breathRate;
+    if (target.breathQuality == null && donor.breathQuality != null) {
+      target.breathQuality = donor.breathQuality;
+    }
+    if (
+      target.inBedStartTs == null &&
+      donor.inBedStartTs != null &&
+      donor.inBedStartTs <= target.startTime &&
+      Math.abs(donor.startTime - target.startTime) <= 600
+    ) {
+      target.inBedStartTs = donor.inBedStartTs;
+    }
+    if (
+      target.inBedEndTs == null &&
+      donor.inBedEndTs != null &&
+      donor.inBedEndTs >= target.endTime &&
+      Math.abs(donor.endTime - target.endTime) <= 600
+    ) {
+      target.inBedEndTs = donor.inBedEndTs;
+    }
   };
 
   // Suppress spanning summaries that bridge >= 2 strictly disjoint shorter segments covering
@@ -239,6 +298,271 @@ export function calculateSleepNeed(
   return baseNeedMin + debtAdd + strainAdd;
 }
 
+function extractSleepLatencyMin(episode: StoredSleepRow[]): number | null {
+  if (episode.length === 0) return null;
+  const first = [...episode].sort((a, b) => a.startTime - b.startTime)[0];
+  if (
+    first.inBedStartTs == null ||
+    !Number.isFinite(first.inBedStartTs) ||
+    first.inBedStartTs <= 0 ||
+    first.inBedStartTs > first.startTime
+  ) {
+    return null;
+  }
+  const latMin = Math.round((first.startTime - first.inBedStartTs) / 60);
+  return latMin >= 0 && latMin <= MAX_SOL_MIN ? latMin : null;
+}
+
+function countWasoAwakenings(
+  episode: StoredSleepRow[],
+  awakeMin: number,
+  splitGapCount: number,
+): number | null {
+  const ordered = [...episode].sort((a, b) => a.startTime - b.startTime);
+  const rawStages = ordered.flatMap((s) => s.stages).sort((a, b) => a.startTime - b.startTime);
+  if (rawStages.length === 0) {
+    if (splitGapCount > 0) return splitGapCount;
+    return awakeMin === 0 ? 0 : null;
+  }
+
+  // Merge stages and fill >= 60s inter-segment awake gaps as stage 5.
+  const merged = [rawStages[0]];
+  for (let i = 1; i < rawStages.length; i++) {
+    const prev = merged[merged.length - 1];
+    const curr = rawStages[i];
+    if (curr.startTime - prev.endTime >= 60) {
+      merged.push({ startTime: prev.endTime, endTime: curr.startTime, stage: 5 });
+    }
+    merged.push(curr);
+  }
+
+  const firstSleepIdx = merged.findIndex((st) => st.stage !== 5);
+  let lastSleepIdx = -1;
+  for (let i = merged.length - 1; i >= 0; i--) {
+    if (merged[i].stage !== 5) {
+      lastSleepIdx = i;
+      break;
+    }
+  }
+  if (firstSleepIdx === -1 || lastSleepIdx <= firstSleepIdx) {
+    return splitGapCount;
+  }
+
+  let bouts = 0;
+  let boutStart = -1;
+  let boutEnd = -1;
+  const flushBout = () => {
+    if (boutStart >= 0 && boutEnd - boutStart >= 60) {
+      bouts += 1;
+    }
+    boutStart = -1;
+    boutEnd = -1;
+  };
+
+  for (let i = firstSleepIdx + 1; i < lastSleepIdx; i++) {
+    const st = merged[i];
+    if (st.stage === 5) {
+      if (boutStart < 0) {
+        boutStart = st.startTime;
+        boutEnd = st.endTime;
+      } else if (st.startTime - boutEnd < 60) {
+        boutEnd = Math.max(boutEnd, st.endTime);
+      } else {
+        flushBout();
+        boutStart = st.startTime;
+        boutEnd = st.endTime;
+      }
+    } else {
+      flushBout();
+    }
+  }
+  flushBout();
+
+  return Math.max(bouts, splitGapCount);
+}
+
+function extractEpisodeBreathMetrics(episode: StoredSleepRow[]): {
+  breathRate: number | null;
+  breathQuality: number | null;
+} {
+  const withRate = episode.filter(
+    (s) => s.breathRate != null && Number.isFinite(s.breathRate) && s.breathRate >= 6 && s.breathRate <= 40,
+  );
+  let breathRate: number | null = null;
+  if (withRate.length > 0) {
+    const wSum = withRate.reduce((acc, s) => acc + Math.max(1, s.durationMin), 0);
+    const val =
+      withRate.reduce((acc, s) => acc + (s.breathRate as number) * Math.max(1, s.durationMin), 0) /
+      wSum;
+    breathRate = Math.round(val * 10) / 10;
+  }
+
+  const withQuality = episode.filter(
+    (s) =>
+      s.breathQuality != null &&
+      Number.isFinite(s.breathQuality) &&
+      s.breathQuality >= 1 &&
+      s.breathQuality <= 100,
+  );
+  let breathQuality: number | null = null;
+  if (withQuality.length > 0) {
+    const wSum = withQuality.reduce((acc, s) => acc + Math.max(1, s.durationMin), 0);
+    const val =
+      withQuality.reduce(
+        (acc, s) => acc + (s.breathQuality as number) * Math.max(1, s.durationMin),
+        0,
+      ) / wSum;
+    breathQuality = Math.round(val);
+  }
+
+  return { breathRate, breathQuality };
+}
+
+/**
+ * Evaluates overnight breathing rate & quality against normal adult bounds (12–20 br/min)
+ * and optional 60-day personal respiratory baseline.
+ */
+export function evaluateBreathStatus(
+  breathRate: number | null,
+  breathQuality: number | null,
+  baselineBreathRates: number[] = [],
+): { breathRateBaseline: number | null; breathStatus: BreathStatus | null } {
+  const validBase = baselineBreathRates.filter((v) => Number.isFinite(v) && v >= 6 && v <= 40);
+  const stats = validBase.length >= 3 ? computeStats(validBase, 1.0) : null;
+  const breathRateBaseline = stats ? Math.round(stats.mean * 10) / 10 : null;
+
+  if (breathRate == null && breathQuality == null) {
+    return { breathRateBaseline, breathStatus: null };
+  }
+  if (breathRate != null && breathRate < 10) {
+    return { breathRateBaseline, breathStatus: 'low' };
+  }
+  const z =
+    breathRate != null && stats && validBase.length >= 7
+      ? (breathRate - stats.mean) / stats.std
+      : null;
+  if (
+    breathRate != null &&
+    (breathRate >= 21 || (z != null && z >= 2.0 && stats != null && breathRate - stats.mean >= 2.0))
+  ) {
+    return { breathRateBaseline, breathStatus: 'elevated' };
+  }
+  if (
+    (breathQuality != null && breathQuality < 70) ||
+    (breathRate != null &&
+      (breathRate >= 20 || (z != null && z >= 1.5 && stats != null && breathRate - stats.mean >= 1.5)))
+  ) {
+    return { breathRateBaseline, breathStatus: 'watch' };
+  }
+  return { breathRateBaseline, breathStatus: 'normal' };
+}
+
+const clockFormatterCache = new Map<string, Intl.DateTimeFormat>();
+
+function getLocalMinutesOfDay(epochSec: number, timeZone: string): number {
+  let fmt = clockFormatterCache.get(timeZone);
+  if (!fmt) {
+    if (clockFormatterCache.size >= 64) clockFormatterCache.clear();
+    fmt = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    });
+    clockFormatterCache.set(timeZone, fmt);
+  }
+  const parts = fmt.formatToParts(new Date(epochSec * 1000));
+  const hh = Number(parts.find((p) => p.type === 'hour')?.value ?? 0);
+  const mm = Number(parts.find((p) => p.type === 'minute')?.value ?? 0);
+  const normalizedH = Number.isFinite(hh) ? hh % 24 : 0;
+  const normalizedM = Number.isFinite(mm) ? mm % 60 : 0;
+  return normalizedH * 60 + normalizedM;
+}
+
+function circularMeanMin(minutesList: number[]): number {
+  const twoPi = Math.PI * 2;
+  let sinSum = 0;
+  let cosSum = 0;
+  for (const m of minutesList) {
+    const theta = (m / 1440) * twoPi;
+    sinSum += Math.sin(theta);
+    cosSum += Math.cos(theta);
+  }
+  let angle = Math.atan2(sinSum / minutesList.length, cosSum / minutesList.length);
+  if (angle < 0) angle += twoPi;
+  return ((angle / twoPi) * 1440) % 1440;
+}
+
+function wrappedDiffMin(a: number, b: number): number {
+  let d = ((a - b) % 1440 + 1440) % 1440;
+  if (d > 720) d -= 1440;
+  return d;
+}
+
+function circularStdMin(minutesList: number[]): { meanMin: number; stdMin: number } {
+  const meanMin = circularMeanMin(minutesList);
+  if (minutesList.length < 2) {
+    return { meanMin: Math.round(meanMin) % 1440, stdMin: 0 };
+  }
+  const sqSum = minutesList.reduce((acc, m) => acc + wrappedDiffMin(m, meanMin) ** 2, 0);
+  const stdMin = Math.sqrt(sqSum / (minutesList.length - 1));
+  return { meanMin: Math.round(meanMin) % 1440, stdMin: Math.round(stdMin) };
+}
+
+/**
+ * Computes rolling 7–14 day Sleep Regularity (bedtime & wake-time circular variability)
+ * and Social Jetlag (weekend vs. weekday sleep midpoint shift).
+ * Requires >= 4 overnight episodes so sparse histories never emit noisy estimates.
+ */
+export function calculateSleepRegularity(
+  overnightNights: Array<{ date: string; startTime: number; endTime: number }>,
+  timeZone: string,
+): SleepRegularityResult | null {
+  const valid = overnightNights
+    .filter((n) => Number.isFinite(n.startTime) && Number.isFinite(n.endTime) && n.endTime > n.startTime)
+    .slice(-14);
+  if (valid.length < 4) return null;
+
+  const bedMins = valid.map((n) => getLocalMinutesOfDay(n.startTime, timeZone));
+  const wakeMins = valid.map((n) => getLocalMinutesOfDay(n.endTime, timeZone));
+
+  const bedStats = circularStdMin(bedMins);
+  const wakeStats = circularStdMin(wakeMins);
+  const avgStdMin = Math.round((bedStats.stdMin + wakeStats.stdMin) / 2);
+  const score = Math.round(Math.max(0, Math.min(100, 100 * Math.exp(-Math.pow(avgStdMin / 75, 1.5)))));
+  const status: SleepRegularityStatus =
+    avgStdMin <= 30 ? 'consistent' : avgStdMin <= 60 ? 'moderate' : 'irregular';
+
+  // Social Jetlag: weekend (Sat/Sun wake date = Fri/Sat night) vs. weekday (Mon–Fri wake date) sleep midpoint.
+  const weekdayMids: number[] = [];
+  const weekendMids: number[] = [];
+  for (const n of valid) {
+    const midEpoch = Math.round((n.startTime + n.endTime) / 2);
+    const midMin = getLocalMinutesOfDay(midEpoch, timeZone);
+    const [y, m, d] = n.date.split('-').map(Number);
+    if (!y || !m || !d) continue;
+    const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay(); // 0=Sun, 6=Sat
+    if (dow === 0 || dow === 6) weekendMids.push(midMin);
+    else weekdayMids.push(midMin);
+  }
+  const socialJetlagMin =
+    weekdayMids.length >= 2 && weekendMids.length >= 1
+      ? Math.round(Math.abs(wrappedDiffMin(circularMeanMin(weekendMids), circularMeanMin(weekdayMids))))
+      : null;
+
+  return {
+    score,
+    bedtimeStdMin: bedStats.stdMin,
+    wakeTimeStdMin: wakeStats.stdMin,
+    avgStdMin,
+    avgBedtimeMin: bedStats.meanMin,
+    avgWakeTimeMin: wakeStats.meanMin,
+    socialJetlagMin,
+    sampleDays: valid.length,
+    status,
+  };
+}
+
 /**
  * Evaluates a night's sleep quality (0–100) from duration vs. sleep need (70%),
  * restorative Deep+REM stage ratio (22%), and continuity/efficiency (8%) with a
@@ -266,6 +590,13 @@ export function calculateSleepAnalysis(
       awakeMin: 0,
       restorativePct: 0,
       debtMin: sleepNeedMin,
+      sleepLatencyMin: null,
+      awakeningsCount: null,
+      breathRate: null,
+      breathQuality: null,
+      breathRateBaseline: null,
+      breathStatus: null,
+      regularity: null,
     };
   }
 
@@ -304,16 +635,22 @@ export function calculateSleepAnalysis(
   // Include inter-segment awake gaps in split overnight episodes so awakeMin, efficiency,
   // and continuityScore match the awake gap rendered in the hypnogram.
   let splitGapAwakeMin = 0;
+  let splitGapCount = 0;
   if (primaryEpisode && primaryEpisode.length > 1) {
     const ordered = [...primaryEpisode].sort((a, b) => a.startTime - b.startTime);
     for (let i = 1; i < ordered.length; i++) {
       const gapSec = ordered[i].startTime - ordered[i - 1].endTime;
       if (gapSec >= 60) {
         splitGapAwakeMin += Math.round(gapSec / 60);
+        splitGapCount += 1;
       }
     }
   }
   const awakeMin = segmentAwakeMin + splitGapAwakeMin;
+  const sleepLatencyMin = extractSleepLatencyMin(qualitySessions);
+  const awakeningsCount = countWasoAwakenings(qualitySessions, awakeMin, splitGapCount);
+  const { breathRate, breathQuality } = extractEpisodeBreathMetrics(qualitySessions);
+  const { breathRateBaseline, breathStatus } = evaluateBreathStatus(breathRate, breathQuality);
 
   let weightedEff = 0;
   if (primaryDurationMin > 0) {
@@ -359,6 +696,13 @@ export function calculateSleepAnalysis(
       awakeMin,
       restorativePct,
       debtMin: Math.max(0, sleepNeedMin - Math.round(durationMin * 0.35)),
+      sleepLatencyMin,
+      awakeningsCount,
+      breathRate,
+      breathQuality,
+      breathRateBaseline,
+      breathStatus,
+      regularity: null,
     };
   }
 
@@ -396,5 +740,12 @@ export function calculateSleepAnalysis(
     awakeMin,
     restorativePct,
     debtMin: Math.max(0, sleepNeedMin - effectiveDurationMin),
+    sleepLatencyMin,
+    awakeningsCount,
+    breathRate,
+    breathQuality,
+    breathRateBaseline,
+    breathStatus,
+    regularity: null,
   };
 }

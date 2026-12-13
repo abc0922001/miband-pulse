@@ -39,6 +39,21 @@ export interface StrainResult {
   zones: HrZonesMinutes;
 }
 
+export type BreathStatus = 'normal' | 'elevated' | 'low' | 'watch';
+export type SleepRegularityStatus = 'consistent' | 'moderate' | 'irregular';
+
+export interface SleepRegularityResult {
+  score: number;
+  bedtimeStdMin: number;
+  wakeTimeStdMin: number;
+  avgStdMin: number;
+  avgBedtimeMin: number;
+  avgWakeTimeMin: number;
+  socialJetlagMin: number | null;
+  sampleDays: number;
+  status: SleepRegularityStatus;
+}
+
 export interface SleepAnalysisResult {
   score: number | null;
   durationMin: number;
@@ -52,6 +67,82 @@ export interface SleepAnalysisResult {
   restorativePct: number;
   debtMin: number;
   hasOvernight?: boolean;
+  sleepLatencyMin?: number | null;
+  awakeningsCount?: number | null;
+  breathRate?: number | null;
+  breathQuality?: number | null;
+  breathRateBaseline?: number | null;
+  breathStatus?: BreathStatus | null;
+  regularity?: SleepRegularityResult | null;
+}
+
+export type HealthSignalKey = 'rhr' | 'hrv' | 'spo2' | 'breath_rate';
+export type HealthSignalSeverity = 'normal' | 'elevated' | 'alert' | 'no_data';
+export type HealthMonitorStatus = 'normal' | 'watch' | 'alert' | 'calibrating';
+export type HealthMonitorReasonCode =
+  | 'rhr_hrv_strain'
+  | 'low_spo2'
+  | 'rhr_spike'
+  | 'hrv_drop'
+  | 'breath_rate_elevated';
+
+export interface HealthMonitorSignal {
+  key: HealthSignalKey;
+  severity: HealthSignalSeverity;
+  value: number | null;
+  baselineMean: number | null;
+  zScore: number | null;
+  delta: number | null;
+}
+
+export interface HealthMonitorResult {
+  status: HealthMonitorStatus;
+  flaggedCount: number;
+  signals: HealthMonitorSignal[];
+  reasonCodes: HealthMonitorReasonCode[];
+  recommendRest: boolean;
+}
+
+export type StressLevel = 'relaxed' | 'normal' | 'moderate' | 'high';
+export type StressBalanceStatus = 'restorative' | 'balanced' | 'strained';
+
+export interface StressZonesPct {
+  relaxed: number;
+  normal: number;
+  moderate: number;
+  high: number;
+}
+
+export interface StressZonesMin {
+  relaxed: number;
+  normal: number;
+  moderate: number;
+  high: number;
+}
+
+export interface StressAnalysisResult {
+  avg: number | null;
+  max: number | null;
+  min: number | null;
+  latest: number | null;
+  level: StressLevel | null;
+  sampleCount: number;
+  highStressMin: number;
+  relaxedMin: number;
+  zonesPct: StressZonesPct;
+  zonesMin: StressZonesMin;
+  balanceScore: number | null;
+  balanceStatus: StressBalanceStatus | null;
+}
+
+export interface StressHrvCorrelation {
+  pairedDays: number;
+  highStressDays: number;
+  calmDays: number;
+  thresholdStress: number;
+  highStressNextHrvAvg: number;
+  calmNextHrvAvg: number;
+  hrvDiffPct: number;
 }
 
 export type TrainingLoadStatus =
@@ -79,6 +170,7 @@ export type TargetAdviceCode =
   | 'green_boost'
   | 'yellow_steady'
   | 'red_recover'
+  | 'health_alert_rest'
   | 'capped_overreach'
   | 'in_zone_done'
   | 'above_target'
@@ -117,6 +209,7 @@ export interface SyncStatusInfo {
     spo2: number;
     steps: number;
     calories?: number;
+    stress?: number;
     workouts?: number;
     hrvSessionsFound?: number;
   } | null;
@@ -181,8 +274,10 @@ export interface CardioFitnessResult {
 export interface DailyOverview {
   date: string;
   recovery: RecoveryResult;
+  healthMonitor?: HealthMonitorResult;
   strain: StrainResult;
   sleep: SleepAnalysisResult;
+  stress?: StressAnalysisResult;
   targetStrain?: TargetStrainGuidance;
   trainingLoad?: TrainingLoadSummary;
   cardioFitness?: CardioFitnessResult;
@@ -203,6 +298,7 @@ export interface DailyOverview {
   sleepStages: SleepStage[];
   sleepWindow: { startTime: number; endTime: number } | null;
   heartRateSeries: Array<{ ts: number; bpm: number }>;
+  stressSeries?: Array<{ ts: number; value: number }>;
   miConnected?: boolean;
   syncStatus?: SyncStatusInfo;
   syncing?: boolean;
@@ -220,6 +316,8 @@ export interface TrendPoint {
   sleepDurationMin: number;
   hrvMs: number | null;
   restingHrBpm: number | null;
+  stressAvg?: number | null;
+  highStressMin?: number;
   steps: number;
   activeCalories?: number;
 }
@@ -234,6 +332,8 @@ export interface TrendsResponse {
   cardioFitness?: CardioFitnessResult;
   avgActiveCalories?: number | null;
   bmrCalories?: number | null;
+  avgStress?: number | null;
+  stressHrvCorrelation?: StressHrvCorrelation | null;
   workouts?: WorkoutSummary[];
   points: TrendPoint[];
 }

@@ -19,6 +19,7 @@ import {
   STANDALONE_SQLITE_SCHEMA_STATEMENTS,
   StoredSleepRow,
   StoredWorkoutRow,
+  StressSample,
   SyncResult,
   SyncStatusInfo,
   UserProfileSettings,
@@ -26,8 +27,8 @@ import {
 } from '@miband-pulse/core';
 
 const DB_NAME = 'miband_pulse';
-const TARGET_SCHEMA_VERSION = 3;
-/** Keep 120d of dense HR/SpO2 samples so 60D Trends + 60d rolling baselines have full server parity. */
+const TARGET_SCHEMA_VERSION = 4;
+/** Keep 120d of dense HR/SpO2/Stress samples so 60D Trends + 60d rolling baselines have full server parity. */
 const SAMPLE_RETENTION_DAYS = 120;
 /** Keep 365d of lightweight daily/summary tables (sleep, RHR, workouts, hourly steps/calories). */
 const DAILY_RETENTION_DAYS = 365;
@@ -164,11 +165,34 @@ export class CapacitorSqliteHealthStore implements MobileHealthStore {
 
     if (!Number.isFinite(currentVer) || currentVer < TARGET_SCHEMA_VERSION) {
       await conn.execute(STANDALONE_SQLITE_SCHEMA_STATEMENTS.join('\n'));
+      // On upgrades from v1–v3, add nullable deep-sleep columns to existing sleep_sessions table.
+      // MUST inspect columns via `conn.query('PRAGMA table_info(...)')` (never `conn.execute()` on Android).
+      if (Number.isFinite(currentVer) && currentVer > 0 && currentVer < 4) {
+        const infoRes = await conn.query('PRAGMA table_info(sleep_sessions);', []);
+        const existingCols = new Set(
+          ((infoRes.values ?? []) as Array<{ name?: string }>)
+            .map((r) => r.name)
+            .filter((n): n is string => typeof n === 'string'),
+        );
+        const sleepAdditions: Array<[string, string]> = [
+          ['in_bed_start_ts', 'INTEGER'],
+          ['in_bed_end_ts', 'INTEGER'],
+          ['breath_rate', 'REAL'],
+          ['breath_quality', 'INTEGER'],
+        ];
+        const alterStmts = sleepAdditions
+          .filter(([col]) => !existingCols.has(col))
+          .map(([col, type]) => `ALTER TABLE sleep_sessions ADD COLUMN ${col} ${type};`);
+        if (alterStmts.length > 0) {
+          await conn.execute(alterStmts.join('\n'));
+        }
+      }
       await conn.execute(
         [
           'CREATE INDEX IF NOT EXISTS idx_hr_date_ts ON heart_rate_samples(date, ts);',
           'CREATE INDEX IF NOT EXISTS idx_sleep_date_ts ON sleep_sessions(date, start_ts);',
           'CREATE INDEX IF NOT EXISTS idx_spo2_date_ts ON spo2_samples(date, ts);',
+          'CREATE INDEX IF NOT EXISTS idx_stress_date_ts ON stress_samples(date, ts);',
           'CREATE INDEX IF NOT EXISTS idx_workouts_date_ts ON workouts(date, start_ts);',
           'CREATE INDEX IF NOT EXISTS idx_steps_date_val ON steps_hourly(date, steps);',
           'CREATE INDEX IF NOT EXISTS idx_calories_date_val ON calories_hourly(date, calories);',
@@ -309,7 +333,8 @@ export class CapacitorSqliteHealthStore implements MobileHealthStore {
       ...buildMultiRowUpsertStatements(
         `INSERT INTO sleep_sessions (
            start_ts, end_ts, date, duration_min, deep_min, light_min, rem_min, awake_min,
-           efficiency, stages_json, avg_hrv, min_hrv, max_hrv, hrv_ts, avg_hr
+           efficiency, stages_json, avg_hrv, min_hrv, max_hrv, hrv_ts, avg_hr,
+           in_bed_start_ts, in_bed_end_ts, breath_rate, breath_quality
          ) VALUES`,
         `ON CONFLICT(start_ts) DO UPDATE SET
            end_ts = excluded.end_ts, date = excluded.date, duration_min = excluded.duration_min,
@@ -323,8 +348,12 @@ export class CapacitorSqliteHealthStore implements MobileHealthStore {
            min_hrv = COALESCE(excluded.min_hrv, sleep_sessions.min_hrv),
            max_hrv = COALESCE(excluded.max_hrv, sleep_sessions.max_hrv),
            hrv_ts = COALESCE(excluded.hrv_ts, sleep_sessions.hrv_ts),
-           avg_hr = COALESCE(excluded.avg_hr, sleep_sessions.avg_hr)`,
-        15,
+           avg_hr = COALESCE(excluded.avg_hr, sleep_sessions.avg_hr),
+           in_bed_start_ts = COALESCE(excluded.in_bed_start_ts, sleep_sessions.in_bed_start_ts),
+           in_bed_end_ts = COALESCE(excluded.in_bed_end_ts, sleep_sessions.in_bed_end_ts),
+           breath_rate = COALESCE(excluded.breath_rate, sleep_sessions.breath_rate),
+           breath_quality = COALESCE(excluded.breath_quality, sleep_sessions.breath_quality)`,
+        19,
         batch.sleep.map((s) => [
           s.startTime,
           s.endTime,
@@ -341,6 +370,10 @@ export class CapacitorSqliteHealthStore implements MobileHealthStore {
           s.maxHrvMs,
           s.hrvAnalysisTimeSec,
           s.avgHr,
+          s.inBedStartTs ?? null,
+          s.inBedEndTs ?? null,
+          s.breathRate ?? null,
+          s.breathQuality ?? null,
         ]),
       ),
       ...buildMultiRowUpsertStatements(
@@ -348,6 +381,17 @@ export class CapacitorSqliteHealthStore implements MobileHealthStore {
         'ON CONFLICT(ts) DO UPDATE SET date = excluded.date, value = excluded.value',
         3,
         batch.spo2.map((s) => [s.timestamp, formatDateInTz(s.timestamp, timeZone), s.value]),
+      ),
+      ...buildMultiRowUpsertStatements(
+        'INSERT INTO stress_samples (ts, date, value, source) VALUES',
+        'ON CONFLICT(ts) DO UPDATE SET date = excluded.date, value = excluded.value, source = excluded.source',
+        4,
+        (batch.stress ?? []).map((s) => [
+          s.timestamp,
+          formatDateInTz(s.timestamp, timeZone),
+          s.value,
+          s.source ?? 'stress',
+        ]),
       ),
       ...buildMultiRowUpsertStatements(
         'INSERT INTO steps_hourly (ts, date, steps) VALUES',
@@ -407,6 +451,7 @@ export class CapacitorSqliteHealthStore implements MobileHealthStore {
         steps: 0,
         calories: 0,
         workouts: 0,
+        stress: 0,
         hrvSessionsFound: 0,
       };
     }
@@ -419,6 +464,7 @@ export class CapacitorSqliteHealthStore implements MobileHealthStore {
       steps: batch.steps.length,
       calories: batch.calories.length,
       workouts: batch.workouts.length,
+      stress: batch.stress?.length ?? 0,
       hrvSessionsFound: batch.sleep.filter((s) => s.avgHrvMs != null).length,
     };
   }
@@ -431,6 +477,7 @@ export class CapacitorSqliteHealthStore implements MobileHealthStore {
     const statements: capSQLiteSet[] = [
       { statement: 'DELETE FROM heart_rate_samples WHERE date < ?', values: [sampleCutoff] },
       { statement: 'DELETE FROM spo2_samples WHERE date < ?', values: [sampleCutoff] },
+      { statement: 'DELETE FROM stress_samples WHERE date < ?', values: [sampleCutoff] },
       { statement: 'DELETE FROM resting_hr_daily WHERE date < ?', values: [dailyCutoff] },
       { statement: 'DELETE FROM sleep_sessions WHERE date < ?', values: [dailyCutoff] },
       { statement: 'DELETE FROM steps_hourly WHERE date < ?', values: [dailyCutoff] },
@@ -447,6 +494,7 @@ export class CapacitorSqliteHealthStore implements MobileHealthStore {
       { statement: 'DELETE FROM resting_hr_daily', values: [] },
       { statement: 'DELETE FROM sleep_sessions', values: [] },
       { statement: 'DELETE FROM spo2_samples', values: [] },
+      { statement: 'DELETE FROM stress_samples', values: [] },
       { statement: 'DELETE FROM steps_hourly', values: [] },
       { statement: 'DELETE FROM calories_hourly', values: [] },
       { statement: 'DELETE FROM workouts', values: [] },
@@ -505,7 +553,8 @@ export class CapacitorSqliteHealthStore implements MobileHealthStore {
     const db = await this.ensureDb();
     const res = await db.query(
       `SELECT start_ts, end_ts, date, duration_min, deep_min, light_min, rem_min, awake_min,
-              efficiency, stages_json, avg_hrv, min_hrv, max_hrv, hrv_ts, avg_hr
+              efficiency, stages_json, avg_hrv, min_hrv, max_hrv, hrv_ts, avg_hr,
+              in_bed_start_ts, in_bed_end_ts, breath_rate, breath_quality
        FROM sleep_sessions WHERE date >= ? AND date <= ? ORDER BY date ASC, start_ts ASC`,
       [startDate, endDate],
     );
@@ -525,6 +574,10 @@ export class CapacitorSqliteHealthStore implements MobileHealthStore {
       max_hrv: number | null;
       hrv_ts: number | null;
       avg_hr: number | null;
+      in_bed_start_ts: number | null;
+      in_bed_end_ts: number | null;
+      breath_rate: number | null;
+      breath_quality: number | null;
     }>).map((r) => ({
       startTime: r.start_ts,
       endTime: r.end_ts,
@@ -548,6 +601,10 @@ export class CapacitorSqliteHealthStore implements MobileHealthStore {
       maxHrvMs: r.max_hrv,
       hrvAnalysisTimeSec: r.hrv_ts,
       avgHr: r.avg_hr,
+      inBedStartTs: r.in_bed_start_ts,
+      inBedEndTs: r.in_bed_end_ts,
+      breathRate: r.breath_rate,
+      breathQuality: r.breath_quality,
     }));
   }
 
@@ -598,6 +655,32 @@ export class CapacitorSqliteHealthStore implements MobileHealthStore {
       }
     }
     return samples;
+  }
+
+  async getStressByDateRange(
+    startDate: string,
+    endDate: string,
+  ): Promise<Map<string, StressSample[]>> {
+    const db = await this.ensureDb();
+    const res = await db.query(
+      'SELECT ts, date, value, source FROM stress_samples WHERE date >= ? AND date <= ? ORDER BY date ASC, ts ASC',
+      [startDate, endDate],
+    );
+    const map = new Map<string, StressSample[]>();
+    for (const r of (res.values ?? []) as Array<{
+      ts: number;
+      date: string;
+      value: number;
+      source: string;
+    }>) {
+      let arr = map.get(r.date);
+      if (!arr) {
+        arr = [];
+        map.set(r.date, arr);
+      }
+      arr.push({ timestamp: r.ts, value: r.value, source: r.source });
+    }
+    return map;
   }
 
   async getStepsByDateRange(startDate: string, endDate: string): Promise<Map<string, number>> {
@@ -699,6 +782,7 @@ export class InMemoryHealthStore implements MobileHealthStore {
   private readonly rhr = new Map<string, { ts: number; bpm: number }>();
   private readonly sleep = new Map<number, StoredSleepRow>();
   private readonly spo2 = new Map<number, { date: string; value: number }>();
+  private readonly stress = new Map<number, { date: string; sample: StressSample }>();
   private readonly steps = new Map<number, { date: string; steps: number }>();
   private readonly calories = new Map<number, { date: string; calories: number }>();
   private readonly workouts = new Map<string, StoredWorkoutRow>();
@@ -752,6 +836,7 @@ export class InMemoryHealthStore implements MobileHealthStore {
         steps: 0,
         calories: 0,
         workouts: 0,
+        stress: 0,
         hrvSessionsFound: 0,
       };
     }
@@ -783,12 +868,22 @@ export class InMemoryHealthStore implements MobileHealthStore {
         maxHrvMs: s.maxHrvMs ?? existing?.maxHrvMs ?? null,
         hrvAnalysisTimeSec: s.hrvAnalysisTimeSec ?? existing?.hrvAnalysisTimeSec ?? null,
         avgHr: s.avgHr ?? existing?.avgHr ?? null,
+        inBedStartTs: s.inBedStartTs ?? existing?.inBedStartTs ?? null,
+        inBedEndTs: s.inBedEndTs ?? existing?.inBedEndTs ?? null,
+        breathRate: s.breathRate ?? existing?.breathRate ?? null,
+        breathQuality: s.breathQuality ?? existing?.breathQuality ?? null,
       });
     }
     for (const s of batch.spo2) {
       this.spo2.set(s.timestamp, {
         date: formatDateInTz(s.timestamp, timeZone),
         value: s.value,
+      });
+    }
+    for (const s of batch.stress ?? []) {
+      this.stress.set(s.timestamp, {
+        date: formatDateInTz(s.timestamp, timeZone),
+        sample: { ...s },
       });
     }
     for (const r of batch.steps) {
@@ -820,6 +915,7 @@ export class InMemoryHealthStore implements MobileHealthStore {
       steps: batch.steps.length,
       calories: batch.calories.length,
       workouts: batch.workouts.length,
+      stress: batch.stress?.length ?? 0,
       hrvSessionsFound: batch.sleep.filter((s) => s.avgHrvMs != null).length,
     };
   }
@@ -830,6 +926,7 @@ export class InMemoryHealthStore implements MobileHealthStore {
     const dailyCutoff = shiftIsoDate(today, -Math.max(DAILY_RETENTION_DAYS, retentionDays));
     for (const [k, v] of this.hr.entries()) if (v.date < sampleCutoff) this.hr.delete(k);
     for (const [k, v] of this.spo2.entries()) if (v.date < sampleCutoff) this.spo2.delete(k);
+    for (const [k, v] of this.stress.entries()) if (v.date < sampleCutoff) this.stress.delete(k);
     for (const [k] of this.rhr.entries()) if (k < dailyCutoff) this.rhr.delete(k);
     for (const [k, v] of this.sleep.entries()) if (v.date < dailyCutoff) this.sleep.delete(k);
     for (const [k, v] of this.steps.entries()) if (v.date < dailyCutoff) this.steps.delete(k);
@@ -842,6 +939,7 @@ export class InMemoryHealthStore implements MobileHealthStore {
     this.rhr.clear();
     this.sleep.clear();
     this.spo2.clear();
+    this.stress.clear();
     this.steps.clear();
     this.calories.clear();
     this.workouts.clear();
@@ -915,6 +1013,25 @@ export class InMemoryHealthStore implements MobileHealthStore {
       .filter(([, v]) => v.date >= startDate && v.date <= endDate)
       .sort(([a], [b]) => a - b)
       .map(([ts, v]) => ({ timestamp: ts, value: v.value }));
+  }
+
+  async getStressByDateRange(
+    startDate: string,
+    endDate: string,
+  ): Promise<Map<string, StressSample[]>> {
+    const map = new Map<string, StressSample[]>();
+    const rows = [...this.stress.values()]
+      .filter((r) => r.date >= startDate && r.date <= endDate)
+      .sort((a, b) => a.sample.timestamp - b.sample.timestamp);
+    for (const r of rows) {
+      let arr = map.get(r.date);
+      if (!arr) {
+        arr = [];
+        map.set(r.date, arr);
+      }
+      arr.push(r.sample);
+    }
+    return map;
   }
 
   async getStepsByDateRange(startDate: string, endDate: string): Promise<Map<string, number>> {

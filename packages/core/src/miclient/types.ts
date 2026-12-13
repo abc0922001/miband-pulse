@@ -39,6 +39,10 @@ export interface SleepSession {
   endTime: number;
   inBedStart: number;
   inBedEnd: number;
+  /** Explicit bed-entry timestamp (`bed_timestamp`) when reported by the band; null when absent. */
+  inBedStartTs?: number | null;
+  /** Explicit out-of-bed timestamp (`out_bed_timestamp`) when reported by the band; null when absent. */
+  inBedEndTs?: number | null;
   durationMin: number;
   deepMin: number;
   lightMin: number;
@@ -51,12 +55,23 @@ export interface SleepSession {
   maxHrvMs: number | null;
   hrvAnalysisTimeSec: number | null;
   avgHr: number | null;
+  /** Overnight average respiratory rate (breaths/min) when reported by the band. */
+  breathRate?: number | null;
+  /** Overnight breathing quality score (1–100) when reported by the band. */
+  breathQuality?: number | null;
   tzIn15Min: number | null;
 }
 
 export interface SpO2Sample {
   timestamp: number;
   value: number;
+}
+
+export interface StressSample {
+  timestamp: number;
+  /** Xiaomi Mi Fitness daytime stress score (1–100). */
+  value: number;
+  source?: string;
 }
 
 export interface StepsRecord {

@@ -8,7 +8,9 @@ import { CapacitorSqliteHealthStore } from '../native/sqliteStore';
  *    SQLCipher error if any row-returning statement (such as `PRAGMA journal_mode = WAL`
  *    or `SELECT`) is passed to `execute()` instead of `query()`.
  */
-function createAndroidStrictMockSqlite(options: { failPragmas?: boolean; schemaVersion?: string } = {}) {
+function createAndroidStrictMockSqlite(
+  options: { failPragmas?: boolean; schemaVersion?: string; sleepColumns?: string[] } = {},
+) {
   const executed: string[] = [];
   const queried: string[] = [];
   const runCalls: Array<{ sql: string; values: unknown[] }> = [];
@@ -50,6 +52,19 @@ function createAndroidStrictMockSqlite(options: { failPragmas?: boolean; schemaV
       if (/SELECT value FROM kv_store WHERE key = 'schema_version'/i.test(sql)) {
         return { values: options.schemaVersion ? [{ value: options.schemaVersion }] : [] };
       }
+      if (/PRAGMA table_info\(sleep_sessions\)/i.test(sql)) {
+        const cols = options.sleepColumns ?? [
+          'start_time',
+          'end_time',
+          'date',
+          'in_bed_start_ts',
+          'in_bed_end_ts',
+          'duration_min',
+          'breath_rate',
+          'breath_quality',
+        ];
+        return { values: cols.map((name) => ({ name })) };
+      }
       return { values: [{ journal_mode: 'wal' }] };
     }),
     run: vi.fn(async (sql: string, values: unknown[] = []) => {
@@ -80,17 +95,43 @@ describe('CapacitorSqliteHealthStore Android SQLite contract', () => {
     expect(queried.some((q) => /^PRAGMA busy_timeout = 5000;?$/i.test(q))).toBe(true);
     expect(executed.some((s) => /PRAGMA\s+synchronous\s*=\s*NORMAL/i.test(s))).toBe(true);
     expect(executed.some((s) => /CREATE TABLE IF NOT EXISTS heart_rate_samples/i.test(s))).toBe(true);
+    expect(executed.some((s) => /CREATE TABLE IF NOT EXISTS stress_samples/i.test(s))).toBe(true);
     expect(executed.some((s) => /CREATE INDEX IF NOT EXISTS idx_hr_date_ts/i.test(s))).toBe(true);
+    expect(executed.some((s) => /CREATE INDEX IF NOT EXISTS idx_stress_date_ts/i.test(s))).toBe(true);
     expect(runCalls.some((r) => r.sql.includes("VALUES ('schema_version'"))).toBe(true);
   });
 
-  it('skips DDL statements on cold boot when schema_version is already current', async () => {
-    const { mockSqlite, executed, runCalls } = createAndroidStrictMockSqlite({ schemaVersion: '3' });
+  it('skips DDL statements on cold boot when schema_version is already current (v4)', async () => {
+    const { mockSqlite, executed, runCalls } = createAndroidStrictMockSqlite({ schemaVersion: '4' });
     const store = new CapacitorSqliteHealthStore(mockSqlite);
 
     await expect(store.init()).resolves.toBeUndefined();
     expect(executed.some((s) => /CREATE TABLE/i.test(s))).toBe(false);
     expect(runCalls).toHaveLength(0);
+  });
+
+  it('upgrades v3 -> v4 via conn.query(PRAGMA table_info) and newline-separated ALTER TABLE statements', async () => {
+    const { mockSqlite, executed, queried, runCalls } = createAndroidStrictMockSqlite({
+      schemaVersion: '3',
+      sleepColumns: ['start_time', 'end_time', 'date', 'duration_min', 'deep_min'],
+    });
+    const store = new CapacitorSqliteHealthStore(mockSqlite);
+
+    await expect(store.init()).resolves.toBeUndefined();
+
+    // PRAGMA table_info must use conn.query() (never conn.execute()) on Android SQLCipher
+    expect(queried.some((q) => /PRAGMA table_info\(sleep_sessions\)/i.test(q))).toBe(true);
+    expect(executed.some((s) => /ALTER TABLE sleep_sessions ADD COLUMN in_bed_start_ts INTEGER/i.test(s))).toBe(true);
+    expect(executed.some((s) => /ALTER TABLE sleep_sessions ADD COLUMN in_bed_end_ts INTEGER/i.test(s))).toBe(true);
+    expect(executed.some((s) => /ALTER TABLE sleep_sessions ADD COLUMN breath_rate REAL/i.test(s))).toBe(true);
+    expect(executed.some((s) => /ALTER TABLE sleep_sessions ADD COLUMN breath_quality INTEGER/i.test(s))).toBe(true);
+    expect(executed.some((s) => /CREATE TABLE IF NOT EXISTS stress_samples/i.test(s))).toBe(true);
+    expect(executed.some((s) => /CREATE INDEX IF NOT EXISTS idx_stress_date_ts/i.test(s))).toBe(true);
+    expect(
+      runCalls.some(
+        (r) => r.sql.includes("VALUES ('schema_version'") && r.values.includes('4'),
+      ),
+    ).toBe(true);
   });
 
   it('treats PRAGMA failures as non-fatal warnings so startup never bricks', async () => {

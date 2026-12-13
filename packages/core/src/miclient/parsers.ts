@@ -8,11 +8,14 @@ import {
   SleepStage,
   SpO2Sample,
   StepsRecord,
+  StressSample,
   WorkoutRecord,
 } from './types.js';
 
 const HRV_MS_MIN = 5;
 const HRV_MS_MAX = 300;
+const BREATH_RATE_MIN = 6;
+const BREATH_RATE_MAX = 40;
 const SLEEP_KEYS = new Set(['sleep', 'watch_night_sleep', 'watch_daytime_sleep']);
 
 function isValidEpochSec(v: number | null | undefined): v is number {
@@ -219,14 +222,16 @@ export function parseSleepSessions(entries: RawFitnessEntry[]): SleepSession[] {
 
       const rawBed = numField(obj, 'bed_timestamp');
       const rawOutBed = numField(obj, 'out_bed_timestamp');
-      const inBedStart =
+      const inBedStartTs =
         rawBed != null && rawBed > 0 && rawBed <= startTime && startTime - rawBed <= 12 * 3600
           ? Math.floor(rawBed)
-          : startTime;
-      const inBedEnd =
+          : null;
+      const inBedEndTs =
         rawOutBed != null && rawOutBed >= endTime && rawOutBed - endTime <= 12 * 3600
           ? Math.floor(rawOutBed)
-          : endTime;
+          : null;
+      const inBedStart = inBedStartTs ?? startTime;
+      const inBedEnd = inBedEndTs ?? endTime;
 
       const stageSumMin = (code: number) =>
         stages.filter((s) => s.stage === code).reduce((a, s) => a + (s.endTime - s.startTime) / 60, 0);
@@ -276,6 +281,30 @@ export function parseSleepSessions(entries: RawFitnessEntry[]): SleepSession[] {
       const rawAvgHr = numField(obj, 'avg_hr', 'avgHr');
       const avgHr =
         rawAvgHr != null && rawAvgHr >= 25 && rawAvgHr <= 220 ? Math.round(rawAvgHr) : null;
+      const rawBreathRate = numField(
+        obj,
+        'avg_breath_rate',
+        'avgBreathRate',
+        'breath_rate',
+        'respiratory_rate',
+        'avg_respiratory_rate',
+      );
+      const breathRate =
+        rawBreathRate != null && rawBreathRate >= BREATH_RATE_MIN && rawBreathRate <= BREATH_RATE_MAX
+          ? Math.round(rawBreathRate * 10) / 10
+          : null;
+      const rawBreathQuality = numField(
+        obj,
+        'breath_quality',
+        'breathQuality',
+        'sleep_breath_quality',
+        'breathing_score',
+        'breath_score',
+      );
+      const breathQuality =
+        rawBreathQuality != null && rawBreathQuality >= 1 && rawBreathQuality <= 100
+          ? Math.round(rawBreathQuality)
+          : null;
       const tzIn15Min = numField(obj, 'timezone', 'tz');
 
       candidates.push({
@@ -284,6 +313,8 @@ export function parseSleepSessions(entries: RawFitnessEntry[]): SleepSession[] {
           endTime,
           inBedStart,
           inBedEnd,
+          inBedStartTs,
+          inBedEndTs,
           durationMin: totalAsleepMin,
           deepMin,
           lightMin,
@@ -299,6 +330,8 @@ export function parseSleepSessions(entries: RawFitnessEntry[]): SleepSession[] {
               ? Math.floor(hrvAnalysisTimeSec)
               : null,
           avgHr,
+          breathRate,
+          breathQuality,
           tzIn15Min,
         },
         phone: isPhoneStream(entry.sid),
@@ -325,6 +358,28 @@ export function parseSleepSessions(entries: RawFitnessEntry[]): SleepSession[] {
       target.hrvAnalysisTimeSec = donor.hrvAnalysisTimeSec;
     }
     if (target.avgHr == null && donor.avgHr != null) target.avgHr = donor.avgHr;
+    if (target.breathRate == null && donor.breathRate != null) target.breathRate = donor.breathRate;
+    if (target.breathQuality == null && donor.breathQuality != null) {
+      target.breathQuality = donor.breathQuality;
+    }
+    if (
+      target.inBedStartTs == null &&
+      donor.inBedStartTs != null &&
+      donor.inBedStartTs <= target.startTime &&
+      Math.abs(donor.startTime - target.startTime) <= 600
+    ) {
+      target.inBedStartTs = donor.inBedStartTs;
+      target.inBedStart = donor.inBedStartTs;
+    }
+    if (
+      target.inBedEndTs == null &&
+      donor.inBedEndTs != null &&
+      donor.inBedEndTs >= target.endTime &&
+      Math.abs(donor.endTime - target.endTime) <= 600
+    ) {
+      target.inBedEndTs = donor.inBedEndTs;
+      target.inBedEnd = donor.inBedEndTs;
+    }
   };
 
   const mergeCluster = (cluster: Candidate[]): SleepSession => {
@@ -537,6 +592,40 @@ export function parseSpO2Samples(entries: RawFitnessEntry[]): SpO2Sample[] {
     }
   }
   return [...map.values()].sort((a, b) => a.timestamp - b.timestamp);
+}
+
+/**
+ * Parses Xiaomi Mi Fitness `stress` and `single_stress` readings (1–100 scale).
+ * Rejects 0/255 sentinel values and prefers wearable readings over phone mirrors at identical timestamps.
+ */
+export function parseStressSamples(entries: RawFitnessEntry[]): StressSample[] {
+  const byTs = new Map<number, { sample: StressSample; phone: boolean }>();
+  for (const entry of entries) {
+    try {
+      const obj = JSON.parse(entry.value) as Record<string, unknown>;
+      const val = numField(obj, 'stress', 'value', 'score');
+      const ts = numField(obj, 'time') ?? entry.time;
+      if (val == null || val < 1 || val > 100 || !isValidEpochSec(ts)) continue;
+      const floored = Math.floor(ts);
+      const phone = isPhoneStream(entry.sid);
+      const existing = byTs.get(floored);
+      if (!existing || (existing.phone && !phone) || existing.phone === phone) {
+        byTs.set(floored, {
+          sample: {
+            timestamp: floored,
+            value: Math.round(val),
+            source: entry.key ?? 'stress',
+          },
+          phone,
+        });
+      }
+    } catch {
+      // skip malformed row
+    }
+  }
+  return [...byTs.values()]
+    .map((v) => v.sample)
+    .sort((a, b) => a.timestamp - b.timestamp);
 }
 
 function aggregateHourlyMetric(

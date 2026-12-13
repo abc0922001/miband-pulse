@@ -11,6 +11,7 @@ import {
   parseSpO2Samples,
   parseSportRecords,
   parseStepsRecords,
+  parseStressSamples,
 } from '../miclient/parsers.js';
 import { MiCredentials, normalizeMiRegion } from '../miclient/types.js';
 import { ParsedSyncBatch } from '../storage/types.js';
@@ -21,7 +22,7 @@ const LOW_FREQ_MIN_WINDOW_SEC = 2 * 86_400;
 export interface PullSyncOptions {
   /**
    * Unix timestamp (seconds) of the last successful sync. When provided, dense streams
-   * (`heart_rate`, `spo2`) narrow to `sinceSec - 6h`, hourly rollups (`steps`, `calories`)
+   * (`heart_rate`, `spo2`, `stress`) narrow to `sinceSec - 6h`, hourly rollups (`steps`, `calories`)
    * align cleanly to full-hour boundaries (covering at least today), and low-frequency
    * streams (`sleep`, `resting_heart_rate`, `workouts`) keep at least a 48h window.
    */
@@ -137,6 +138,8 @@ export async function pullMiFitnessBatch(
     restingByTime,
     restingLatest,
     spo2Raw,
+    stressMain,
+    stressSingle,
     stepsRaw,
     caloriesRaw,
     sportRaw,
@@ -194,6 +197,22 @@ export async function pullMiFitnessBatch(
       false,
     ),
     runStream(
+      'stress',
+      client.fetchAllByTimeChunked('stress', hrStartSec, nowSec, {
+        chunkSec: 3 * 86_400,
+        overlapSec: 300,
+        concurrency: 4,
+      }),
+      [],
+      false,
+    ),
+    runStream(
+      'single_stress',
+      client.fetchAllByTime('single_stress', hrStartSec, nowSec),
+      [],
+      false,
+    ),
+    runStream(
       'steps',
       client.fetchAllByTimeChunked('steps', hourlyQueryStartSec, nowSec, {
         chunkSec: 3 * 86_400,
@@ -233,6 +252,8 @@ export async function pullMiFitnessBatch(
     restingByTime,
     restingLatest,
     spo2Raw,
+    stressMain,
+    stressSingle,
     stepsRaw,
     caloriesRaw,
     sportRaw,
@@ -255,6 +276,7 @@ export async function pullMiFitnessBatch(
     restingHr: parseRestingHeartRateSamples([...restingByTime.value, ...restingLatest.value], timeZone),
     sleep: parseSleepSessions([...sleepMain.value, ...sleepWatch.value, ...sleepDaytime.value]),
     spo2: parseSpO2Samples(spo2Raw.value),
+    stress: parseStressSamples([...stressMain.value, ...stressSingle.value]),
     steps: parseStepsRecords(stepsRaw.value, timeZone).filter(
       (r) => r.timestamp >= alignedHourlyStartSec,
     ),
@@ -313,6 +335,7 @@ export async function pullMiFitnessWithAutoRefresh(
     batch.sleep.length +
     recentRestingCount +
     batch.spo2.length +
+    (batch.stress?.length ?? 0) +
     batch.steps.length +
     batch.calories.length +
     batch.workouts.length;

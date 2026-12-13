@@ -19,6 +19,7 @@ import {
   StepsRecord,
   StoredSleepRow,
   StoredWorkoutRow,
+  StressSample,
   SyncStatusInfo,
   UserProfileSettings,
   WorkoutHrZonesSec,
@@ -157,6 +158,10 @@ export class PulseDatabase implements PulseDataReader {
         max_hrv REAL,
         hrv_ts INTEGER,
         avg_hr INTEGER,
+        in_bed_start_ts INTEGER,
+        in_bed_end_ts INTEGER,
+        breath_rate REAL,
+        breath_quality INTEGER,
         PRIMARY KEY (user_id, start_ts),
         FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
       );
@@ -166,6 +171,16 @@ export class PulseDatabase implements PulseDataReader {
         ts INTEGER NOT NULL,
         date TEXT NOT NULL,
         value INTEGER NOT NULL,
+        PRIMARY KEY (user_id, ts),
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS stress_samples (
+        user_id TEXT NOT NULL DEFAULT 'default',
+        ts INTEGER NOT NULL,
+        date TEXT NOT NULL,
+        value INTEGER NOT NULL,
+        source TEXT NOT NULL DEFAULT 'stress',
         PRIMARY KEY (user_id, ts),
         FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
       );
@@ -215,6 +230,7 @@ export class PulseDatabase implements PulseDataReader {
       CREATE INDEX IF NOT EXISTS idx_hr_user_date_ts ON heart_rate_samples(user_id, date, ts);
       CREATE INDEX IF NOT EXISTS idx_sleep_user_date_ts ON sleep_sessions(user_id, date, start_ts);
       CREATE INDEX IF NOT EXISTS idx_spo2_user_date_ts ON spo2_samples(user_id, date, ts);
+      CREATE INDEX IF NOT EXISTS idx_stress_user_date_ts ON stress_samples(user_id, date, ts);
       CREATE INDEX IF NOT EXISTS idx_workouts_user_date_ts ON workouts(user_id, date, start_ts);
       DROP INDEX IF EXISTS idx_steps_user_date;
       DROP INDEX IF EXISTS idx_calories_user_date;
@@ -224,8 +240,26 @@ export class PulseDatabase implements PulseDataReader {
       DROP INDEX IF EXISTS idx_workouts_user_date;
     `);
 
-    if (this.getKv('schema_version') !== '3') {
-      this.setKv('schema_version', '3');
+    // Upgrade existing v2/v3 sleep_sessions tables with nullable deep-sleep columns
+    const sleepCols = new Set(
+      (
+        this.db.prepare('PRAGMA table_info(sleep_sessions)').all() as Array<{ name: string }>
+      ).map((c) => c.name),
+    );
+    const sleepAdditions: Array<[string, string]> = [
+      ['in_bed_start_ts', 'INTEGER'],
+      ['in_bed_end_ts', 'INTEGER'],
+      ['breath_rate', 'REAL'],
+      ['breath_quality', 'INTEGER'],
+    ];
+    for (const [col, type] of sleepAdditions) {
+      if (!sleepCols.has(col)) {
+        this.db.exec(`ALTER TABLE sleep_sessions ADD COLUMN ${col} ${type};`);
+      }
+    }
+
+    if (this.getKv('schema_version') !== '4') {
+      this.setKv('schema_version', '4');
     }
   }
 
@@ -930,8 +964,9 @@ export class PulseDatabase implements PulseDataReader {
     const stmt = this.db.prepare(
       `INSERT INTO sleep_sessions (
          user_id, start_ts, end_ts, date, duration_min, deep_min, light_min, rem_min, awake_min,
-         efficiency, stages_json, avg_hrv, min_hrv, max_hrv, hrv_ts, avg_hr
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         efficiency, stages_json, avg_hrv, min_hrv, max_hrv, hrv_ts, avg_hr,
+         in_bed_start_ts, in_bed_end_ts, breath_rate, breath_quality
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(user_id, start_ts) DO UPDATE SET
          end_ts = excluded.end_ts,
          date = excluded.date,
@@ -946,7 +981,11 @@ export class PulseDatabase implements PulseDataReader {
          min_hrv = COALESCE(excluded.min_hrv, sleep_sessions.min_hrv),
          max_hrv = COALESCE(excluded.max_hrv, sleep_sessions.max_hrv),
          hrv_ts = COALESCE(excluded.hrv_ts, sleep_sessions.hrv_ts),
-         avg_hr = COALESCE(excluded.avg_hr, sleep_sessions.avg_hr)`,
+         avg_hr = COALESCE(excluded.avg_hr, sleep_sessions.avg_hr),
+         in_bed_start_ts = COALESCE(excluded.in_bed_start_ts, sleep_sessions.in_bed_start_ts),
+         in_bed_end_ts = COALESCE(excluded.in_bed_end_ts, sleep_sessions.in_bed_end_ts),
+         breath_rate = COALESCE(excluded.breath_rate, sleep_sessions.breath_rate),
+         breath_quality = COALESCE(excluded.breath_quality, sleep_sessions.breath_quality)`,
     );
     this.runInTransaction(() => {
       for (const s of sessions) {
@@ -969,6 +1008,10 @@ export class PulseDatabase implements PulseDataReader {
           s.maxHrvMs,
           s.hrvAnalysisTimeSec,
           s.avgHr,
+          s.inBedStartTs ?? null,
+          s.inBedEndTs ?? null,
+          s.breathRate ?? null,
+          s.breathQuality ?? null,
         );
       }
     });
@@ -985,6 +1028,31 @@ export class PulseDatabase implements PulseDataReader {
     this.runInTransaction(() => {
       for (const s of samples) {
         stmt.run(userId, s.timestamp, formatDateInTz(s.timestamp, timeZone), s.value);
+      }
+    });
+    this.bumpDataVersion(userId);
+    return samples.length;
+  }
+
+  upsertStressSamples(
+    samples: StressSample[],
+    timeZone: string,
+    userId = DEFAULT_USER_ID,
+  ): number {
+    if (samples.length === 0) return 0;
+    const stmt = this.db.prepare(
+      `INSERT INTO stress_samples (user_id, ts, date, value, source) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(user_id, ts) DO UPDATE SET date = excluded.date, value = excluded.value, source = excluded.source`,
+    );
+    this.runInTransaction(() => {
+      for (const s of samples) {
+        stmt.run(
+          userId,
+          s.timestamp,
+          formatDateInTz(s.timestamp, timeZone),
+          s.value,
+          s.source ?? 'stress',
+        );
       }
     });
     this.bumpDataVersion(userId);
@@ -1088,6 +1156,7 @@ export class PulseDatabase implements PulseDataReader {
       restingHr: RestingHrSample[];
       sleep: SleepSession[];
       spo2: SpO2Sample[];
+      stress?: StressSample[];
       steps: StepsRecord[];
       calories: CaloriesRecord[];
       workouts: WorkoutRecord[];
@@ -1125,8 +1194,9 @@ export class PulseDatabase implements PulseDataReader {
         const stmt = this.db.prepare(
           `INSERT INTO sleep_sessions (
              user_id, start_ts, end_ts, date, duration_min, deep_min, light_min, rem_min, awake_min,
-             efficiency, stages_json, avg_hrv, min_hrv, max_hrv, hrv_ts, avg_hr
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             efficiency, stages_json, avg_hrv, min_hrv, max_hrv, hrv_ts, avg_hr,
+             in_bed_start_ts, in_bed_end_ts, breath_rate, breath_quality
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(user_id, start_ts) DO UPDATE SET
              end_ts = excluded.end_ts, date = excluded.date, duration_min = excluded.duration_min,
              deep_min = CASE WHEN (excluded.deep_min + excluded.light_min + excluded.rem_min) > 0 THEN excluded.deep_min ELSE sleep_sessions.deep_min END,
@@ -1139,13 +1209,18 @@ export class PulseDatabase implements PulseDataReader {
              min_hrv = COALESCE(excluded.min_hrv, sleep_sessions.min_hrv),
              max_hrv = COALESCE(excluded.max_hrv, sleep_sessions.max_hrv),
              hrv_ts = COALESCE(excluded.hrv_ts, sleep_sessions.hrv_ts),
-             avg_hr = COALESCE(excluded.avg_hr, sleep_sessions.avg_hr)`,
+             avg_hr = COALESCE(excluded.avg_hr, sleep_sessions.avg_hr),
+             in_bed_start_ts = COALESCE(excluded.in_bed_start_ts, sleep_sessions.in_bed_start_ts),
+             in_bed_end_ts = COALESCE(excluded.in_bed_end_ts, sleep_sessions.in_bed_end_ts),
+             breath_rate = COALESCE(excluded.breath_rate, sleep_sessions.breath_rate),
+             breath_quality = COALESCE(excluded.breath_quality, sleep_sessions.breath_quality)`,
         );
         for (const s of batch.sleep) {
           stmt.run(
             userId, s.startTime, s.endTime, formatDateInTz(s.endTime, timeZone),
             s.durationMin, s.deepMin, s.lightMin, s.remMin, s.awakeMin, s.efficiency,
             JSON.stringify(s.stages), s.avgHrvMs, s.minHrvMs, s.maxHrvMs, s.hrvAnalysisTimeSec, s.avgHr,
+            s.inBedStartTs ?? null, s.inBedEndTs ?? null, s.breathRate ?? null, s.breathQuality ?? null,
           );
         }
       }
@@ -1156,6 +1231,21 @@ export class PulseDatabase implements PulseDataReader {
         );
         for (const s of batch.spo2) {
           stmt.run(userId, s.timestamp, formatDateInTz(s.timestamp, timeZone), s.value);
+        }
+      }
+      if (batch.stress && batch.stress.length > 0) {
+        const stmt = this.db.prepare(
+          `INSERT INTO stress_samples (user_id, ts, date, value, source) VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(user_id, ts) DO UPDATE SET date = excluded.date, value = excluded.value, source = excluded.source`,
+        );
+        for (const s of batch.stress) {
+          stmt.run(
+            userId,
+            s.timestamp,
+            formatDateInTz(s.timestamp, timeZone),
+            s.value,
+            s.source ?? 'stress',
+          );
         }
       }
       if (batch.steps.length > 0) {
@@ -1270,7 +1360,8 @@ export class PulseDatabase implements PulseDataReader {
     const rows = this.db
       .prepare(
         `SELECT start_ts, end_ts, date, duration_min, deep_min, light_min, rem_min, awake_min,
-                efficiency, stages_json, avg_hrv, min_hrv, max_hrv, hrv_ts, avg_hr
+                efficiency, stages_json, avg_hrv, min_hrv, max_hrv, hrv_ts, avg_hr,
+                in_bed_start_ts, in_bed_end_ts, breath_rate, breath_quality
          FROM sleep_sessions WHERE user_id = ? AND date >= ? AND date <= ? ORDER BY date ASC, start_ts ASC`,
       )
       .all(userId, startDate, endDate) as Array<{
@@ -1289,6 +1380,10 @@ export class PulseDatabase implements PulseDataReader {
       max_hrv: number | null;
       hrv_ts: number | null;
       avg_hr: number | null;
+      in_bed_start_ts: number | null;
+      in_bed_end_ts: number | null;
+      breath_rate: number | null;
+      breath_quality: number | null;
     }>;
 
     return rows.map((r) => ({
@@ -1314,6 +1409,10 @@ export class PulseDatabase implements PulseDataReader {
       maxHrvMs: r.max_hrv,
       hrvAnalysisTimeSec: r.hrv_ts,
       avgHr: r.avg_hr,
+      inBedStartTs: r.in_bed_start_ts,
+      inBedEndTs: r.in_bed_end_ts,
+      breathRate: r.breath_rate,
+      breathQuality: r.breath_quality,
     }));
   }
 
@@ -1335,6 +1434,33 @@ export class PulseDatabase implements PulseDataReader {
         map.set(r.date, arr);
       }
       arr.push(r.value);
+    }
+    return map;
+  }
+
+  getStressByDateRange(
+    startDate: string,
+    endDate: string,
+    userId = DEFAULT_USER_ID,
+  ): Map<string, StressSample[]> {
+    const rows = this.db
+      .prepare(
+        'SELECT ts, date, value, source FROM stress_samples WHERE user_id = ? AND date >= ? AND date <= ? ORDER BY date ASC, ts ASC',
+      )
+      .all(userId, startDate, endDate) as Array<{
+      ts: number;
+      date: string;
+      value: number;
+      source: string;
+    }>;
+    const map = new Map<string, StressSample[]>();
+    for (const r of rows) {
+      let arr = map.get(r.date);
+      if (!arr) {
+        arr = [];
+        map.set(r.date, arr);
+      }
+      arr.push({ timestamp: r.ts, value: r.value, source: r.source });
     }
     return map;
   }

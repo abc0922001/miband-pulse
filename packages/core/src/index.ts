@@ -10,8 +10,10 @@ export * from './storage/types.js';
 export * from './storage/schema.js';
 
 export * from './analytics/recovery.js';
+export * from './analytics/healthMonitor.js';
 export * from './analytics/strain.js';
 export * from './analytics/sleep.js';
+export * from './analytics/stress.js';
 export * from './analytics/trainingLoad.js';
 export * from './analytics/fitness.js';
 export * from './analytics/energy.js';

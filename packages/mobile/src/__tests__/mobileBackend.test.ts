@@ -143,6 +143,8 @@ function createMockMiTransport(nowSec: number): MiHttpTransport {
                   value: JSON.stringify({
                     bedtime,
                     wake_up_time: wakeTime,
+                    bed_timestamp: bedtime - 12 * 60,
+                    out_bed_timestamp: wakeTime + 5 * 60,
                     duration: 460,
                     sleep_deep_duration: 100,
                     sleep_light_duration: 250,
@@ -153,6 +155,8 @@ function createMockMiTransport(nowSec: number): MiHttpTransport {
                     min_hrv: 49,
                     max_hrv: 85,
                     avg_hr: 51,
+                    avg_breath_rate: 15.1,
+                    breath_quality: 91,
                   }),
                 },
               ],
@@ -188,6 +192,24 @@ function createMockMiTransport(nowSec: number): MiHttpTransport {
                   key: 'calories',
                   time: nowSec - 1800,
                   value: JSON.stringify({ calories: 480, time: nowSec - 1800 }),
+                },
+              ],
+              has_more: false,
+            };
+          } else if (payload.key === 'stress') {
+            resultObj = {
+              data_list: [
+                {
+                  key: 'stress',
+                  time: nowSec - 1500,
+                  sid: 'xiaomi.watch.miband11',
+                  value: JSON.stringify({ stress: 32, time: nowSec - 1500 }),
+                },
+                {
+                  key: 'stress',
+                  time: nowSec - 1200,
+                  sid: 'xiaomi.watch.miband11',
+                  value: JSON.stringify({ stress: 58, time: nowSec - 1200 }),
                 },
               ],
               has_more: false,
@@ -271,6 +293,7 @@ describe('Standalone Mobile Backend Adapter (Zero-Server E2E)', () => {
     expect(syncRes.result.heartRate).toBe(30);
     expect(syncRes.result.sleep).toBe(1);
     expect(syncRes.result.hrvSessionsFound).toBe(1);
+    expect(syncRes.result.stress).toBe(2);
     expect(syncRes.result.workouts).toBe(1);
 
     // 5. Update physiology profile (height/weight for TDEE + sync interval)
@@ -298,12 +321,20 @@ describe('Standalone Mobile Backend Adapter (Zero-Server E2E)', () => {
     expect(today.workouts).toHaveLength(1);
     expect(today.recovery.score).toBeGreaterThan(0);
     expect(today.strain.strainPct).toBeGreaterThan(0);
+    expect(today.sleep.sleepLatencyMin).toBe(12);
+    expect(today.sleep.breathRate).toBe(15.1);
+    expect(today.sleep.breathQuality).toBe(91);
+    expect(today.healthMonitor.status).toBe('normal');
+    expect(today.stress.sampleCount).toBe(2);
+    expect(today.stress.avg).toBe(45);
+    expect(today.stressSeries).toHaveLength(2);
 
     // 7. Query Trends directly from on-device store
     const trends = await adapter.request<TrendsResponse>('/api/dashboard/trends?days=14');
     expect(trends.days).toBe(14);
     expect(trends.points).toHaveLength(14);
     expect(trends.workouts).toHaveLength(1);
+    expect(trends.avgStress).toBe(45);
 
     // 8. Auto-sync should be throttled immediately after a successful sync
     expect(await syncManager.isSyncDue(nowSec)).toBe(false);

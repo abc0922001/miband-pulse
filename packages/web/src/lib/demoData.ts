@@ -5,9 +5,12 @@ import type {
   CardioFitnessResult,
   DailyOverview,
   FamilyMemberSummary,
+  HealthMonitorResult,
   MiStatusResponse,
   RecoveryResult,
   SleepStage,
+  StressAnalysisResult,
+  StressHrvCorrelation,
   TrainingLoadSummary,
   TrendPoint,
   TrendsResponse,
@@ -16,7 +19,7 @@ import type {
   WorkoutSummary,
 } from './types';
 
-import { IS_DEMO_MODE } from './demoMode';
+import { DEMO_HEALTH_ALERT_DAYS_AGO, IS_DEMO_MODE } from './demoMode';
 export { IS_DEMO_MODE };
 
 interface DemoMemberState {
@@ -435,16 +438,24 @@ function buildDayForMember(member: DemoMemberState, isoDate: string, todayIso: s
   const u3 = seededUnit(seed + 3);
   const u4 = seededUnit(seed + 4);
 
+  const isAlertDay =
+    !isToday &&
+    (dayOffsetFromStart === TOTAL_DAYS - 1 - DEMO_HEALTH_ALERT_DAYS_AGO ||
+      dayOffsetFromStart % 19 === 11);
+  // Mildly higher stress on periodic work-crunch days, coupled to next day's recovery
+  const isHighStressDay =
+    !isToday && (dayOffsetFromStart % 5 === 1 || dayOffsetFromStart % 5 === 3 || dayOffsetFromStart % 19 === 10);
+
   // Recovery score variation: mix of green/yellow/red over 60d, strong green on today
   let recoveryScore: number;
   if (isToday) {
     recoveryScore = member.user.id === 'demo-alex' ? 84 : 76;
   } else {
     const cycleMod = dayOffsetFromStart % 9;
-    if (cycleMod === 3 || cycleMod === 7) {
-      recoveryScore = Math.round(52 + u1 * 14); // yellow
-    } else if (dayOffsetFromStart % 19 === 11) {
+    if (isAlertDay) {
       recoveryScore = Math.round(28 + u1 * 8); // occasional red recovery day
+    } else if (cycleMod === 3 || cycleMod === 7) {
+      recoveryScore = Math.round(52 + u1 * 14); // yellow
     } else {
       recoveryScore = Math.round(69 + u1 * 24); // green
     }
@@ -454,11 +465,23 @@ function buildDayForMember(member: DemoMemberState, isoDate: string, todayIso: s
   const zone: RecoveryResult['zone'] =
     recoveryScore >= 67 ? 'green' : recoveryScore >= 34 ? 'yellow' : 'red';
 
-  const hrvOffset = ((recoveryScore - 65) / 30) * 9 + (u2 - 0.5) * 4;
+  // Gently reflect prior-day stress in next-day overnight HRV so Trends shows realistic correlation
+  const prevWasHighStress =
+    dayOffsetFromStart > 0 &&
+    ((dayOffsetFromStart - 1) % 5 === 1 ||
+      (dayOffsetFromStart - 1) % 5 === 3 ||
+      (dayOffsetFromStart - 1) % 19 === 10);
+  const stressCarryPenalty = !isToday && prevWasHighStress ? -6.5 : !isToday ? 2.0 : 0;
+
+  const hrvOffset = isAlertDay
+    ? -(member.hrvMean * 0.24)
+    : ((recoveryScore - 65) / 30) * 8 + (u2 - 0.5) * 4 + stressCarryPenalty;
   const hrvMs = round1(clamp(member.hrvMean + hrvOffset, 32, 98));
   const hrvDeltaPct = round1(((hrvMs - member.hrvMean) / member.hrvMean) * 100);
 
-  const rhrOffset = -((recoveryScore - 65) / 35) * 3.2 + (u3 - 0.5) * 2;
+  const rhrOffset = isAlertDay
+    ? 6.0
+    : -((recoveryScore - 65) / 35) * 3.2 + (u3 - 0.5) * 2;
   const restingHrBpm = Math.round(clamp(member.rhrMean + rhrOffset, 44, 72));
   const rhrDeltaBpm = round1(restingHrBpm - member.rhrMean);
 
@@ -479,6 +502,36 @@ function buildDayForMember(member: DemoMemberState, isoDate: string, todayIso: s
       ? 87
       : 84
     : clamp(Math.round(70 + (durationMin / sleepNeedMin) * 18 + (u3 - 0.5) * 6), 58, 95);
+
+  const sleepLatencyMin = isToday
+    ? member.user.id === 'demo-alex'
+      ? 11
+      : 14
+    : Math.round(8 + u1 * 18);
+  const awakeningsCount = isToday
+    ? member.user.id === 'demo-alex'
+      ? 1
+      : 2
+    : Math.round(1 + u4 * 2);
+  const breathRateBaseline = member.user.id === 'demo-alex' ? 14.8 : 15.4;
+  const breathRate = isAlertDay
+    ? round1(breathRateBaseline + 2.6)
+    : round1(breathRateBaseline + (u2 - 0.5) * 1.6);
+  const breathQuality = isAlertDay ? 74 : Math.round(88 + u3 * 9);
+  const breathStatus = isAlertDay ? 'elevated' : 'normal';
+  const regularity = {
+    score: member.user.id === 'demo-alex' ? 84 : 76,
+    bedtimeStdMin: member.user.id === 'demo-alex' ? 22 : 29,
+    wakeTimeStdMin: member.user.id === 'demo-alex' ? 18 : 25,
+    avgStdMin: member.user.id === 'demo-alex' ? 20 : 27,
+    avgBedtimeMin: 23 * 60 + 25,
+    avgWakeTimeMin: 6 * 60 + 55,
+    socialJetlagMin: member.user.id === 'demo-alex' ? 34 : 46,
+    sampleDays: 14,
+    status: (member.user.id === 'demo-alex' ? 'consistent' : 'moderate') as
+      | 'consistent'
+      | 'moderate',
+  };
 
   // Workout / Strain data
   const isHardWorkoutDay = isToday || dayOffsetFromStart % 3 !== 1;
@@ -525,6 +578,79 @@ function buildDayForMember(member: DemoMemberState, isoDate: string, todayIso: s
     });
   }
 
+  // Daytime stress series (awake 07:00 .. endHourSec every 15 min)
+  const stressSeries: Array<{ ts: number; value: number }> = [];
+  const stressBase = isHighStressDay ? 50 : isToday ? 34 : 31;
+  const stressStartSec = dayStart + 7 * 3600;
+  for (let ts = stressStartSec; ts <= endHourSec; ts += 900) {
+    const hour = (ts - dayStart) / 3600;
+    const workWave =
+      hour >= 9 && hour <= 18
+        ? Math.sin(((hour - 9) / 9) * Math.PI) * (isHighStressDay ? 26 : 16)
+        : -6;
+    const afternoonPeak =
+      isHighStressDay && hour >= 13.5 && hour <= 16.5 ? 12 : 0;
+    const jitter = (seededUnit(ts * 3 + member.seedOffset) - 0.5) * 16;
+    const val = Math.round(clamp(stressBase + workWave + afternoonPeak + jitter, 12, 92));
+    stressSeries.push({ ts, value: val });
+  }
+  const stressZonesMin = { relaxed: 0, normal: 0, moderate: 0, high: 0 };
+  let stressSum = 0;
+  let stressMinVal = 100;
+  let stressMaxVal = 0;
+  for (const pt of stressSeries) {
+    stressSum += pt.value;
+    if (pt.value < stressMinVal) stressMinVal = pt.value;
+    if (pt.value > stressMaxVal) stressMaxVal = pt.value;
+    if (pt.value < 30) stressZonesMin.relaxed += 15;
+    else if (pt.value < 60) stressZonesMin.normal += 15;
+    else if (pt.value < 80) stressZonesMin.moderate += 15;
+    else stressZonesMin.high += 15;
+  }
+  const stressTotalMin = Math.max(
+    1,
+    stressZonesMin.relaxed + stressZonesMin.normal + stressZonesMin.moderate + stressZonesMin.high,
+  );
+  const stressAvg = stressSeries.length > 0 ? Math.round(stressSum / stressSeries.length) : null;
+  const relaxedPct = Math.round((stressZonesMin.relaxed / stressTotalMin) * 100);
+  const normalPct = Math.round((stressZonesMin.normal / stressTotalMin) * 100);
+  const moderatePct = Math.round((stressZonesMin.moderate / stressTotalMin) * 100);
+  const highPct = Math.max(0, 100 - relaxedPct - normalPct - moderatePct);
+  const stressBalanceScore =
+    stressAvg != null
+      ? clamp(Math.round(100 - stressAvg * 0.85 - Math.min(20, highPct * 0.5 + moderatePct * 0.2)), 0, 100)
+      : null;
+  const stress: StressAnalysisResult = {
+    avg: stressAvg,
+    max: stressSeries.length > 0 ? stressMaxVal : null,
+    min: stressSeries.length > 0 ? stressMinVal : null,
+    latest: stressSeries.length > 0 ? stressSeries[stressSeries.length - 1].value : null,
+    level:
+      stressAvg == null
+        ? null
+        : stressAvg < 30
+          ? 'relaxed'
+          : stressAvg < 60
+            ? 'normal'
+            : stressAvg < 80
+              ? 'moderate'
+              : 'high',
+    sampleCount: stressSeries.length,
+    highStressMin: stressZonesMin.moderate + stressZonesMin.high,
+    relaxedMin: stressZonesMin.relaxed,
+    zonesPct: { relaxed: relaxedPct, normal: normalPct, moderate: moderatePct, high: highPct },
+    zonesMin: stressZonesMin,
+    balanceScore: stressBalanceScore,
+    balanceStatus:
+      stressBalanceScore == null
+        ? null
+        : stressBalanceScore >= 67
+          ? 'restorative'
+          : stressBalanceScore >= 40
+            ? 'balanced'
+            : 'strained',
+  };
+
   const peakBpm = heartRateSeries.reduce((mx, p) => Math.max(mx, p.bpm), 0);
   const avgBpm = Math.round(heartRateSeries.reduce((s, p) => s + p.bpm, 0) / heartRateSeries.length);
 
@@ -534,7 +660,7 @@ function buildDayForMember(member: DemoMemberState, isoDate: string, todayIso: s
   const rhrComp = clamp(Math.round(74 - rhrDeltaBpm * 6), 25, 100);
   const sleepComp = clamp(sleepScore, 30, 100);
 
-  const spo2Avg = round1(96.8 + u2 * 1.9);
+  const spo2Avg = isAlertDay ? 94.6 : round1(96.8 + u2 * 1.9);
   const steps = isToday
     ? member.user.id === 'demo-alex'
       ? 8640
@@ -552,9 +678,91 @@ function buildDayForMember(member: DemoMemberState, isoDate: string, todayIso: s
     rhrBaseline: { mean: member.rhrMean, std: 2.1, count: 30 },
     hrvDeltaPct,
     rhrDeltaBpm,
-    spo2Penalty: 0,
+    spo2Penalty: isAlertDay ? 4 : 0,
     notes: [],
   };
+
+  const healthMonitor: HealthMonitorResult = isAlertDay
+    ? {
+        status: 'alert',
+        flaggedCount: 3,
+        signals: [
+          {
+            key: 'rhr',
+            severity: 'alert',
+            value: restingHrBpm,
+            baselineMean: member.rhrMean,
+            zScore: 2.4,
+            delta: rhrDeltaBpm,
+          },
+          {
+            key: 'hrv',
+            severity: 'alert',
+            value: hrvMs,
+            baselineMean: member.hrvMean,
+            zScore: -1.9,
+            delta: Math.round(hrvDeltaPct),
+          },
+          {
+            key: 'spo2',
+            severity: 'elevated',
+            value: spo2Avg,
+            baselineMean: 97.4,
+            zScore: -2.1,
+            delta: round1(spo2Avg - 97.4),
+          },
+          {
+            key: 'breath_rate',
+            severity: 'alert',
+            value: breathRate,
+            baselineMean: breathRateBaseline,
+            zScore: 2.3,
+            delta: round1(breathRate - breathRateBaseline),
+          },
+        ],
+        reasonCodes: ['rhr_hrv_strain', 'breath_rate_elevated'],
+        recommendRest: true,
+      }
+    : {
+        status: 'normal',
+        flaggedCount: 0,
+        signals: [
+          {
+            key: 'rhr',
+            severity: 'normal',
+            value: restingHrBpm,
+            baselineMean: member.rhrMean,
+            zScore: round1(rhrDeltaBpm / 2.5),
+            delta: rhrDeltaBpm,
+          },
+          {
+            key: 'hrv',
+            severity: 'normal',
+            value: hrvMs,
+            baselineMean: member.hrvMean,
+            zScore: round1(hrvDeltaPct / 15),
+            delta: Math.round(hrvDeltaPct),
+          },
+          {
+            key: 'spo2',
+            severity: 'normal',
+            value: spo2Avg,
+            baselineMean: 97.4,
+            zScore: 0.1,
+            delta: round1(spo2Avg - 97.4),
+          },
+          {
+            key: 'breath_rate',
+            severity: 'normal',
+            value: breathRate,
+            baselineMean: breathRateBaseline,
+            zScore: 0.1,
+            delta: round1(breathRate - breathRateBaseline),
+          },
+        ],
+        reasonCodes: [],
+        recommendRest: false,
+      };
 
   const trainingLoad: TrainingLoadSummary = {
     acuteTrimp7d: member.user.id === 'demo-alex' ? 54.6 : 46.2,
@@ -568,8 +776,8 @@ function buildDayForMember(member: DemoMemberState, isoDate: string, todayIso: s
     weeklyAerobicGoalMin: 150,
   };
 
-  const minPct = zone === 'green' ? 50 : zone === 'yellow' ? 30 : 0;
-  const maxPct = zone === 'green' ? 70 : zone === 'yellow' ? 50 : 25;
+  const minPct = isAlertDay ? 0 : zone === 'green' ? 50 : zone === 'yellow' ? 30 : 0;
+  const maxPct = isAlertDay ? 25 : zone === 'green' ? 70 : zone === 'yellow' ? 50 : 25;
   const progressStatus: 'below' | 'in_zone' | 'above' =
     strainPct < minPct ? 'below' : strainPct > maxPct ? 'above' : 'in_zone';
 
@@ -583,6 +791,7 @@ function buildDayForMember(member: DemoMemberState, isoDate: string, todayIso: s
   const overview: DailyOverview = {
     date: isoDate,
     recovery,
+    healthMonitor,
     strain: {
       strainPct,
       strainIndex,
@@ -607,7 +816,15 @@ function buildDayForMember(member: DemoMemberState, isoDate: string, todayIso: s
       restorativePct: Math.round(((deepMin + remMin) / durationMin) * 100),
       debtMin: Math.max(0, sleepNeedMin - durationMin),
       hasOvernight: true,
+      sleepLatencyMin,
+      awakeningsCount,
+      breathRate,
+      breathQuality,
+      breathRateBaseline,
+      breathStatus,
+      regularity,
     },
+    stress,
     targetStrain: {
       minPct,
       maxPct,
@@ -615,9 +832,10 @@ function buildDayForMember(member: DemoMemberState, isoDate: string, todayIso: s
       maxIndex: round1((maxPct / 100) * 21),
       currentPct: strainPct,
       progressStatus,
-      loadAdjustment: 'none',
-      adviceCode:
-        progressStatus === 'in_zone'
+      loadAdjustment: isAlertDay ? 'capped' : 'none',
+      adviceCode: isAlertDay
+        ? 'health_alert_rest'
+        : progressStatus === 'in_zone'
           ? 'in_zone_done'
           : progressStatus === 'above'
             ? 'above_target'
@@ -643,6 +861,7 @@ function buildDayForMember(member: DemoMemberState, isoDate: string, todayIso: s
     sleepStages,
     sleepWindow,
     heartRateSeries,
+    stressSeries,
     miConnected: member.miStatus.connected,
     syncStatus: member.miStatus.syncStatus,
     syncing: false,
@@ -660,6 +879,8 @@ function buildDayForMember(member: DemoMemberState, isoDate: string, todayIso: s
     sleepDurationMin: durationMin,
     hrvMs,
     restingHrBpm,
+    stressAvg,
+    highStressMin: stress.highStressMin,
     steps,
     activeCalories,
   };
@@ -807,6 +1028,46 @@ export async function demoApiRequest<T>(path: string, init: RequestInit = {}): P
     const calVals = slice.map((p) => p.activeCalories ?? 0).filter((v) => v > 0);
     const avgActiveCalories =
       calVals.length > 0 ? Math.round(calVals.reduce((a, b) => a + b, 0) / calVals.length) : null;
+    const stressVals = slice
+      .map((p) => p.stressAvg)
+      .filter((v): v is number => v != null && v > 0);
+    const avgStress =
+      stressVals.length > 0
+        ? Math.round(stressVals.reduce((a, b) => a + b, 0) / stressVals.length)
+        : null;
+
+    // Pair day d stress with day d+1 HRV for demo correlation callout
+    let stressHrvCorrelation: StressHrvCorrelation | null = null;
+    const hrvByDate = new Map<string, number>();
+    for (const p of points) {
+      if (p.hrvMs != null) hrvByDate.set(p.date, p.hrvMs);
+    }
+    const corrSource = slice.length >= 14 ? slice : points;
+    const pairs: Array<{ stress: number; nextHrv: number }> = [];
+    for (const p of corrSource) {
+      if (p.stressAvg == null) continue;
+      const nextHrv = hrvByDate.get(addDaysIso(p.date, 1));
+      if (nextHrv != null) pairs.push({ stress: p.stressAvg, nextHrv });
+    }
+    if (pairs.length >= 7) {
+      const th = 45;
+      const hi = pairs.filter((p) => p.stress >= th);
+      const lo = pairs.filter((p) => p.stress < th);
+      if (hi.length >= 2 && lo.length >= 2) {
+        const hiAvg = round1(hi.reduce((s, p) => s + p.nextHrv, 0) / hi.length);
+        const loAvg = round1(lo.reduce((s, p) => s + p.nextHrv, 0) / lo.length);
+        stressHrvCorrelation = {
+          pairedDays: pairs.length,
+          highStressDays: hi.length,
+          calmDays: lo.length,
+          thresholdStress: th,
+          highStressNextHrvAvg: hiAvg,
+          calmNextHrvAvg: loAvg,
+          hrvDiffPct: Math.round(((hiAvg - loAvg) / loAvg) * 100),
+        };
+      }
+    }
+
     const resp: TrendsResponse = {
       days: reqDays,
       hrvBaselineMean: round1(active.hrvMean),
@@ -817,6 +1078,8 @@ export async function demoApiRequest<T>(path: string, init: RequestInit = {}): P
       cardioFitness: todayOverview?.cardioFitness,
       avgActiveCalories,
       bmrCalories: calcDemoBmr(active.profile),
+      avgStress,
+      stressHrvCorrelation,
       workouts: allWorkouts.filter((w) => w.date >= startIso),
       points: slice,
     };

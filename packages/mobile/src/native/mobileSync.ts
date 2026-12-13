@@ -424,6 +424,7 @@ export class MobileSyncManager {
           steps: 0,
           calories: 0,
           workouts: 0,
+          stress: 0,
         };
       }
 
@@ -446,6 +447,7 @@ export class MobileSyncManager {
             steps: 0,
             calories: 0,
             workouts: 0,
+            stress: 0,
           };
         }
 
@@ -465,6 +467,7 @@ export class MobileSyncManager {
             steps: 0,
             calories: 0,
             workouts: 0,
+            stress: 0,
           };
         }
 
@@ -484,6 +487,7 @@ export class MobileSyncManager {
             steps: 0,
             calories: 0,
             workouts: 0,
+            stress: 0,
           };
         }
 
@@ -509,6 +513,7 @@ export class MobileSyncManager {
             steps: result.steps,
             calories: result.calories,
             workouts: result.workouts,
+            stress: result.stress ?? 0,
           },
         };
         await this.store.saveSyncStatus(doneStatus);

@@ -1,8 +1,13 @@
 import { useMemo } from 'react';
-import { Flame, Footprints, HeartPulse } from 'lucide-react';
+import { Brain, Flame, Footprints, HeartPulse } from 'lucide-react';
 import { copy, Lang } from '../lib/i18n';
 import { CardioFitnessRating, TrainingLoadStatus, TrendsResponse } from '../lib/types';
-import { BaselineLineChart, CaloriesTrendChart, RecoveryStrainChart } from './Charts';
+import {
+  BaselineLineChart,
+  CaloriesTrendChart,
+  RecoveryStrainChart,
+  StressTrendChart,
+} from './Charts';
 import { InfoTip } from './InfoTip';
 import { WorkoutsCard } from './WorkoutsCard';
 
@@ -488,36 +493,108 @@ export function TrendsView({ lang, trends, days, loading = false, onChangeDays }
           </div>
         </div>
 
-        {/* Daily Calorie Burn Trend */}
-        <div className="rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs dark:border-white/8 dark:bg-zinc-900/70 dark:shadow-none md:p-5 lg:col-span-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="flex items-center gap-1.5 text-[13px] font-semibold tracking-tight text-zinc-800 dark:text-zinc-200">
-              <Flame className="h-3.5 w-3.5 shrink-0 text-amber-500 dark:text-amber-400" />
-              <span>{t.caloriesTrendTitle}</span>
-              <InfoTip text={t.tipCaloriesTrend} align="left" />
-            </h3>
-            {trends?.avgActiveCalories != null && (
-              <span className="shrink-0 text-[11px] font-medium tabular-nums text-amber-600 dark:text-amber-400">
-                {t.avgDailyActiveLabel} {trends.avgActiveCalories.toLocaleString()} kcal
-                {trends.bmrCalories != null && (
-                  <span className="ml-1.5 text-zinc-500 dark:text-zinc-400">
-                    · {t.estTotalShort} ≈{' '}
-                    {(trends.avgActiveCalories + trends.bmrCalories).toLocaleString()} kcal
-                  </span>
-                )}
-              </span>
-            )}
-          </div>
-          <div className="mt-3">
-            <CaloriesTrendChart
-              points={trends?.points ?? []}
-              avgActiveCalories={trends?.avgActiveCalories ?? null}
-              bmrCalories={trends?.bmrCalories ?? null}
-              activeLabel={t.activeCaloriesLabel}
-              totalLabel={t.estTotalShort}
-            />
-          </div>
-        </div>
+        {/* Daily Calorie Burn Trend + Daily Stress Trend (2 columns on desktop when stress trend exists) */}
+        {(() => {
+          const hasStressTrend = Boolean(
+            trends && trends.points.some((p) => p.stressAvg != null && p.stressAvg > 0),
+          );
+          return (
+            <>
+              <div
+                className={`flex h-full flex-col rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs dark:border-white/8 dark:bg-zinc-900/70 dark:shadow-none md:p-5${
+                  hasStressTrend ? '' : ' lg:col-span-2'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="flex items-center gap-1.5 text-[13px] font-semibold tracking-tight text-zinc-800 dark:text-zinc-200">
+                    <Flame className="h-3.5 w-3.5 shrink-0 text-amber-500 dark:text-amber-400" />
+                    <span>{t.caloriesTrendTitle}</span>
+                    <InfoTip text={t.tipCaloriesTrend} align="left" />
+                  </h3>
+                  {trends?.avgActiveCalories != null && (
+                    <span className="shrink-0 text-[11px] font-medium tabular-nums text-amber-600 dark:text-amber-400">
+                      {t.avgDailyActiveLabel} {trends.avgActiveCalories.toLocaleString()} kcal
+                      {trends.bmrCalories != null && (
+                        <span className="ml-1.5 text-zinc-500 dark:text-zinc-400">
+                          · {t.estTotalShort} ≈{' '}
+                          {(trends.avgActiveCalories + trends.bmrCalories).toLocaleString()} kcal
+                        </span>
+                      )}
+                    </span>
+                  )}
+                </div>
+                <div className="mt-3">
+                  <CaloriesTrendChart
+                    points={trends?.points ?? []}
+                    avgActiveCalories={trends?.avgActiveCalories ?? null}
+                    bmrCalories={trends?.bmrCalories ?? null}
+                    activeLabel={t.activeCaloriesLabel}
+                    totalLabel={t.estTotalShort}
+                  />
+                </div>
+              </div>
+
+              {/* Daily Stress Trend & Next-Day HRV Correlation */}
+              {hasStressTrend && trends && (
+                <div className="flex h-full flex-col justify-between rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs dark:border-white/8 dark:bg-zinc-900/70 dark:shadow-none md:p-5">
+                  <div>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="flex items-center gap-1.5 text-[13px] font-semibold tracking-tight text-zinc-800 dark:text-zinc-200">
+                        <Brain className="h-3.5 w-3.5 shrink-0 text-sky-500 dark:text-sky-400" />
+                        <span>{t.stressTrendTitle}</span>
+                        <InfoTip text={t.tipStressTrend} align="left" />
+                      </h3>
+                      {trends.avgStress != null && (
+                        <span className="shrink-0 whitespace-nowrap text-[11px] font-medium tabular-nums text-sky-600 dark:text-sky-400">
+                          {t.avgStressLabel} {trends.avgStress}
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-3">
+                      <StressTrendChart
+                        points={trends.points}
+                        avgStress={trends.avgStress ?? null}
+                        avgLabel={t.stressAvgLabel}
+                        highTimeLabel={t.stressHighTimeLabel}
+                      />
+                    </div>
+                  </div>
+                  {trends.stressHrvCorrelation && (() => {
+                    const corr = trends.stressHrvCorrelation;
+                    const diffAbs = Math.abs(corr.hrvDiffPct);
+                    const text =
+                      corr.hrvDiffPct < 0
+                        ? t.stressHrvInsightLower
+                            .replace('{th}', String(corr.thresholdStress))
+                            .replace('{high}', String(corr.highStressNextHrvAvg))
+                            .replace('{calm}', String(corr.calmNextHrvAvg))
+                            .replace('{diff}', String(diffAbs))
+                        : corr.hrvDiffPct > 0
+                          ? t.stressHrvInsightHigher
+                              .replace('{th}', String(corr.thresholdStress))
+                              .replace('{high}', String(corr.highStressNextHrvAvg))
+                              .replace('{calm}', String(corr.calmNextHrvAvg))
+                              .replace('{diff}', String(diffAbs))
+                          : t.stressHrvInsightFlat
+                              .replace('{th}', String(corr.thresholdStress))
+                              .replace('{calm}', String(corr.calmNextHrvAvg))
+                              .replace('{days}', String(corr.pairedDays));
+                    return (
+                      <div className="mt-3 rounded-xl bg-zinc-100/90 px-3 py-2.5 dark:bg-zinc-950/75">
+                        <div className="text-[11px] font-semibold text-zinc-700 dark:text-zinc-200">
+                          {t.stressHrvCalloutTitle}
+                        </div>
+                        <p className="mt-0.5 text-xs leading-relaxed text-zinc-600 dark:text-zinc-300">
+                          {text}
+                        </p>
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
+            </>
+          );
+        })()}
 
         {/* Workout Log */}
         <WorkoutsCard

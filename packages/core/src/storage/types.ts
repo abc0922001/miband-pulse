@@ -6,6 +6,7 @@ import {
   SleepStage,
   SpO2Sample,
   StepsRecord,
+  StressSample,
   WorkoutRecord,
 } from '../miclient/types.js';
 
@@ -116,6 +117,10 @@ export interface StoredSleepRow {
   maxHrvMs: number | null;
   hrvAnalysisTimeSec: number | null;
   avgHr: number | null;
+  inBedStartTs?: number | null;
+  inBedEndTs?: number | null;
+  breathRate?: number | null;
+  breathQuality?: number | null;
 }
 
 export interface StoredWorkoutRow extends WorkoutRecord {
@@ -142,6 +147,7 @@ export interface SyncStatusInfo {
     steps: number;
     calories?: number;
     workouts?: number;
+    stress?: number;
   } | null;
 }
 
@@ -160,6 +166,7 @@ export interface SyncResult {
   steps: number;
   calories: number;
   workouts: number;
+  stress?: number;
   hrvSessionsFound: number;
 }
 
@@ -171,6 +178,7 @@ export interface ParsedSyncBatch {
   steps: StepsRecord[];
   calories: CaloriesRecord[];
   workouts: WorkoutRecord[];
+  stress?: StressSample[];
   deviceModel?: string | null;
   failedStreams?: Array<{ name: string; error: string }>;
 }
@@ -208,6 +216,12 @@ export interface PulseDataReader {
     endDate: string,
     userId?: string,
   ): SpO2Sample[];
+  /** Optional daytime stress samples keyed by YYYY-MM-DD. */
+  getStressByDateRange?(
+    startDate: string,
+    endDate: string,
+    userId?: string,
+  ): Map<string, StressSample[]>;
   getStepsByDateRange(
     startDate: string,
     endDate: string,
@@ -258,6 +272,12 @@ export interface AsyncPulseDataReader {
     endDate: string,
     userId?: string,
   ): Promise<SpO2Sample[]>;
+  /** Optional daytime stress samples keyed by YYYY-MM-DD. */
+  getStressByDateRange?(
+    startDate: string,
+    endDate: string,
+    userId?: string,
+  ): Promise<Map<string, StressSample[]>>;
   getStepsByDateRange(
     startDate: string,
     endDate: string,

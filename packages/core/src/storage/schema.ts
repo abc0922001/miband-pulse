@@ -35,7 +35,11 @@ export const STANDALONE_SQLITE_SCHEMA_STATEMENTS: readonly string[] = [
     min_hrv REAL,
     max_hrv REAL,
     hrv_ts INTEGER,
-    avg_hr INTEGER
+    avg_hr INTEGER,
+    in_bed_start_ts INTEGER,
+    in_bed_end_ts INTEGER,
+    breath_rate REAL,
+    breath_quality INTEGER
   );`,
   `CREATE INDEX IF NOT EXISTS idx_sleep_date_ts ON sleep_sessions(date, start_ts);`,
   `CREATE TABLE IF NOT EXISTS spo2_samples (
@@ -44,6 +48,13 @@ export const STANDALONE_SQLITE_SCHEMA_STATEMENTS: readonly string[] = [
     value INTEGER NOT NULL
   );`,
   `CREATE INDEX IF NOT EXISTS idx_spo2_date_ts ON spo2_samples(date, ts);`,
+  `CREATE TABLE IF NOT EXISTS stress_samples (
+    ts INTEGER PRIMARY KEY,
+    date TEXT NOT NULL,
+    value INTEGER NOT NULL,
+    source TEXT NOT NULL DEFAULT 'stress'
+  );`,
+  `CREATE INDEX IF NOT EXISTS idx_stress_date_ts ON stress_samples(date, ts);`,
   `CREATE TABLE IF NOT EXISTS steps_hourly (
     ts INTEGER PRIMARY KEY,
     date TEXT NOT NULL,

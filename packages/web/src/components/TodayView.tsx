@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import {
   Activity,
+  Brain,
   ChevronLeft,
   ChevronRight,
   Flame,
@@ -8,11 +9,20 @@ import {
   Heart,
   Moon,
   RefreshCw,
+  ShieldAlert,
+  ShieldCheck,
   Wind,
 } from 'lucide-react';
+import { getDemoHealthAlertDate, IS_DEMO_MODE } from '../lib/demoMode';
 import { copy, formatMinutes, Lang } from '../lib/i18n';
-import { DailyOverview, RecoveryResult, TargetAdviceCode } from '../lib/types';
-import { HeartRateLineChart } from './Charts';
+import {
+  DailyOverview,
+  HealthMonitorReasonCode,
+  HealthMonitorSignal,
+  RecoveryResult,
+  TargetAdviceCode,
+} from '../lib/types';
+import { HeartRateLineChart, StressLineChart } from './Charts';
 import { DatePickerPopover } from './DatePickerPopover';
 import { DateSwipeContainer } from './DateSwipeContainer';
 import { GaugeRing } from './GaugeRing';
@@ -114,11 +124,54 @@ export function TodayView({
     green_boost: t.adviceGreenBoost,
     yellow_steady: t.adviceYellowSteady,
     red_recover: t.adviceRedRecover,
+    health_alert_rest: t.adviceHealthAlertRest,
     capped_overreach: t.adviceCappedOverreach,
     in_zone_done: t.adviceInZoneDone,
     above_target: t.adviceAboveTarget,
     calibrating_moderate: t.adviceCalibratingModerate,
     awaiting_sleep: t.adviceAwaitingSleep,
+  };
+
+  const healthReasonMap: Record<HealthMonitorReasonCode, string> = {
+    rhr_hrv_strain: t.healthReasonRhrHrv,
+    low_spo2: t.healthReasonLowSpo2,
+    rhr_spike: t.healthReasonRhrSpike,
+    hrv_drop: t.healthReasonHrvDrop,
+    breath_rate_elevated: t.healthReasonBreathElevated,
+  };
+
+  const formatHealthSignalChip = (sig: HealthMonitorSignal): { label: string; detail: string } => {
+    switch (sig.key) {
+      case 'rhr': {
+        const deltaStr =
+          sig.delta != null ? ` (${sig.delta > 0 ? '+' : ''}${sig.delta})` : '';
+        return {
+          label: t.healthSignalRhr,
+          detail: `${sig.value ?? '—'} bpm${deltaStr}`,
+        };
+      }
+      case 'hrv': {
+        const deltaStr =
+          sig.delta != null ? ` (${sig.delta > 0 ? '+' : ''}${sig.delta}%)` : '';
+        return {
+          label: t.healthSignalHrv,
+          detail: `${sig.value ?? '—'} ms${deltaStr}`,
+        };
+      }
+      case 'spo2':
+        return {
+          label: t.healthSignalSpo2,
+          detail: `${sig.value ?? '—'}%`,
+        };
+      case 'breath_rate': {
+        const deltaStr =
+          sig.delta != null ? ` (${sig.delta > 0 ? '+' : ''}${sig.delta})` : '';
+        return {
+          label: t.healthSignalBreath,
+          detail: `${sig.value ?? '—'} ${t.breathUnit}${deltaStr}`,
+        };
+      }
+    }
   };
 
   useEffect(() => {
@@ -430,6 +483,128 @@ export function TodayView({
         </div>
       </div>
 
+      {/* Conditional Health Monitor / Illness Radar */}
+      {data?.healthMonitor &&
+        (data.healthMonitor.status === 'alert' || data.healthMonitor.status === 'watch') &&
+        (() => {
+          const hm = data.healthMonitor;
+          const isAlert = hm.status === 'alert';
+          const flaggedSignals = hm.signals.filter(
+            (s) => s.severity === 'alert' || s.severity === 'elevated',
+          );
+          const reasons = hm.reasonCodes
+            .map((code) => healthReasonMap[code])
+            .filter(Boolean)
+            .slice(0, 2);
+
+          return (
+            <div
+              className={`rounded-2xl border p-4 shadow-xs dark:shadow-none md:p-5 ${
+                isAlert
+                  ? 'border-rose-500/35 bg-rose-500/8 dark:border-rose-400/25 dark:bg-rose-500/10'
+                  : 'border-amber-500/35 bg-amber-500/8 dark:border-amber-400/25 dark:bg-amber-500/10'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="flex items-center gap-1.5 text-[13px] font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+                  <ShieldAlert
+                    className={`h-4 w-4 shrink-0 ${
+                      isAlert
+                        ? 'text-rose-600 dark:text-rose-400'
+                        : 'text-amber-600 dark:text-amber-400'
+                    }`}
+                  />
+                  <span>{t.healthMonitorTitle}</span>
+                  <InfoTip text={t.tipHealthMonitor} align="left" />
+                </h3>
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`shrink-0 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${
+                      isAlert
+                        ? 'bg-rose-500/20 text-rose-700 dark:text-rose-300'
+                        : 'bg-amber-500/20 text-amber-800 dark:text-amber-300'
+                    }`}
+                  >
+                    {isAlert ? t.healthStatusAlert : t.healthStatusWatch}
+                  </span>
+                  {IS_DEMO_MODE && !isToday && (
+                    <button
+                      type="button"
+                      onClick={onGoToday}
+                      className="shrink-0 whitespace-nowrap rounded-full border border-zinc-300/80 bg-white/80 px-2.5 py-0.5 text-[10px] font-semibold text-zinc-700 transition hover:bg-white dark:border-white/15 dark:bg-zinc-900/70 dark:text-zinc-200 dark:hover:bg-zinc-900"
+                    >
+                      {t.backToToday}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {flaggedSignals.length > 0 && (
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {flaggedSignals.map((sig) => {
+                    const chip = formatHealthSignalChip(sig);
+                    const sigAlert = sig.severity === 'alert';
+                    return (
+                      <span
+                        key={sig.key}
+                        className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1 text-[11px] font-medium tabular-nums ${
+                          sigAlert
+                            ? 'bg-rose-500/15 text-rose-800 dark:bg-rose-500/20 dark:text-rose-200'
+                            : 'bg-amber-500/15 text-amber-900 dark:bg-amber-500/20 dark:text-amber-200'
+                        }`}
+                      >
+                        <span className="opacity-75">{chip.label}</span>
+                        <strong className="font-semibold">{chip.detail}</strong>
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+
+              {reasons.length > 0 && (
+                <p className="mt-2.5 text-xs leading-relaxed text-zinc-700 dark:text-zinc-200">
+                  {reasons.join(' ')}
+                </p>
+              )}
+              <p className="mt-2 text-[11px] text-zinc-500 dark:text-zinc-400">
+                {t.healthDisclaimer}
+              </p>
+            </div>
+          );
+        })()}
+
+      {/* Demo-only quick-jump bar so visitors can preview the Health Monitor alert state in 1 click */}
+      {IS_DEMO_MODE &&
+        data?.healthMonitor &&
+        data.healthMonitor.status === 'normal' &&
+        (() => {
+          const demoAlertDate = getDemoHealthAlertDate(todayDate || data.date);
+          if (!demoAlertDate) return null;
+          return (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-zinc-200/90 bg-white/90 px-4 py-2.5 shadow-xs dark:border-white/8 dark:bg-zinc-900/60 dark:shadow-none md:px-5">
+              <div className="flex min-w-0 items-center gap-1.5 text-xs">
+                <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                <span className="font-semibold text-zinc-800 dark:text-zinc-200">
+                  {t.healthMonitorTitle}
+                </span>
+                <InfoTip text={t.tipHealthMonitor} align="left" />
+                <span className="truncate text-zinc-500 dark:text-zinc-400">
+                  · {t.demoHealthNormalHint}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onSelectDate(demoAlertDate)}
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-rose-500/30 bg-rose-500/10 px-3 py-1 text-[11px] font-semibold text-rose-700 transition active:scale-95 hover:bg-rose-500/20 dark:border-rose-400/25 dark:bg-rose-500/15 dark:text-rose-300 dark:hover:bg-rose-500/25"
+              >
+                <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+                <span>{t.demoHealthPreviewBtn}</span>
+                <ChevronRight className="h-3 w-3 shrink-0" />
+              </button>
+            </div>
+          );
+        })()}
+
       {/* Target Strain & Fat-Burn Run Coach */}
       {target && (() => {
         const isAwaitingSleep = target.adviceCode === 'awaiting_sleep';
@@ -731,6 +906,136 @@ export function TodayView({
                     {t.deepRemLabel}: {data.sleep.restorativePct}%
                   </span>
                 </div>
+                {(() => {
+                  type DepthTile = {
+                    key: string;
+                    label: string;
+                    value: string;
+                    sub: string | null;
+                    tip?: string;
+                    tone: 'neutral' | 'emerald' | 'amber' | 'rose';
+                  };
+                  const tiles: DepthTile[] = [];
+                  if (data.sleep.sleepLatencyMin != null) {
+                    tiles.push({
+                      key: 'sol',
+                      label: t.sleepLatencyLabel,
+                      value: formatMinutes(data.sleep.sleepLatencyMin),
+                      sub: null,
+                      tone: data.sleep.sleepLatencyMin > 30 ? 'amber' : 'neutral',
+                    });
+                  }
+                  if (data.sleep.awakeningsCount != null) {
+                    tiles.push({
+                      key: 'waso',
+                      label: t.awakeningsLabel,
+                      value: t.awakeningsValue.replace('{n}', String(data.sleep.awakeningsCount)),
+                      sub: null,
+                      tone: data.sleep.awakeningsCount >= 4 ? 'amber' : 'neutral',
+                    });
+                  }
+                  if (data.sleep.regularity != null) {
+                    const reg = data.sleep.regularity;
+                    const statusLabel =
+                      reg.status === 'consistent'
+                        ? t.regularityConsistent
+                        : reg.status === 'moderate'
+                          ? t.regularityModerate
+                          : t.regularityIrregular;
+                    tiles.push({
+                      key: 'reg',
+                      label: t.sleepRegularityLabel,
+                      value: `±${reg.avgStdMin}m`,
+                      sub:
+                        reg.socialJetlagMin != null && reg.socialJetlagMin >= 30
+                          ? t.socialJetlagShort.replace('{m}', String(reg.socialJetlagMin))
+                          : statusLabel,
+                      tip: t.tipSleepRegularityDetail
+                        .replace('{days}', String(reg.sampleDays))
+                        .replace('{score}', String(reg.score))
+                        .replace('{bed}', String(reg.bedtimeStdMin))
+                        .replace('{wake}', String(reg.wakeTimeStdMin)),
+                      tone:
+                        reg.status === 'consistent'
+                          ? 'emerald'
+                          : reg.status === 'moderate'
+                            ? 'amber'
+                            : 'rose',
+                    });
+                  }
+                  if (data.sleep.breathRate != null || data.sleep.breathQuality != null) {
+                    const br = data.sleep.breathRate;
+                    const bq = data.sleep.breathQuality;
+                    const bs = data.sleep.breathStatus;
+                    const statusWord =
+                      bs === 'elevated'
+                        ? t.breathStatusElevated
+                        : bs === 'low'
+                          ? t.breathStatusLow
+                          : bs === 'watch'
+                            ? t.breathStatusWatch
+                            : null;
+                    tiles.push({
+                      key: 'breath',
+                      label: t.breathRateLabel,
+                      value: br != null ? `${br} ${t.breathUnit}` : `${bq}/100`,
+                      sub:
+                        statusWord ??
+                        (br != null && bq != null
+                          ? t.breathQualityShort.replace('{q}', String(bq))
+                          : null),
+                      tip: t.tipBreathDetail,
+                      tone:
+                        bs === 'elevated' || bs === 'low'
+                          ? 'rose'
+                          : bs === 'watch'
+                            ? 'amber'
+                            : 'neutral',
+                    });
+                  }
+                  if (tiles.length === 0) return null;
+                  const gridCls =
+                    tiles.length === 1
+                      ? 'grid-cols-1'
+                      : tiles.length === 3
+                        ? 'grid-cols-3'
+                        : 'grid-cols-2';
+                  const toneCls: Record<DepthTile['tone'], string> = {
+                    neutral: 'text-zinc-900 dark:text-zinc-100',
+                    emerald: 'text-emerald-600 dark:text-emerald-400',
+                    amber: 'text-amber-600 dark:text-amber-400',
+                    rose: 'text-rose-600 dark:text-rose-400',
+                  };
+                  return (
+                    <div
+                      className={`mt-3 grid gap-2 border-t border-zinc-200/70 pt-3 dark:border-white/8 ${gridCls}`}
+                    >
+                      {tiles.map((tile) => (
+                        <div
+                          key={tile.key}
+                          className="min-w-0 rounded-xl bg-zinc-100/80 px-2.5 py-2 dark:bg-zinc-950/65"
+                        >
+                          <div className="flex items-center gap-1 text-[10px] font-medium text-zinc-500 dark:text-zinc-400">
+                            <span className="truncate">{tile.label}</span>
+                            {tile.tip && <InfoTip text={tile.tip} align="right" />}
+                          </div>
+                          <div className="mt-1 flex items-baseline justify-between gap-1.5 tabular-nums">
+                            <span
+                              className={`truncate text-xs font-semibold ${toneCls[tile.tone]}`}
+                            >
+                              {tile.value}
+                            </span>
+                            {tile.sub && (
+                              <span className="shrink-0 whitespace-nowrap text-[10px] text-zinc-500 dark:text-zinc-400">
+                                {tile.sub}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })()}
               </>
             ) : (
               <p className="mt-3 text-xs text-zinc-500">{t.noDataDay}</p>
@@ -739,70 +1044,243 @@ export function TodayView({
         </div>
       )}
 
-      {/* Heart rate curve + Banister TRIMP zones */}
-      {data && (
-        <div className="rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs dark:border-white/8 dark:bg-zinc-900/70 dark:shadow-none md:p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="flex items-center gap-1.5 text-[13px] font-semibold tracking-tight text-zinc-800 dark:text-zinc-200">
-              <span>{t.hrCurve}</span>
-              <InfoTip text={t.tipHrCurve} align="left" />
-            </h3>
-            <div className="flex items-center gap-4 text-[11px] tabular-nums text-zinc-500 dark:text-zinc-400">
-              <span className="hidden md:inline">
-                {t.peakHr}:{' '}
-                <strong className="text-zinc-800 dark:text-zinc-200">
-                  {data.strain.peakBpm != null ? `${data.strain.peakBpm} bpm` : '—'}
-                </strong>
-              </span>
-              <span className="hidden md:inline">
-                {t.avgHr}:{' '}
-                <strong className="text-zinc-800 dark:text-zinc-200">
-                  {data.strain.avgBpm != null ? `${data.strain.avgBpm} bpm` : '—'}
-                </strong>
-              </span>
-              <span>
-                {t.rawTrimp}:{' '}
-                <strong className="text-zinc-800 dark:text-zinc-200">{data.strain.rawTrimp}</strong>
-              </span>
-            </div>
-          </div>
-          <div className="mt-2">
-            <HeartRateLineChart series={data.heartRateSeries} />
-          </div>
-          <div className="mt-2 flex gap-4 text-[11px] tabular-nums text-zinc-500 dark:text-zinc-400 md:hidden">
-            <span>
-              {t.peakHr}:{' '}
-              <strong className="text-zinc-800 dark:text-zinc-200">
-                {data.strain.peakBpm != null ? `${data.strain.peakBpm} bpm` : '—'}
-              </strong>
-            </span>
-            <span>
-              {t.avgHr}:{' '}
-              <strong className="text-zinc-800 dark:text-zinc-200">
-                {data.strain.avgBpm != null ? `${data.strain.avgBpm} bpm` : '—'}
-              </strong>
-            </span>
-          </div>
-          {totalZoneMin > 0 && (
-            <div className="mt-3 grid grid-cols-5 gap-1.5 text-center">
-              {[
-                { z: 'Z1', m: data.strain.zones.zone1, c: 'text-zinc-600 dark:text-zinc-300' },
-                { z: 'Z2', m: data.strain.zones.zone2, c: 'text-sky-600 dark:text-sky-400' },
-                { z: 'Z3', m: data.strain.zones.zone3, c: 'text-emerald-600 dark:text-emerald-400' },
-                { z: 'Z4', m: data.strain.zones.zone4, c: 'text-amber-600 dark:text-amber-400' },
-                { z: 'Z5', m: data.strain.zones.zone5, c: 'text-rose-600 dark:text-rose-400' },
-              ].map((item) => (
-                <div key={item.z} className="rounded-lg bg-zinc-100/90 py-1.5 dark:bg-zinc-950/70">
-                  <div className={`text-[10px] font-bold ${item.c}`}>{item.z}</div>
-                  <div className="text-xs font-medium text-zinc-800 dark:text-zinc-200">
-                    {item.m}m
+      {/* Heart rate curve + Daytime Stress (2 columns on desktop when stress is present) */}
+      {data &&
+        (() => {
+          const st = data.stress && data.stress.sampleCount > 0 ? data.stress : null;
+          const balanceCls =
+            st?.balanceStatus === 'restorative'
+              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+              : st?.balanceStatus === 'strained'
+                ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                : 'bg-sky-500/15 text-sky-700 dark:text-sky-300';
+          const balanceText =
+            st?.balanceStatus === 'restorative'
+              ? t.stressBalanceRestorative
+              : st?.balanceStatus === 'strained'
+                ? t.stressBalanceStrained
+                : t.stressBalanceBalanced;
+          const zoneSegs = st
+            ? [
+                {
+                  key: 'relaxed',
+                  label: t.stressRelaxed,
+                  pct: st.zonesPct.relaxed,
+                  min: st.zonesMin.relaxed,
+                  barCls: 'bg-emerald-500 dark:bg-emerald-400',
+                  dotCls: 'bg-emerald-500 dark:bg-emerald-400',
+                },
+                {
+                  key: 'normal',
+                  label: t.stressNormal,
+                  pct: st.zonesPct.normal,
+                  min: st.zonesMin.normal,
+                  barCls: 'bg-sky-500 dark:bg-sky-400',
+                  dotCls: 'bg-sky-500 dark:bg-sky-400',
+                },
+                {
+                  key: 'moderate',
+                  label: t.stressModerate,
+                  pct: st.zonesPct.moderate,
+                  min: st.zonesMin.moderate,
+                  barCls: 'bg-amber-500 dark:bg-amber-400',
+                  dotCls: 'bg-amber-500 dark:bg-amber-400',
+                },
+                {
+                  key: 'high',
+                  label: t.stressHigh,
+                  pct: st.zonesPct.high,
+                  min: st.zonesMin.high,
+                  barCls: 'bg-rose-500 dark:bg-rose-400',
+                  dotCls: 'bg-rose-500 dark:bg-rose-400',
+                },
+              ]
+            : [];
+
+          return (
+            <div
+              className={
+                st
+                  ? 'grid grid-cols-1 gap-4 lg:grid-cols-2 lg:items-stretch'
+                  : 'grid grid-cols-1 gap-4'
+              }
+            >
+              {/* Heart rate curve + Banister TRIMP zones */}
+              <div className="flex h-full flex-col justify-between rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs dark:border-white/8 dark:bg-zinc-900/70 dark:shadow-none md:p-5">
+                <div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="flex items-center gap-1.5 text-[13px] font-semibold tracking-tight text-zinc-800 dark:text-zinc-200">
+                      <span>{t.hrCurve}</span>
+                      <InfoTip text={t.tipHrCurve} align="left" />
+                    </h3>
+                    <div className="flex items-center gap-3 text-[11px] tabular-nums text-zinc-500 dark:text-zinc-400">
+                      <span className="hidden md:inline">
+                        {t.peakHr}:{' '}
+                        <strong className="text-zinc-800 dark:text-zinc-200">
+                          {data.strain.peakBpm != null ? `${data.strain.peakBpm} bpm` : '—'}
+                        </strong>
+                      </span>
+                      <span className="hidden md:inline">
+                        {t.avgHr}:{' '}
+                        <strong className="text-zinc-800 dark:text-zinc-200">
+                          {data.strain.avgBpm != null ? `${data.strain.avgBpm} bpm` : '—'}
+                        </strong>
+                      </span>
+                      <span>
+                        {t.rawTrimp}:{' '}
+                        <strong className="text-zinc-800 dark:text-zinc-200">
+                          {data.strain.rawTrimp}
+                        </strong>
+                      </span>
+                    </div>
+                  </div>
+                  <div className="mt-2">
+                    <HeartRateLineChart series={data.heartRateSeries} />
                   </div>
                 </div>
-              ))}
+                <div>
+                  <div className="mt-2 flex gap-4 text-[11px] tabular-nums text-zinc-500 dark:text-zinc-400 md:hidden">
+                    <span>
+                      {t.peakHr}:{' '}
+                      <strong className="text-zinc-800 dark:text-zinc-200">
+                        {data.strain.peakBpm != null ? `${data.strain.peakBpm} bpm` : '—'}
+                      </strong>
+                    </span>
+                    <span>
+                      {t.avgHr}:{' '}
+                      <strong className="text-zinc-800 dark:text-zinc-200">
+                        {data.strain.avgBpm != null ? `${data.strain.avgBpm} bpm` : '—'}
+                      </strong>
+                    </span>
+                  </div>
+                  {totalZoneMin > 0 && (
+                    <div className="mt-3 grid grid-cols-5 gap-1.5 text-center">
+                      {[
+                        { z: 'Z1', m: data.strain.zones.zone1, c: 'text-zinc-600 dark:text-zinc-300' },
+                        { z: 'Z2', m: data.strain.zones.zone2, c: 'text-sky-600 dark:text-sky-400' },
+                        { z: 'Z3', m: data.strain.zones.zone3, c: 'text-emerald-600 dark:text-emerald-400' },
+                        { z: 'Z4', m: data.strain.zones.zone4, c: 'text-amber-600 dark:text-amber-400' },
+                        { z: 'Z5', m: data.strain.zones.zone5, c: 'text-rose-600 dark:text-rose-400' },
+                      ].map((item) => (
+                        <div key={item.z} className="rounded-lg bg-zinc-100/90 py-1.5 dark:bg-zinc-950/70">
+                          <div className={`text-[10px] font-bold ${item.c}`}>{item.z}</div>
+                          <div className="text-xs font-medium text-zinc-800 dark:text-zinc-200">
+                            {item.m}m
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Daytime Stress & Stress-Recovery Balance */}
+              {st && (
+                <div className="flex h-full flex-col justify-between rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs dark:border-white/8 dark:bg-zinc-900/70 dark:shadow-none md:p-5">
+                  <div>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="flex items-center gap-1.5 text-[13px] font-semibold tracking-tight text-zinc-800 dark:text-zinc-200">
+                          <Brain className="h-3.5 w-3.5 shrink-0 text-sky-500 dark:text-sky-400" />
+                          <span>{t.daytimeStressTitle}</span>
+                          <InfoTip text={t.tipDaytimeStress} align="left" />
+                        </h3>
+                        {st.balanceStatus && (
+                          <span
+                            className={`shrink-0 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${balanceCls}`}
+                          >
+                            {balanceText}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-3 text-[11px] tabular-nums text-zinc-500 dark:text-zinc-400">
+                        <span>
+                          {t.stressAvgLabel}:{' '}
+                          <strong className="text-zinc-800 dark:text-zinc-200">
+                            {st.avg != null ? st.avg : '—'}
+                          </strong>
+                        </span>
+                        <span className="hidden sm:inline">
+                          {t.stressPeakLabel}:{' '}
+                          <strong className="text-zinc-800 dark:text-zinc-200">
+                            {st.max != null ? st.max : '—'}
+                          </strong>
+                        </span>
+                        {st.balanceScore != null && (
+                          <span>
+                            {t.stressBalanceLabel}:{' '}
+                            <strong className="text-sky-600 dark:text-sky-400">
+                              {st.balanceScore}
+                            </strong>
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {(data.stressSeries?.length ?? 0) > 0 && (
+                      <div className="mt-2">
+                        <StressLineChart
+                          series={data.stressSeries ?? []}
+                          levelLabels={{
+                            relaxed: t.stressRelaxed,
+                            normal: t.stressNormal,
+                            moderate: t.stressModerate,
+                            high: t.stressHigh,
+                          }}
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    <div className="mt-2.5 flex h-2.5 w-full overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800">
+                      {zoneSegs.map((seg) =>
+                        seg.pct > 0 ? (
+                          <div key={seg.key} className={seg.barCls} style={{ width: `${seg.pct}%` }} />
+                        ) : null,
+                      )}
+                    </div>
+
+                    <div className="mt-2.5 grid grid-cols-4 gap-2 text-center">
+                      {zoneSegs.map((seg) => (
+                        <div
+                          key={seg.key}
+                          className="rounded-xl bg-zinc-100/90 px-1 py-2 dark:bg-zinc-950/70"
+                        >
+                          <div className="flex items-center justify-center gap-1 text-[10px] text-zinc-500 dark:text-zinc-400">
+                            <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${seg.dotCls}`} />
+                            <span className="truncate">{seg.label}</span>
+                          </div>
+                          <div className="mt-0.5 text-xs font-semibold tabular-nums text-zinc-900 dark:text-zinc-100">
+                            {seg.pct}%
+                          </div>
+                          <div className="text-[10px] tabular-nums text-zinc-500 dark:text-zinc-400">
+                            {formatMinutes(seg.min)}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="mt-2 flex items-center justify-between text-[11px] tabular-nums text-zinc-500 dark:text-zinc-400 sm:hidden">
+                      <span>
+                        {t.stressPeakLabel}:{' '}
+                        <strong className="text-zinc-800 dark:text-zinc-200">
+                          {st.max != null ? st.max : '—'}
+                        </strong>
+                      </span>
+                      <span>
+                        {t.stressHighTimeLabel}:{' '}
+                        <strong className="text-zinc-800 dark:text-zinc-200">
+                          {formatMinutes(st.highStressMin)}
+                        </strong>
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
-          )}
-        </div>
-      )}
+          );
+        })()}
 
       {/* Daily Calorie Burn (Active + optional BMR / TDEE) */}
       {data && (

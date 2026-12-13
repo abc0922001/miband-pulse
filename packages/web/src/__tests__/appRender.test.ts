@@ -3,7 +3,11 @@ import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { App } from '../App';
-import { copy, formatMinutes } from '../lib/i18n';
+import { TodayView } from '../components/TodayView';
+import { TrendsView } from '../components/TrendsView';
+import { demoApiRequest } from '../lib/demoData';
+import { copy, formatMinutes, SUPPORTED_LANGUAGES } from '../lib/i18n';
+import type { DailyOverview, TrendsResponse } from '../lib/types';
 
 describe('App render smoke check', () => {
   const prevWindow = (globalThis as { window?: unknown }).window;
@@ -66,5 +70,60 @@ describe('App render smoke check', () => {
     expect(formatMinutes(59.6)).toBe('1h 0m');
     expect(formatMinutes(0)).toBe('0m');
     expect(formatMinutes(458)).toBe('7h 38m');
+  });
+
+  it('renders TodayView (sleep depth, health monitor alert, daytime stress) and TrendsView (stress trend + HRV correlation) across all 3 locales', async () => {
+    const today = await demoApiRequest<DailyOverview>('/api/dashboard/today');
+    const alertDay: DailyOverview = {
+      ...today,
+      healthMonitor: {
+        status: 'alert',
+        flaggedCount: 2,
+        signals: [
+          { key: 'rhr', severity: 'alert', value: 60, baselineMean: 52, zScore: 2.5, delta: 8 },
+          { key: 'hrv', severity: 'alert', value: 44, baselineMean: 64, zScore: -2.0, delta: -31 },
+        ],
+        reasonCodes: ['rhr_hrv_strain'],
+        recommendRest: true,
+      },
+    };
+    const trends = await demoApiRequest<TrendsResponse>('/api/dashboard/trends?days=30');
+
+    for (const { code: lang } of SUPPORTED_LANGUAGES) {
+      const t = copy[lang];
+      const todayHtml = renderToString(
+        createElement(TodayView, {
+          lang,
+          data: alertDay,
+          loading: false,
+          syncing: false,
+          selectedDate: alertDay.date,
+          todayDate: alertDay.date,
+          isToday: true,
+          onShiftDate: () => {},
+          onSelectDate: () => {},
+          onGoToday: () => {},
+          onSyncNow: () => {},
+          onGoSettings: () => {},
+        }),
+      );
+      expect(todayHtml).toContain(t.healthMonitorTitle);
+      expect(todayHtml).toContain(t.healthStatusAlert);
+      expect(todayHtml).toContain(t.sleepLatencyLabel);
+      expect(todayHtml).toContain(t.sleepRegularityLabel);
+      expect(todayHtml).toContain(t.breathRateLabel);
+      expect(todayHtml).toContain(t.daytimeStressTitle);
+
+      const trendsHtml = renderToString(
+        createElement(TrendsView, {
+          lang,
+          trends,
+          days: 30,
+          onChangeDays: () => {},
+        }),
+      );
+      expect(trendsHtml).toContain(t.stressTrendTitle);
+      expect(trendsHtml).toContain(t.stressHrvCalloutTitle);
+    }
   });
 });

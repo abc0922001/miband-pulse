@@ -131,6 +131,11 @@ describe('i18n multi-language support (zh-TW, zh-CN, en)', () => {
       'syncLatestBadge',
       'roleAdmin',
       'roleMember',
+      'healthStatusAlert',
+      'healthStatusWatch',
+      'stressBalanceRestorative',
+      'stressBalanceBalanced',
+      'stressBalanceStrained',
     ];
 
     const cardHeaderTitles: CopyKey[] = [
@@ -148,6 +153,9 @@ describe('i18n multi-language support (zh-TW, zh-CN, en)', () => {
       'miAccountSection',
       'profileSection',
       'trendsTitle',
+      'healthMonitorTitle',
+      'daytimeStressTitle',
+      'stressTrendTitle',
     ];
 
     const compactLabelsAndBtns: CopyKey[] = [
@@ -169,6 +177,11 @@ describe('i18n multi-language support (zh-TW, zh-CN, en)', () => {
       'targetCurrentLabel',
       'lockSession',
       'clearLocalCacheBtn',
+      'sleepLatencyLabel',
+      'awakeningsLabel',
+      'sleepRegularityLabel',
+      'breathRateLabel',
+      'avgStressLabel',
     ];
 
     // Paired header + badge/button rows that share a single horizontal line on 390px phones
@@ -187,6 +200,12 @@ describe('i18n multi-language support (zh-TW, zh-CN, en)', () => {
       ['miAccountSection', 'miDisconnected', 34],
       ['updateSectionTitle', 'checkUpdateBtn', 34],
       ['standaloneSection', 'standaloneBadge', 34],
+      ['healthMonitorTitle', 'healthStatusAlert', 34],
+      ['healthMonitorTitle', 'healthStatusWatch', 34],
+      ['daytimeStressTitle', 'stressBalanceRestorative', 34],
+      ['daytimeStressTitle', 'stressBalanceBalanced', 34],
+      ['daytimeStressTitle', 'stressBalanceStrained', 34],
+      ['stressTrendTitle', 'avgStressLabel', 34],
     ];
 
     const violations: string[] = [];

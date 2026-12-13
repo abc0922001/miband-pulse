@@ -1,5 +1,5 @@
 import { dedupeStoredWorkouts, formatDateInTz } from '../miclient/parsers.js';
-import { HeartRateSample, SleepStage, SpO2Sample } from '../miclient/types.js';
+import { HeartRateSample, SleepStage, SpO2Sample, StressSample } from '../miclient/types.js';
 import {
   AsyncPulseDataReader,
   DEFAULT_USER_ID,
@@ -14,13 +14,23 @@ import {
   CardioFitnessResult,
   estimateWorkoutVo2Max,
 } from './fitness.js';
+import { calculateHealthMonitor, HealthMonitorResult } from './healthMonitor.js';
 import { calculateRecovery, RecoveryResult } from './recovery.js';
 import {
   calculateSleepAnalysis,
+  calculateSleepRegularity,
+  evaluateBreathStatus,
   groupSleepEpisodes,
   SleepAnalysisResult,
 } from './sleep.js';
 import { calculateDailyStrain, estimateMaxHr, StrainResult } from './strain.js';
+import {
+  calculateDailyStress,
+  calculateStressHrvCorrelation,
+  downsampleStress,
+  StressAnalysisResult,
+  StressHrvCorrelation,
+} from './stress.js';
 import {
   calculateTargetStrain,
   calculateTrainingLoad,
@@ -39,8 +49,10 @@ export interface WorkoutSummary extends StoredWorkoutRow {
 export interface DailyOverview {
   date: string;
   recovery: RecoveryResult;
+  healthMonitor: HealthMonitorResult;
   strain: StrainResult;
   sleep: SleepAnalysisResult;
+  stress: StressAnalysisResult;
   targetStrain: TargetStrainGuidance;
   trainingLoad: TrainingLoadSummary;
   cardioFitness: CardioFitnessResult;
@@ -64,6 +76,7 @@ export interface DailyOverview {
   sleepStages: SleepStage[];
   sleepWindow: { startTime: number; endTime: number } | null;
   heartRateSeries: Array<{ ts: number; bpm: number }>;
+  stressSeries: Array<{ ts: number; value: number }>;
 }
 
 export interface TrendPoint {
@@ -78,6 +91,8 @@ export interface TrendPoint {
   sleepDurationMin: number;
   hrvMs: number | null;
   restingHrBpm: number | null;
+  stressAvg: number | null;
+  highStressMin: number;
   steps: number;
   activeCalories: number;
 }
@@ -92,6 +107,8 @@ export interface TrendsResponse {
   cardioFitness: CardioFitnessResult;
   avgActiveCalories: number | null;
   bmrCalories: number | null;
+  avgStress: number | null;
+  stressHrvCorrelation: StressHrvCorrelation | null;
   workouts: WorkoutSummary[];
   points: TrendPoint[];
 }
@@ -466,8 +483,22 @@ function attachWorkoutVo2Estimates(
   });
 }
 
+function extractOvernightBreathRate(sessions: StoredSleepRow[]): number | null {
+  const primaryEp = getPrimaryOvernightEpisode(sessions);
+  if (!primaryEp) return null;
+  const withRate = primaryEp.filter(
+    (s) => s.breathRate != null && Number.isFinite(s.breathRate) && s.breathRate >= 6 && s.breathRate <= 40,
+  );
+  if (withRate.length === 0) return null;
+  const wSum = withRate.reduce((acc, s) => acc + Math.max(1, s.durationMin), 0);
+  return Math.round(
+    (withRate.reduce((acc, s) => acc + (s.breathRate as number) * Math.max(1, s.durationMin), 0) / wSum) * 10,
+  ) / 10;
+}
+
 interface DailySnapshot {
   effectiveDate: string;
+  timeZone: string;
   todayInTz: string;
   nowHourInTz: number;
   profile: UserProfileSettings;
@@ -477,6 +508,7 @@ interface DailySnapshot {
   hrByDate: Map<string, HeartRateSample[]>;
   spo2Map: Map<string, number[]>;
   overnightSpo2Vals: number[];
+  todayStressSamples: StressSample[];
   stepsMap: Map<string, number>;
   caloriesMap: Map<string, number>;
   allRecentWorkouts: StoredWorkoutRow[];
@@ -486,6 +518,7 @@ interface DailySnapshot {
 function computeDailyOverview(snapshot: DailySnapshot): DailyOverview {
   const {
     effectiveDate,
+    timeZone,
     todayInTz,
     nowHourInTz,
     profile,
@@ -495,6 +528,7 @@ function computeDailyOverview(snapshot: DailySnapshot): DailyOverview {
     hrByDate,
     spo2Map,
     overnightSpo2Vals,
+    todayStressSamples,
     stepsMap,
     caloriesMap,
     allRecentWorkouts,
@@ -506,11 +540,17 @@ function computeDailyOverview(snapshot: DailySnapshot): DailyOverview {
   const baselineDates = buildDateList(shiftIsoDate(effectiveDate, -1), 60);
   const baselineHrvValues: number[] = [];
   const baselineRhrValues: number[] = [];
+  const baselineSpo2Values: number[] = [];
+  const baselineBreathRates: number[] = [];
   const dailyRhrCache = new Map<string, number | null>();
   for (const date of baselineDates) {
     const sessions = sleepByDate.get(date) ?? [];
     const hrv = extractHrvForDay(sessions).avg;
     if (hrv != null) baselineHrvValues.push(hrv);
+    const breath = extractOvernightBreathRate(sessions);
+    if (breath != null) baselineBreathRates.push(breath);
+    const daySpo2Med = medianRecoverySpo2(spo2Map.get(date) ?? []);
+    if (daySpo2Med != null) baselineSpo2Values.push(daySpo2Med);
     const rhr = resolveRestingHr(date, rhrMap, sessions, hrByDate.get(date) ?? []);
     dailyRhrCache.set(date, rhr);
     if (rhr != null) baselineRhrValues.push(rhr);
@@ -535,12 +575,35 @@ function computeDailyOverview(snapshot: DailySnapshot): DailyOverview {
   const todayHrv = extractHrvForDay(todaySessions);
   const todayRhr = resolveRestingHr(effectiveDate, rhrMap, todaySessions, todayHr);
   const effectiveTodayRhr = todayRhr ?? rhrBaselineMean;
-  const todaySleep = calculateSleepAnalysis(
+  const baseTodaySleep = calculateSleepAnalysis(
     todaySessions,
     profile.baseSleepNeedMin,
     ySleep.hasOvernight ? ySleep.debtMin : 0,
     yStrain.strainPct,
   );
+
+  // 14-day Sleep Regularity (circular bedtime/wake SD + Social Jetlag) & 60-day respiratory baseline
+  const regularityDates = buildDateList(effectiveDate, 14);
+  const overnightNights: Array<{ date: string; startTime: number; endTime: number }> = [];
+  for (const d of regularityDates) {
+    const ep = getPrimaryOvernightEpisode(sleepByDate.get(d) ?? []);
+    if (ep) {
+      const win = getEpisodeWindow(ep);
+      overnightNights.push({ date: d, startTime: win.startTime, endTime: win.endTime });
+    }
+  }
+  const sleepRegularity = calculateSleepRegularity(overnightNights, timeZone);
+  const breathEval = evaluateBreathStatus(
+    baseTodaySleep.breathRate ?? null,
+    baseTodaySleep.breathQuality ?? null,
+    baselineBreathRates,
+  );
+  const todaySleep: SleepAnalysisResult = {
+    ...baseTodaySleep,
+    breathRateBaseline: breathEval.breathRateBaseline,
+    breathStatus: breathEval.breathStatus,
+    regularity: sleepRegularity,
+  };
 
   // Display prefers overnight SpO2 (daytime fallback), while Recovery SpO2 penalty strictly
   // requires >= 3 overnight samples (median) so a single noisy or daytime reading never penalizes -15 pts.
@@ -563,6 +626,17 @@ function computeDailyOverview(snapshot: DailySnapshot): DailyOverview {
     spo2Avg: recoverySpo2Avg,
     baselineHrvValues,
     baselineRhrValues,
+  });
+
+  const healthMonitor = calculateHealthMonitor({
+    hrvMs: todayHrv.avg,
+    restingHrBpm: todayRhr,
+    overnightSpo2Median: recoverySpo2Avg,
+    breathRate: todaySleep.breathRate ?? null,
+    baselineHrvValues,
+    baselineRhrValues,
+    baselineSpo2Values,
+    baselineBreathRateValues: baselineBreathRates,
   });
 
   // 28-day acute/chronic Training Load Balance & Recovery-guided Target Strain
@@ -627,6 +701,7 @@ function computeDailyOverview(snapshot: DailySnapshot): DailyOverview {
     recoveryZone: todayRecovery.zone,
     currentStrainPct: todayStrain.strainPct,
     trainingLoad,
+    healthAlert: healthMonitor.recommendRest,
   });
 
   const primaryEpisode = getPrimaryOvernightEpisode(todaySessions);
@@ -669,6 +744,9 @@ function computeDailyOverview(snapshot: DailySnapshot): DailyOverview {
   const bmrCalories = calculateBmrKcal(profile);
   const totalCalories = bmrCalories != null ? bmrCalories + activeCalories : null;
 
+  const todayStress = calculateDailyStress(todayStressSamples, todaySleepIntervals);
+  const stressSeries = downsampleStress(todayStressSamples, 180, todaySleepIntervals);
+
   const sevenDayStart = shiftIsoDate(effectiveDate, -6);
   const recentWorkouts7d = allRecentWorkouts.filter(
     (w) => w.date >= sevenDayStart && w.date <= effectiveDate,
@@ -678,8 +756,10 @@ function computeDailyOverview(snapshot: DailySnapshot): DailyOverview {
   return {
     date: effectiveDate,
     recovery: todayRecovery,
+    healthMonitor,
     strain: todayStrain,
     sleep: todaySleep,
+    stress: todayStress,
     targetStrain,
     trainingLoad,
     cardioFitness,
@@ -700,6 +780,7 @@ function computeDailyOverview(snapshot: DailySnapshot): DailyOverview {
     sleepStages,
     sleepWindow,
     heartRateSeries: downsampleHr(todayHr),
+    stressSeries,
   };
 }
 
@@ -714,6 +795,7 @@ interface TrendsSnapshot {
   rhrMap: Map<string, number>;
   hrByDate: Map<string, HeartRateSample[]>;
   overnightSpo2ByDate: Map<string, number[]>;
+  stressByDate: Map<string, StressSample[]>;
   stepsMap: Map<string, number>;
   caloriesMap: Map<string, number>;
   allWorkouts: StoredWorkoutRow[];
@@ -732,6 +814,7 @@ function computeTrends(snapshot: TrendsSnapshot): TrendsResponse {
     rhrMap,
     hrByDate,
     overnightSpo2ByDate,
+    stressByDate,
     stepsMap,
     caloriesMap,
     allWorkouts,
@@ -873,6 +956,7 @@ function computeTrends(snapshot: TrendsSnapshot): TrendsResponse {
     }
 
     const daySleepIntervals = extractSleepIntervalsForDate(d, sleepByDate);
+    const dayStress = calculateDailyStress(stressByDate.get(d) ?? [], daySleepIntervals);
     prevStrain = strain;
     prevBaseSleep = calculateSleepAnalysis(sess, profile.baseSleepNeedMin);
 
@@ -889,6 +973,8 @@ function computeTrends(snapshot: TrendsSnapshot): TrendsResponse {
       sleepDurationMin: sleep.durationMin,
       hrvMs,
       restingHrBpm,
+      stressAvg: dayStress.avg,
+      highStressMin: dayStress.highStressMin,
       steps: stepsMap.get(d) ?? 0,
       activeCalories: resolveActiveCalories(
         hr,
@@ -977,6 +1063,15 @@ function computeTrends(snapshot: TrendsSnapshot): TrendsResponse {
     calVals.length > 0 ? Math.round(calVals.reduce((a, b) => a + b, 0) / calVals.length) : null;
   const bmrCalories = calculateBmrKcal(profile);
 
+  const stressVals = points.map((p) => p.stressAvg).filter((v): v is number => v != null);
+  const avgStress =
+    stressVals.length > 0
+      ? Math.round(stressVals.reduce((a, b) => a + b, 0) / stressVals.length)
+      : null;
+  const stressHrvCorrelation = calculateStressHrvCorrelation(
+    points.map((p) => ({ date: p.date, stressAvg: p.stressAvg, hrvMs: p.hrvMs })),
+  );
+
   return {
     days: clampedDays,
     hrvBaselineMean,
@@ -987,6 +1082,8 @@ function computeTrends(snapshot: TrendsSnapshot): TrendsResponse {
     cardioFitness,
     avgActiveCalories,
     bmrCalories,
+    avgStress,
+    stressHrvCorrelation,
     workouts: enrichedRangeWorkouts,
     points,
   };
@@ -1012,7 +1109,10 @@ export function buildDailyOverview(
   const sleepRows = db.getSleepSessionsByDateRange(sleepFetchStart, sleepFetchEnd, userId);
   const rhrMap = db.getRestingHrRange(baselineStart, effectiveDate, userId);
   const hrByDate = db.getHeartRateByDateRange(loadStart, effectiveDate, userId);
-  const spo2Map = db.getSpO2ByDateRange(effectiveDate, effectiveDate, userId);
+  const spo2Map = db.getSpO2ByDateRange(baselineStart, effectiveDate, userId);
+  const stressMap =
+    db.getStressByDateRange?.(effectiveDate, effectiveDate, userId) ??
+    new Map<string, StressSample[]>();
   const stepsMap = db.getStepsByDateRange(effectiveDate, effectiveDate, userId);
   const caloriesMap = db.getCaloriesByDateRange(effectiveDate, effectiveDate, userId);
   const allRecentWorkouts = dedupeStoredWorkouts(
@@ -1070,6 +1170,7 @@ export function buildDailyOverview(
 
   return computeDailyOverview({
     effectiveDate,
+    timeZone,
     todayInTz,
     nowHourInTz,
     profile,
@@ -1079,6 +1180,7 @@ export function buildDailyOverview(
     hrByDate,
     spo2Map,
     overnightSpo2Vals,
+    todayStressSamples: stressMap.get(effectiveDate) ?? [],
     stepsMap,
     caloriesMap,
     allRecentWorkouts,
@@ -1107,6 +1209,7 @@ export async function buildDailyOverviewAsync(
     rhrMap,
     hrByDate,
     spo2Map,
+    stressMap,
     stepsMap,
     caloriesMap,
     rawAllRecentWorkouts,
@@ -1115,7 +1218,10 @@ export async function buildDailyOverviewAsync(
     db.getSleepSessionsByDateRange(sleepFetchStart, sleepFetchEnd, userId),
     db.getRestingHrRange(baselineStart, effectiveDate, userId),
     db.getHeartRateByDateRange(loadStart, effectiveDate, userId),
-    db.getSpO2ByDateRange(effectiveDate, effectiveDate, userId),
+    db.getSpO2ByDateRange(baselineStart, effectiveDate, userId),
+    db.getStressByDateRange
+      ? db.getStressByDateRange(effectiveDate, effectiveDate, userId)
+      : Promise.resolve(new Map<string, StressSample[]>()),
     db.getStepsByDateRange(effectiveDate, effectiveDate, userId),
     db.getCaloriesByDateRange(effectiveDate, effectiveDate, userId),
     db.getWorkoutsByDateRange(baselineStart, effectiveDate, userId),
@@ -1180,6 +1286,7 @@ export async function buildDailyOverviewAsync(
 
   return computeDailyOverview({
     effectiveDate,
+    timeZone,
     todayInTz,
     nowHourInTz,
     profile,
@@ -1189,6 +1296,7 @@ export async function buildDailyOverviewAsync(
     hrByDate,
     spo2Map,
     overnightSpo2Vals,
+    todayStressSamples: stressMap.get(effectiveDate) ?? [],
     stepsMap,
     caloriesMap,
     allRecentWorkouts,
@@ -1220,6 +1328,8 @@ export function buildTrends(
   const sleepRows = db.getSleepSessionsByDateRange(sleepFetchStart, sleepFetchEnd, userId);
   const rhrMap = db.getRestingHrRange(fetchStart, endDate, userId);
   const hrByDate = db.getHeartRateByDateRange(hrFetchStart, endDate, userId);
+  const stressByDate =
+    db.getStressByDateRange?.(dates[0], endDate, userId) ?? new Map<string, StressSample[]>();
   const stepsMap = db.getStepsByDateRange(dates[0], endDate, userId);
   const caloriesMap = db.getCaloriesByDateRange(dates[0], endDate, userId);
   const allWorkouts = dedupeStoredWorkouts(
@@ -1292,6 +1402,7 @@ export function buildTrends(
     rhrMap,
     hrByDate,
     overnightSpo2ByDate,
+    stressByDate,
     stepsMap,
     caloriesMap,
     allWorkouts,
@@ -1324,6 +1435,7 @@ export async function buildTrendsAsync(
     sleepRows,
     rhrMap,
     hrByDate,
+    stressByDate,
     stepsMap,
     caloriesMap,
     rawAllWorkouts,
@@ -1333,6 +1445,9 @@ export async function buildTrendsAsync(
     db.getSleepSessionsByDateRange(sleepFetchStart, sleepFetchEnd, userId),
     db.getRestingHrRange(fetchStart, endDate, userId),
     db.getHeartRateByDateRange(hrFetchStart, endDate, userId),
+    db.getStressByDateRange
+      ? db.getStressByDateRange(dates[0], endDate, userId)
+      : Promise.resolve(new Map<string, StressSample[]>()),
     db.getStepsByDateRange(dates[0], endDate, userId),
     db.getCaloriesByDateRange(dates[0], endDate, userId),
     db.getWorkoutsByDateRange(fetchStart, endDate, userId),
@@ -1415,6 +1530,7 @@ export async function buildTrendsAsync(
     rhrMap,
     hrByDate,
     overnightSpo2ByDate,
+    stressByDate,
     stepsMap,
     caloriesMap,
     allWorkouts,

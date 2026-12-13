@@ -34,6 +34,7 @@ export type TargetAdviceCode =
   | 'green_boost'
   | 'yellow_steady'
   | 'red_recover'
+  | 'health_alert_rest'
   | 'capped_overreach'
   | 'in_zone_done'
   | 'above_target'
@@ -178,16 +179,17 @@ export function calculateTrainingLoad(entries: DailyLoadEntry[]): TrainingLoadSu
 }
 
 /**
- * Recommends a daily cardiovascular Strain target band based on overnight Recovery
- * and 7d/28d Training Load guardrails (nudging Zone 2 fat-burn runs when ready).
+ * Recommends a daily cardiovascular Strain target band based on overnight Recovery,
+ * 7d/28d Training Load guardrails, and Health Monitor anomaly alerts.
  */
 export function calculateTargetStrain(input: {
   recoveryScore: number | null;
   recoveryZone: RecoveryResult['zone'];
   currentStrainPct: number;
   trainingLoad: TrainingLoadSummary;
+  healthAlert?: boolean;
 }): TargetStrainGuidance {
-  const { recoveryScore, recoveryZone, currentStrainPct, trainingLoad } = input;
+  const { recoveryScore, recoveryZone, currentStrainPct, trainingLoad, healthAlert = false } = input;
 
   let minPct: number;
   let maxPct: number;
@@ -212,7 +214,11 @@ export function calculateTargetStrain(input: {
   }
 
   let loadAdjustment: 'none' | 'boost' | 'capped' = 'none';
-  if (trainingLoad.status === 'overreaching' && recoveryZone !== 'red') {
+  if (healthAlert && recoveryZone !== 'pending') {
+    minPct = 0;
+    maxPct = 25;
+    loadAdjustment = 'capped';
+  } else if (trainingLoad.status === 'overreaching' && recoveryZone !== 'red') {
     minPct = Math.max(0, minPct - 10);
     maxPct = Math.max(15, maxPct - 10);
     loadAdjustment = 'capped';
@@ -228,6 +234,8 @@ export function calculateTargetStrain(input: {
     adviceCode = 'awaiting_sleep';
   } else if (progressStatus === 'above') {
     adviceCode = 'above_target';
+  } else if (healthAlert) {
+    adviceCode = 'health_alert_rest';
   } else if (progressStatus === 'in_zone' && recoveryZone !== 'red') {
     adviceCode = 'in_zone_done';
   } else if (recoveryZone === 'red') {

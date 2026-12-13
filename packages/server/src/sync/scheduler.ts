@@ -196,6 +196,7 @@ export class SyncScheduler {
         steps: 0,
         calories: 0,
         workouts: 0,
+        stress: 0,
         hrvSessionsFound: 0,
       };
     }
@@ -289,6 +290,7 @@ export class SyncScheduler {
           steps: 0,
           calories: 0,
           workouts: 0,
+          stress: 0,
           hrvSessionsFound: 0,
         };
       }
@@ -302,6 +304,7 @@ export class SyncScheduler {
         steps: batch.steps.length,
         calories: batch.calories.length,
         workouts: batch.workouts.length,
+        stress: batch.stress?.length ?? 0,
         hrvSessionsFound,
       };
 
@@ -323,6 +326,7 @@ export class SyncScheduler {
           steps: result.steps,
           calories: result.calories,
           workouts: result.workouts,
+          stress: result.stress ?? 0,
         },
       };
       this.db.commitSyncBatch(
