@@ -266,7 +266,7 @@ export const copy = {
     cardioFitnessCalibrating:
       '尚無合格的戶外有氧紀錄。佩戴手環完成一次 15 分鐘以上平地戶外跑步（≥ 1.5 km）或戶外快走（≥ 1.6 km、時速 ≥ 5 km/h，需於「設定」填寫體重）後，即可推算 VO₂ max 與體能年齡。',
     tipCardioFitness:
-      '依近 60 天真實戶外有氧運動推算：有戶外跑步（≥15 分、≥1.5 km）採 ACSM 跑步公式；否則改採戶外快走（≥15 分、≥1.6 km、時速 ≥5 km/h，需先於設定填寫體重）Rockport 公式，並自動排除坡度起伏較大與忘記停錶等異常紀錄，再依同齡常模換算體能年齡。',
+      '依近 60 天真實戶外有氧運動推算：有戶外跑步（≥15 分、≥1.5 km）採 ACSM 跑步公式（慢於 7\'30"/km 慢跑區間套用平滑經濟性補償）；否則改採戶外快走（≥15 分、≥1.6 km、時速 ≥5 km/h，需先於設定填寫體重）Rockport 公式，並自動排除坡度起伏較大與忘記停錶等異常紀錄，再依同齡常模換算體能年齡。',
     workoutsTitle: '運動紀錄明細',
     todayWorkoutsTitle: '今日運動紀錄',
     workoutsEmpty: '這段期間尚未同步到運動紀錄。佩戴手環紀錄運動後，回到「今日」同步即可顯示。',
@@ -730,7 +730,7 @@ export const copy = {
     cardioFitnessCalibrating:
       '暂无合格的户外有氧记录。佩戴手环完成一次 15 分钟以上平地户外跑步（≥ 1.5 km）或户外快走（≥ 1.6 km、时速 ≥ 5 km/h，需在「设置」填写体重）后，即可推算 VO₂ max 与体能年龄。',
     tipCardioFitness:
-      '基于近 60 天真实户外有氧运动估算：有户外跑步（≥15 分钟、≥1.5 km）采用 ACSM 跑步公式；否则采用户外快走（≥15 分钟、≥1.6 km、时速 ≥5 km/h，需先填写体重）Rockport 公式，并自动排除坡度起伏较大与忘记停表等异常记录，再对照同龄常模换算体能年龄。',
+      '基于近 60 天真实户外有氧运动估算：有户外跑步（≥15 分钟、≥1.5 km）采用 ACSM 跑步公式（慢于 7\'30"/km 慢跑区间套用平滑经济性补偿）；否则采用户外快走（≥15 分钟、≥1.6 km、时速 ≥5 km/h，需先填写体重）Rockport 公式，并自动排除坡度起伏较大与忘记停表等异常记录，再对照同龄常模换算体能年龄。',
     workoutsTitle: '运动记录明细',
     todayWorkoutsTitle: '今日运动记录',
     workoutsEmpty: '这段时间内尚未同步到运动记录。佩戴手环记录运动后，回到「今日」同步即可显示。',
@@ -1201,7 +1201,7 @@ export const copy = {
     cardioFitnessCalibrating:
       'No qualifying outdoor cardio yet. Track a 15+ min flat outdoor run (≥ 1.5 km) or brisk outdoor walk (≥ 1.6 km, ≥ 5 km/h; requires weight in Settings) with your band to unlock VO₂ max and Fitness Age.',
     tipCardioFitness:
-      'Calibrated from real outdoor cardio in the past 60 days: uses ACSM for flat outdoor runs (≥15 min, ≥1.5 km) or Rockport for brisk outdoor walks (≥15 min, ≥1.6 km, ≥5 km/h; requires weight in Settings), filters hilly terrain and forgotten-timer sessions, and maps VO₂ max to FRIEND norms for Fitness Age.',
+      'Calibrated from real outdoor cardio in the past 60 days: uses ACSM for flat outdoor runs (≥15 min, ≥1.5 km; with slow-jog economy adjustment below 8 km/h) or Rockport for brisk outdoor walks (≥15 min, ≥1.6 km, ≥5 km/h; requires weight in Settings), filters hilly terrain and forgotten-timer sessions, and maps VO₂ max to FRIEND norms for Fitness Age.',
     workoutsTitle: 'Workout Log',
     todayWorkoutsTitle: 'Workouts',
     workoutsEmpty: 'No recorded workouts in this window yet. Track a session on your Mi Band and sync from Today.',

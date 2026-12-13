@@ -140,6 +140,28 @@ function hasSufficientActiveZoneCoverage(w: WorkoutRecord, minRatio: number): bo
 }
 
 /**
+ * ACSM running equation (`VO2 = 0.200 * v + 3.5`) is formally validated for speeds >= 134 m/min
+ * (~8.0 km/h, 7'30"/km). Below 134 m/min (slow jogging 5.4–8.0 km/h), recreational runners exhibit
+ * higher net oxygen cost per meter due to greater vertical oscillation and braking (Hall et al.
+ * 2004; Loftin et al. 2010).
+ *
+ * Applies a continuous, strictly monotonic linear economy ramp from +0% at 134 m/min (`0.200`)
+ * up to +10% at 90 m/min (`0.220`), leaving standard/fast running (>= 134 m/min) untouched.
+ */
+const SLOW_JOG_THRESHOLD_M_PER_MIN = 134;
+const MIN_RUN_SPEED_M_PER_MIN = 90;
+const MAX_SLOW_JOG_EXTRA_COEF = 0.02;
+
+export function runningOxygenCostCoef(speedMPerMin: number): number {
+  if (speedMPerMin >= SLOW_JOG_THRESHOLD_M_PER_MIN) return 0.2;
+  const clamped = Math.max(MIN_RUN_SPEED_M_PER_MIN, speedMPerMin);
+  const ratio =
+    (SLOW_JOG_THRESHOLD_M_PER_MIN - clamped) /
+    (SLOW_JOG_THRESHOLD_M_PER_MIN - MIN_RUN_SPEED_M_PER_MIN);
+  return 0.2 + MAX_SLOW_JOG_EXTRA_COEF * ratio;
+}
+
+/**
  * Detailed single-session VO2 max evaluation returning both the calibrated estimate and
  * whether an otherwise-qualifying run/walk was excluded specifically by elevation/hills.
  */
@@ -197,7 +219,7 @@ export function evaluateWorkoutVo2Detailed(
       return { estimate: null, excludedByElevation: true };
     }
 
-    const vo2AtPace = 0.2 * speedMPerMin + 3.5;
+    const vo2AtPace = runningOxygenCostCoef(speedMPerMin) * speedMPerMin + 3.5;
     const vo2Run = clamp(3.5 + (vo2AtPace - 3.5) / pctHrr, 20, 78);
     if (!Number.isFinite(vo2Run)) return none;
     return {
@@ -252,7 +274,9 @@ export function evaluateWorkoutVo2Detailed(
 /**
  * Estimates single-session VO2 max (mL/kg/min) for a qualifying flat outdoor workout:
  *   - Flat outdoor running (>= 15 min, >= 1.5 km, 90–350 m/min ≈ 5.4–21 km/h, 55–98% HRR,
- *     cadence >= 115 spm when reported, flat terrain): ACSM running equation `3.5 + (0.2 * speed) / %HRR`.
+ *     cadence >= 115 spm when reported, flat terrain): ACSM running equation `3.5 + (c * speed) / %HRR`,
+ *     where `c = 0.200` for `speed >= 134 m/min` (~8.0 km/h) and smoothly ramps up to `0.220`
+ *     at `90 m/min` (~5.4 km/h) for slow-jogging running economy.
  *   - Flat outdoor brisk walking (>= 15 min, >= 1.6 km / 1 mile, 83–125 m/min ≈ 5.0–7.5 km/h,
  *     30–85% HRR, flat terrain): Kline et al. (1987) Rockport 1-Mile Walk Test equation.
  *

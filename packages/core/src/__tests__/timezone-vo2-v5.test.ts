@@ -18,6 +18,7 @@ import {
   formatUtcOffset,
   isHillyForVo2,
   normalizeTzOffsetMin,
+  runningOxygenCostCoef,
   parseHeartRateSamples,
   parseRestingHeartRateSamples,
   parseSleepSessions,
@@ -255,6 +256,50 @@ describe('Elevation-Filtered VO2 max (Zero Misjudgment & Zero Regression)', () =
     expect(onlyHilly.vo2Max).toBeNull();
     expect(onlyHilly.method).toBe('insufficient');
     expect(onlyHilly.excludedHillyWorkoutsCount).toBe(2);
+  });
+
+  it('applies continuous slow-jogging economy ramp below 134 m/min while keeping >= 134 m/min pure ACSM', () => {
+    // At and above ACSM lower validity bound (134 m/min ≈ 8.0 km/h, 7'30"/km): exact 0.200
+    expect(runningOxygenCostCoef(134)).toBeCloseTo(0.2, 6);
+    expect(runningOxygenCostCoef(166.7)).toBeCloseTo(0.2, 6);
+    expect(runningOxygenCostCoef(220)).toBeCloseTo(0.2, 6);
+
+    // At 90 m/min (~5.4 km/h): +10% economy cost -> 0.220
+    expect(runningOxygenCostCoef(90)).toBeCloseTo(0.22, 6);
+    // Midpoint (112 m/min ≈ 6.7 km/h): 0.210
+    expect(runningOxygenCostCoef(112)).toBeCloseTo(0.21, 6);
+
+    // Net oxygen cost c(v)*v and estimated VO2 max remain strictly monotonically increasing
+    let prevNet = 0;
+    let prevVo2 = 0;
+    const ctx = { actualAge: 35, sex: 'male' as const, maxHrUsed: 184, restingHrUsed: 51.2, weightKg: 70 };
+    for (const v of [90, 100, 110, 116, 125, 134, 145, 165, 200]) {
+      const net = runningOxygenCostCoef(v) * v;
+      expect(net).toBeGreaterThan(prevNet);
+      prevNet = net;
+
+      const est = evaluateWorkoutVo2Detailed(
+        makeRunWorkout({ durationSec: 1800, distanceM: Math.round(v * 30), avgHr: 155 }),
+        ctx,
+      ).estimate!;
+      expect(est.vo2Max).toBeGreaterThan(prevVo2);
+      prevVo2 = est.vo2Max;
+    }
+
+    // Real-world slow jog: 3.01 km in 26.0 min (116 m/min, 8'37"/km) @ 157 bpm -> 33.8 (vs 32.6 raw ACSM)
+    const slowJog = evaluateWorkoutVo2Detailed(
+      makeRunWorkout({ durationSec: 1558, distanceM: 3013, avgHr: 157, maxHr: 169, avgCadence: 153 }),
+      ctx,
+    ).estimate!;
+    expect(slowJog.vo2Max).toBeCloseTo(33.8, 1);
+
+    // Standard run >= 134 m/min (5.0 km in 30 min = 166.7 m/min, 6'00"/km) @ 155 bpm -> exact ACSM 46.1
+    const stdRun = evaluateWorkoutVo2Detailed(
+      makeRunWorkout({ durationSec: 1800, distanceM: 5000, avgHr: 155 }),
+      ctx,
+    ).estimate!;
+    const expectedPureAcsm = Math.round((3.5 + (0.2 * (5000 / 30)) / ((155 - 51.2) / (184 - 51.2))) * 10) / 10;
+    expect(stdRun.vo2Max).toBe(expectedPureAcsm);
   });
 });
 
