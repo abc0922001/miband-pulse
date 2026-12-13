@@ -28,6 +28,7 @@ What this does automatically (zero external npm packages required — uses Node 
    - `desktop-today.webp` — `1280×804 @ 1.5x` (`1920×1206`, dark theme, `?tab=today`)
    - `today.webp` — `414×860 @ 2x` (`828×1720`, dark theme, `?tab=today`)
    - `trends.webp` — `414×860 @ 2x` (`828×1720`, light theme, `?tab=trends`)
+   - `activity.webp` — `414×860 @ 2x` (`828×1720`, dark theme, `?tab=activity`)
    - `settings.webp` — `414×860 @ 2x` (`828×1720`, dark theme, `?tab=settings`)
 4. Encodes optimized WebP files into `site/screenshots/<lang>/<shot>.webp`.
 5. Syncs the fresh English PNGs to `docs/screenshots/<shot>.png` (including `desktop-trends.png`) so AltStore (`altstore-source.json`) and `<img onerror>` fallbacks stay current.
@@ -52,7 +53,7 @@ After running the script, **always inspect at least one desktop screenshot and o
 1. **Localized copy**: headers, metric labels, recovery status pills, and navigation tabs match the target language (no missing translations or wrong locale).
 2. **Fonts & wrapping**: CJK text (`zh-TW` / `zh-CN`) renders crisply without clipped badges, overflow, or awkward line breaks.
 3. **Complete render**: SVG recovery/strain/sleep rings, Recharts bar/line trend charts, and Settings cards have finished animating (zero loading skeletons or blank cards).
-4. **Theme contrast**: `desktop-today`, `today`, and `settings` are in dark theme; `trends` is in light theme.
+4. **Theme contrast**: `desktop-today`, `today`, `activity`, and `settings` are in dark theme; `trends` is in light theme.
 
 ## 3. Adding a New Language in the Future
 

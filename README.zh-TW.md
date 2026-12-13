@@ -4,7 +4,7 @@
 
 # MiBand Pulse
 
-**補足小米手環原廠 App 的進階分析缺口——零伺服器、裝了就能用的 Android / iOS 獨立手機 App（亦支援選配 Docker 自架），公開透明計算恢復度、運動負荷、睡眠與體能年齡，免訂閱、資料完全自主。**
+**補足小米手環原廠 App 的進階分析缺口——零伺服器、裝了就能用的 Android / iOS 獨立手機 App（亦支援選配 Docker 自架），公開透明計算恢復度、異常雷達、全天壓力、運動負荷、睡眠深度與體能年齡，免訂閱、資料完全自主。**
 
 [English](README.md) · [繁體中文](README.zh-TW.md)
 
@@ -24,42 +24,43 @@
 <p align="center">
   <img src="docs/screenshots/zh-TW/readme-hero.png" alt="MiBand Pulse 桌面與手機今日總覽（深色主題）" width="100%" />
   <br />
-  <sub><b>今日總覽（深色主題）</b> · Recovery／Strain／Sleep 圓環、夜間 HRV、靜息心率、血氧 SpO₂、每日活動目標與睡眠分期</sub>
+  <sub><b>今日總覽（深色主題）</b> · 恢復度／負荷／睡眠圓環、夜間 HRV、靜息心率、血氧 SpO₂、身體異常雷達、睡眠深度與心率＋步數曲線</sub>
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/zh-TW/readme-mobile.png" alt="MiBand Pulse 手機 App 畫面預覽（今日、趨勢、設定）" width="100%" />
+  <img src="docs/screenshots/zh-TW/readme-mobile.png" alt="MiBand Pulse 手機 App 四大分頁畫面預覽（今日、趨勢、活動、設定）" width="100%" />
   <br />
-  <sub><b>獨立手機 App（Android / iOS）</b> · 今日總覽（深色）、30 天趨勢與體能年齡（淺色）、小米雲端同步與設定（深色）</sub>
+  <sub><b>獨立手機 App（4 大分頁 · Android / iOS）</b> · 今日總覽（深色）、趨勢與 7/30 天對比（淺色）、活動與體能年齡（深色）、小米雲端與設定（深色）</sub>
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/zh-TW/readme-trends.png" alt="MiBand Pulse 桌面版 30 天個人基準線趨勢（淺色主題）" width="100%" />
+  <img src="docs/screenshots/zh-TW/readme-trends.png" alt="MiBand Pulse 桌面版 30 天個人基準線趨勢與多期對比（淺色主題）" width="100%" />
   <br />
-  <sub><b>長期個人基準線趨勢（淺色主題）</b> · 每週負荷平衡（ACWR）、最大攝氧量與體能年齡，以及 30 天恢復度／負荷對照</sub>
+  <sub><b>長期個人基準線趨勢（淺色主題）</b> · 今日 vs. 7 天 vs. 30 天多期對照表、30 天恢復度／負荷、夜間 HRV、靜息心率與壓力×HRV 關聯</sub>
 </p>
 
 ---
 
 ## 為什麼要做 MiBand Pulse？
 
-新款小米穿戴裝置（例如 **小米手環 11**、**小米手環 10 Pro** 與小米手錶）硬體本身已經能完整量測連續心率、靜息心率、睡眠分期、血氧 SpO₂、運動軌跡與夜間 **HRV**，但原廠軟體生態仍有兩大缺口：
+新款小米穿戴裝置（例如 **小米手環 11**、**小米手環 10 Pro** 與小米手錶）硬體本身已經能完整量測連續心率、靜息心率、日間壓力、睡眠分期、血氧 SpO₂、運動軌跡與夜間 **HRV**，但原廠軟體生態仍有兩大缺口：
 
-1. **原廠 App 缺少長週期生理趨勢與訓練負荷評估**：官方 Mi Fitness 偏重單日步數與睡眠摘要，缺少以個人 30–60 天基準線計算的 HRV 恢復度、Banister TRIMP 負荷、ACWR 訓練平衡與運動校正 VO₂ max／體能年齡。
+1. **原廠 App 缺少長週期生理趨勢與訓練負荷評估**：官方 Mi Fitness 偏重單日步數與睡眠摘要，缺少個人 30–60 天基準線 HRV 恢復度、身體異常雷達、壓力×隔夜 HRV 關聯、Banister TRIMP 負荷、今日 vs. 7/30 天多期對照、ACWR 訓練平衡與海拔校正 VO₂ max／體能年齡。
 2. **無法完整接入 iOS Apple Health**：官方 Mi Fitness 並未將夜間 HRV 與完整恢復指標同步至 Apple Health，導致 iPhone 使用者難以直接把這些手環數據交給第三方健康分析 App 使用。
 
 ### 支援的核心健康指標
 
-所有演算法皆在 [`packages/core/src/analytics/`](packages/core/src/analytics) 以無黑箱純函式實作，手機端與自架端運算結果完全一致：
+所有演算法皆在 [`packages/core/src/analytics/`](packages/core/src/analytics) 以無黑箱純函式實作，手機端與自架端運算結果完全一致，並清楚整理於 **4 大分頁**（`今日`、`趨勢`、`活動`、`設定`）：
 
 | 指標 | 計算內容說明 |
 |---|---|
-| **Recovery 恢復度（`0–100%`）** | 夜間 `ln(HRV)`（45%）、靜息心率（30%）、睡眠表現（25%）與低血氧懲罰，對照個人滾動 60 天基準線 |
-| **Strain 心血管負荷（`0–100%` / `0–21`）** | 分性別 Banister 指數 TRIMP、輕量活動二次漸進曲線、15 分鐘離腕保護與 Zone 1–5 心率區間 |
-| **睡眠分數與動態需求（`0–100%`）** | 參考 Borbély Process S（基礎目標＋睡眠債＋前日負荷），評估時長、深眠/REM 與連續性 |
-| **VO₂ max 與體能年齡** | 嚴格依近 60 天戶外跑步（ACSM）或戶外快走（Rockport）推估，內建忘記停錶防呆、單次運動 VO₂ max 與 FRIEND 常模 |
-| **訓練負荷平衡（ACWR）** | 7 天急性負荷 ÷ 28 天慢性負荷，判讀進步／維持／負荷過高、每日建議負荷區間與每週有氧分鐘 |
-| **每日熱量消耗與步數** | 全天心率 Flex-HR + Keytel 活動消耗、Mifflin–St Jeor 基礎代謝，與手環優先逐小時步數聚合 |
+| **Recovery 恢復度與身體異常雷達** | 夜間 `ln(HRV)`（45%）、靜息心率（30%）、睡眠表現（25%）與低血氧懲罰對照個人 60 天基準線，多指標偏離時主動預警 |
+| **Strain 心血管負荷與心率步數** | 分性別 Banister 指數 TRIMP、輕量活動二次漸進曲線、15 分鐘離腕保護、Zone 1–5 心率區間與每小時步數疊加曲線 |
+| **睡眠分數、深度指標與跨時區保護** | 參考 Borbély Process S 動態需求，加上入睡耗時、夜間醒來、作息規律（週末時差）、呼吸速率品質與跨時區飛行防呆保護 |
+| **全天壓力與 HRV 關聯分析** | 視覺化全天壓力曲線、恢復平衡分數與高壓時段占比，並自動對照高壓日與隔夜 HRV 變化 |
+| **今日 vs. 7 天 vs. 30 天多期對比** | 排除當日（無自我稀釋）的 `[D-7..D-1]` 與 `[D-30..D-1]` 9 項生理／活動指標分組對照表 |
+| **海拔校正 VO₂ max 與體能年齡** | 嚴格依近 60 天平地戶外跑（ACSM）或快走（Rockport）推估，自動排除起伏地形與忘記停錶，並對照 FRIEND 同齡分級常模 |
+| **訓練負荷（ACWR）、運動紀錄與熱量** | 7/28 天負荷平衡與每週 Z2+ 有氧目標、可依運動類型篩選並展開心率區間／配速／海拔／血氧的運動清單，以及全天 Flex-HR 熱量估算 |
 
 > 📖 **完整數學公式、門檻參數與系統架構**：請見 **[GitHub Wiki — 健康指標與演算法詳解](https://github.com/chiehmin/miband-pulse/wiki/Metrics-and-Algorithms-zh-TW)** 與 **[系統架構與自架部署指南](https://github.com/chiehmin/miband-pulse/wiki/Architecture-and-Self-Hosting-zh-TW)**。
 

@@ -5,8 +5,8 @@
 // local Chrome/Chromium and encodes crisp WebP images via `cwebp` (or `ffmpeg` fallback).
 //
 // Outputs:
-//   - site/screenshots/<lang>/{desktop-today,today,trends,settings}.webp   (Landing page)
-//   - docs/screenshots/{desktop-today,desktop-trends,today,trends,settings}.png (AltStore / fallback)
+//   - site/screenshots/<lang>/{desktop-today,today,trends,activity,settings}.webp (Landing page)
+//   - docs/screenshots/{desktop-today,desktop-trends,today,trends,activity,settings}.png (AltStore / fallback)
 //   - docs/screenshots/readme-{hero,mobile,trends}.png                     (README.md — en)
 //   - docs/screenshots/zh-TW/readme-{hero,mobile,trends}.png               (README.zh-TW.md — zh-TW)
 //
@@ -71,6 +71,16 @@ const SHOTS = [
     waitSelector: '.recharts-wrapper, svg',
   },
   {
+    name: 'activity',
+    tab: 'activity',
+    theme: 'dark',
+    width: 414,
+    height: 860,
+    dpr: 2, // → 828x1720
+    mobile: true,
+    waitSelector: '.recharts-wrapper, svg',
+  },
+  {
     name: 'settings',
     tab: 'settings',
     theme: 'dark',
@@ -98,8 +108,9 @@ const README_COPY = {
     heroBar: 'cmwang.dev/miband-pulse/demo/',
     trendsBar: 'cmwang.dev/miband-pulse/demo/ · Trends',
     mobileCaptions: [
-      { dot: '#34d399', title: 'Today', sub: 'Recovery, Strain & Sleep' },
-      { dot: '#22d3ee', title: 'Trends', sub: 'Weekly Load & VO₂ max' },
+      { dot: '#34d399', title: 'Today', sub: 'Recovery, Stress & Sleep' },
+      { dot: '#22d3ee', title: 'Trends', sub: '7D/30D Compare & HRV' },
+      { dot: '#fbbf24', title: 'Activity', sub: 'ACWR, VO₂ max & Workouts' },
       { dot: '#818cf8', title: 'Settings', sub: 'Mi Cloud & Profile' },
     ],
   },
@@ -107,18 +118,20 @@ const README_COPY = {
     heroBar: 'cmwang.dev/miband-pulse/demo/',
     trendsBar: 'cmwang.dev/miband-pulse/demo/ · 長期趨勢',
     mobileCaptions: [
-      { dot: '#34d399', title: '今日總覽', sub: '恢復度、負荷與睡眠' },
-      { dot: '#22d3ee', title: '長期趨勢', sub: '負荷平衡與 VO₂ max' },
-      { dot: '#818cf8', title: '同步與設定', sub: '小米雲端與個人參數' },
+      { dot: '#34d399', title: '今日總覽', sub: '恢復、壓力與睡眠' },
+      { dot: '#22d3ee', title: '長期趨勢', sub: '7/30 天對比與基線' },
+      { dot: '#fbbf24', title: '活動訓練', sub: '週負荷、VO₂ max 與運動' },
+      { dot: '#818cf8', title: '同步設定', sub: '小米雲端與個人參數' },
     ],
   },
   'zh-CN': {
     heroBar: 'cmwang.dev/miband-pulse/demo/',
     trendsBar: 'cmwang.dev/miband-pulse/demo/ · 长期趋势',
     mobileCaptions: [
-      { dot: '#34d399', title: '今日总览', sub: '恢复度、负荷与睡眠' },
-      { dot: '#22d3ee', title: '长期趋势', sub: '负荷平衡与 VO₂ max' },
-      { dot: '#818cf8', title: '同步与设置', sub: '小米云端与个人参数' },
+      { dot: '#34d399', title: '今日总览', sub: '恢复、压力与睡眠' },
+      { dot: '#22d3ee', title: '长期趋势', sub: '7/30 天对比与基线' },
+      { dot: '#fbbf24', title: '活动训练', sub: '周负荷、VO₂ max 与运动' },
+      { dot: '#818cf8', title: '同步设置', sub: '小米云端与个人参数' },
     ],
   },
 };
@@ -575,12 +588,13 @@ function buildHeroCompositeHtml(lang, desktopImg, phoneImg) {
 </html>`;
 }
 
-function buildMobileCompositeHtml(lang, todayImg, trendsImg, settingsImg) {
+function buildMobileCompositeHtml(lang, todayImg, trendsImg, activityImg, settingsImg) {
   const meta = README_COPY[lang] || README_COPY.en;
   const imgs = [
     { src: todayImg, bg: '#09090b', elevated: false, cap: meta.mobileCaptions[0] },
     { src: trendsImg, bg: '#f4f4f5', elevated: true, cap: meta.mobileCaptions[1] },
-    { src: settingsImg, bg: '#09090b', elevated: false, cap: meta.mobileCaptions[2] },
+    { src: activityImg, bg: '#09090b', elevated: true, cap: meta.mobileCaptions[2] },
+    { src: settingsImg, bg: '#09090b', elevated: false, cap: meta.mobileCaptions[3] },
   ];
   return `<!doctype html>
 <html>
@@ -588,66 +602,79 @@ function buildMobileCompositeHtml(lang, todayImg, trendsImg, settingsImg) {
 <meta charset="utf-8" />
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  html, body { width: 900px; height: 520px; overflow: hidden; background: transparent; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang TC', 'PingFang SC', sans-serif; }
+  html, body { width: 960px; height: 500px; overflow: hidden; background: transparent; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang TC', 'PingFang SC', sans-serif; }
   .canvas {
-    width: 900px;
-    height: 520px;
+    width: 960px;
+    height: 500px;
     border-radius: 18px;
     overflow: hidden;
     background:
-      radial-gradient(460px 280px at 18% 15%, rgba(16, 185, 129, 0.20), transparent 70%),
-      radial-gradient(420px 280px at 50% 85%, rgba(34, 211, 238, 0.14), transparent 72%),
-      radial-gradient(440px 280px at 84% 20%, rgba(129, 140, 248, 0.16), transparent 70%),
+      radial-gradient(420px 260px at 14% 15%, rgba(16, 185, 129, 0.20), transparent 70%),
+      radial-gradient(380px 260px at 42% 85%, rgba(34, 211, 238, 0.14), transparent 72%),
+      radial-gradient(380px 260px at 68% 18%, rgba(251, 191, 36, 0.12), transparent 72%),
+      radial-gradient(400px 260px at 90% 80%, rgba(129, 140, 248, 0.16), transparent 70%),
       #09090b;
     border: 1px solid rgba(255, 255, 255, 0.08);
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 32px;
-    padding: 20px 44px;
+    gap: 20px;
+    padding: 18px 28px;
   }
   .col {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 12px;
+    gap: 10px;
   }
-  .col.elevated { transform: translateY(-8px); }
+  .col.elevated { transform: translateY(-7px); }
   .phone {
-    width: 212px;
-    padding: 7px;
-    border-radius: 30px;
+    width: 192px;
+    padding: 6px;
+    border-radius: 28px;
     background: linear-gradient(155deg, #27272a, #18181b);
     border: 1px solid rgba(255, 255, 255, 0.15);
-    box-shadow: 0 26px 56px rgba(0, 0, 0, 0.78);
+    box-shadow: 0 24px 50px rgba(0, 0, 0, 0.78);
   }
   .screen {
     position: relative;
-    border-radius: 23px;
+    border-radius: 22px;
     overflow: hidden;
   }
   .island {
     position: absolute;
-    top: 6px;
+    top: 5px;
     left: 50%;
     transform: translateX(-50%);
-    width: 54px;
-    height: 11px;
+    width: 48px;
+    height: 10px;
     border-radius: 999px;
     background: #000;
     z-index: 2;
   }
-  .screen img { width: 100%; display: block; padding-top: 14px; }
+  .screen img { width: 100%; display: block; padding-top: 12px; }
   .cap {
     display: flex;
+    flex-direction: column;
     align-items: center;
-    gap: 6px;
-    font-size: 11px;
+    gap: 2px;
+    text-align: center;
+  }
+  .cap-title {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11.5px;
+    color: #fafafa;
+    font-weight: 650;
+    white-space: nowrap;
+  }
+  .cap-title i { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
+  .cap-sub {
+    font-size: 10px;
     color: #a1a1aa;
     white-space: nowrap;
   }
-  .cap i { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
-  .cap b { color: #fafafa; font-weight: 650; }
 </style>
 </head>
 <body>
@@ -661,7 +688,10 @@ function buildMobileCompositeHtml(lang, todayImg, trendsImg, settingsImg) {
           <img src="${item.src}" alt="" style="background:${item.bg}" />
         </div>
       </div>
-      <div class="cap"><i style="background:${item.cap.dot}"></i><b>${item.cap.title}</b> · ${item.cap.sub}</div>
+      <div class="cap">
+        <div class="cap-title"><i style="background:${item.cap.dot}"></i><span>${item.cap.title}</span></div>
+        <div class="cap-sub">${item.cap.sub}</div>
+      </div>
     </div>`,
       )
       .join('')}
@@ -946,10 +976,11 @@ async function main() {
             lang.code,
             `/__composer__/${lang.code}-today.png`,
             `/__composer__/${lang.code}-trends.png`,
+            `/__composer__/${lang.code}-activity.png`,
             `/__composer__/${lang.code}-settings.png`,
           ),
-          900,
-          520,
+          960,
+          500,
           mobileOut,
         );
         console.log(`  ✓ ${mobileOut.slice(REPO_ROOT.length + 1)} (${(statSync(mobileOut).size / 1024).toFixed(1)} KB)`);

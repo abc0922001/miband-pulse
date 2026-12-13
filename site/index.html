@@ -6,13 +6,13 @@
     <title>MiBand Pulse — 小米手環的恢復度、負荷與睡眠分析</title>
     <meta
       name="description"
-      content="MiBand Pulse：開源小米手環進階分析 App（Android APK / iOS IPA 零伺服器免自架，亦支援選配 Docker 自架）。用原始數據計算恢復度、運動負荷、睡眠分數、最大攝氧量與體能年齡。"
+      content="MiBand Pulse：開源小米手環進階分析 App（Android APK / iOS IPA 零伺服器免自架，亦支援選配 Docker 自架）。用原始數據計算恢復度、異常雷達、全天壓力、運動負荷、睡眠深度、最大攝氧量與體能年齡。"
     />
     <meta property="og:type" content="website" />
-    <meta property="og:title" content="MiBand Pulse — Recovery, Strain &amp; Sleep for Mi Band" />
+    <meta property="og:title" content="MiBand Pulse — Recovery, Strain, Stress &amp; Sleep for Mi Band" />
     <meta
       property="og:description"
-      content="Zero-server Android &amp; iOS Mobile App (plus optional Docker self-host) for Mi Band Recovery, Strain, Sleep, VO₂ max &amp; Fitness Age."
+      content="Zero-server Android &amp; iOS Mobile App (plus optional Docker self-host) for Mi Band Recovery, Daytime Stress, Health Monitor, Strain, Sleep Depth, VO₂ max &amp; Fitness Age."
     />
     <meta property="og:image" content="https://cmwang.dev/miband-pulse/og-image.png" />
     <meta property="og:image:type" content="image/png" />
@@ -21,10 +21,10 @@
     <meta property="og:image:alt" content="MiBand Pulse — Mobile App &amp; Sports-Science Analytics for Your Mi Band" />
     <meta property="og:url" content="https://cmwang.dev/miband-pulse/" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="MiBand Pulse — Recovery, Strain &amp; Sleep for Mi Band" />
+    <meta name="twitter:title" content="MiBand Pulse — Recovery, Strain, Stress &amp; Sleep for Mi Band" />
     <meta
       name="twitter:description"
-      content="Zero-server Android &amp; iOS Mobile App (plus optional Docker self-host) for Xiaomi Mi Band Recovery, Strain, Sleep &amp; VO₂ max."
+      content="Zero-server Android &amp; iOS Mobile App (plus optional Docker self-host) for Xiaomi Mi Band Recovery, Daytime Stress, Health Monitor, Strain, Sleep &amp; VO₂ max."
     />
     <meta name="twitter:image" content="https://cmwang.dev/miband-pulse/og-image.png" />
     <link rel="canonical" href="https://cmwang.dev/miband-pulse/" />
@@ -120,18 +120,21 @@
             'desktop-today': 'MiBand Pulse 桌面版今日儀表板',
             today: 'MiBand Pulse 手機版今日總覽',
             trends: 'MiBand Pulse 手機版長期趨勢',
+            activity: 'MiBand Pulse 手機版活動與訓練',
             settings: 'MiBand Pulse 手機版同步與設定',
           },
           'zh-CN': {
             'desktop-today': 'MiBand Pulse 桌面版今日仪表盘',
             today: 'MiBand Pulse 手机版今日总览',
             trends: 'MiBand Pulse 手机版长期趋势',
+            activity: 'MiBand Pulse 手机版活动与训练',
             settings: 'MiBand Pulse 手机版同步与设置',
           },
           en: {
             'desktop-today': 'MiBand Pulse desktop dashboard',
             today: 'MiBand Pulse mobile today overview',
             trends: 'MiBand Pulse mobile long-term trends',
+            activity: 'MiBand Pulse mobile activity and training',
             settings: 'MiBand Pulse mobile sync and settings',
           },
         };
@@ -1001,9 +1004,15 @@
       .gallery {
         margin-top: 44px;
         display: grid;
-        grid-template-columns: repeat(3, 1fr);
-        gap: 22px;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 18px;
         align-items: start;
+      }
+      @media (max-width: 960px) {
+        .gallery {
+          grid-template-columns: repeat(2, 1fr);
+          gap: 20px;
+        }
       }
       @media (max-width: 760px) {
         .gallery {
@@ -1649,14 +1658,14 @@
         </h1>
         <p class="lead">
           <span lang="zh-TW"
-            >MiBand Pulse 直接取用小米手環的原始心率、HRV、睡眠與運動數據，用公開的運動科學模型算出<strong>恢復度、運動負荷、睡眠分數、最大攝氧量與體能年齡</strong>——手機下載 App 即可開用，免架設任何伺服器。</span
+            >MiBand Pulse 直接取用小米手環的原始心率、HRV、壓力、睡眠與運動數據，用公開的運動科學模型算出<strong>恢復度、異常雷達、全天壓力、運動負荷、睡眠深度與體能年齡</strong>——手機下載 App 即可開用，免架設任何伺服器。</span
           >
           <span lang="zh-CN"
-            >MiBand Pulse 直接读取小米手环的原始心率、HRV、睡眠与运动数据，用公开的运动科学模型算出<strong>恢复度、运动负荷、睡眠分数、最大摄氧量与体能年龄</strong>——手机下载 App 即可使用，无需架设任何服务器。</span
+            >MiBand Pulse 直接读取小米手环的原始心率、HRV、压力、睡眠与运动数据，用公开的运动科学模型算出<strong>恢复度、异常雷达、全天压力、运动负荷、睡眠深度与体能年龄</strong>——手机下载 App 即可使用，无需架设任何服务器。</span
           >
           <span lang="en"
-            >MiBand Pulse turns your band's raw heart rate, HRV, sleep and workout data into
-            <strong>Recovery, Strain, Sleep Score, VO₂ max and Fitness Age</strong> using published
+            >MiBand Pulse turns your band's raw heart rate, HRV, stress, sleep and workout data into
+            <strong>Recovery, Health Monitor, Daytime Stress, Strain, Sleep Depth &amp; Fitness Age</strong> using published
             sports-science models — ready right on your phone with zero server setup.</span
           >
         </p>
@@ -1760,15 +1769,15 @@
             <ul class="list neg">
               <li><span lang="zh-TW">只有步數、睡眠時數這類基本摘要，沒有以個人基準線判讀的恢復度</span><span lang="zh-CN">只有步数、睡眠时长这类基础摘要，没有基于个人基线判读的恢复度</span><span lang="en">Only basic step &amp; sleep summaries — no baseline-driven readiness</span></li>
               <li><span lang="zh-TW">夜間 HRV 量得到，卻沒有被拿來指導訓練</span><span lang="zh-CN">夜间 HRV 测得到，却没有被拿来指导训练</span><span lang="en">Overnight HRV is measured but never turned into training guidance</span></li>
-              <li><span lang="zh-TW">沒有運動負荷、每週負荷平衡、最大攝氧量與體能年齡</span><span lang="zh-CN">没有运动负荷、每周负荷平衡、最大摄氧量与体能年龄</span><span lang="en">No strain, weekly load balance, VO₂ max or fitness age</span></li>
+              <li><span lang="zh-TW">沒有異常雷達、壓力與隔夜 HRV 關聯、每週負荷平衡與體能年齡</span><span lang="zh-CN">没有异常雷达、压力与隔夜 HRV 关联、每周负荷平衡与体能年龄</span><span lang="en">No anomaly radar, stress-to-HRV link, weekly load balance, VO₂ max or fitness age</span></li>
               <li><span lang="zh-TW">iPhone 上無法把完整數據接到 Apple Health，第三方 App 用不到</span><span lang="zh-CN">iPhone 上无法将完整数据同步到 Apple 健康，第三方 App 用不到</span><span lang="en">On iPhone, the full data can't reach Apple Health, so third-party apps can't use it</span></li>
             </ul>
           </div>
           <div class="card reveal">
             <h3><span lang="zh-TW">MiBand Pulse 補上的部分</span><span lang="zh-CN">MiBand Pulse 补上的部分</span><span lang="en">What MiBand Pulse adds</span></h3>
             <ul class="list">
-              <li><span lang="zh-TW">直接同步小米雲端的心率、HRV、睡眠、血氧、步數與運動紀錄</span><span lang="zh-CN">直接同步小米云端的心率、HRV、睡眠、血氧、步数与运动记录</span><span lang="en">Syncs HR, HRV, sleep, SpO₂, steps &amp; workouts straight from Mi Cloud</span></li>
-              <li><span lang="zh-TW">以你自己 30–60 天的基準線計算每日恢復度與負荷</span><span lang="zh-CN">以你自己 30–60 天的基线计算每日恢复度与负荷</span><span lang="en">Scores every day against your own 30–60 day baseline</span></li>
+              <li><span lang="zh-TW">直接同步小米雲端的心率、HRV、壓力、睡眠、血氧、步數與運動紀錄</span><span lang="zh-CN">直接同步小米云端的心率、HRV、压力、睡眠、血氧、步数与运动记录</span><span lang="en">Syncs HR, HRV, stress, sleep, SpO₂, steps &amp; workouts straight from Mi Cloud</span></li>
+              <li><span lang="zh-TW">以你自己 30–60 天的基準線計算每日恢復度、異常雷達與 7/30 天對比</span><span lang="zh-CN">以你自己 30–60 天的基线计算每日恢复度、异常雷达与 7/30 天对比</span><span lang="en">Scores readiness, anomaly alerts &amp; 7D/30D comparisons against your 30–60 day baseline</span></li>
               <li><span lang="zh-TW">每一個數字都來自公開、有單元測試的公式</span><span lang="zh-CN">每一个数字都来自公开、有单元测试的公式</span><span lang="en">Every number comes from open, unit-tested formulas</span></li>
               <li><span lang="zh-TW">手機裝 App 即用、資料全程留在本機 SQLite（另有選配的 Docker 自架模式）</span><span lang="zh-CN">手机装 App 即用、数据全程留在本地 SQLite（另有选配的 Docker 自建模式）</span><span lang="en">Runs standalone on your phone with local SQLite (plus optional Docker self-host)</span></li>
             </ul>
@@ -1791,38 +1800,38 @@
         <div class="grid">
           <div class="feat reveal" style="--c: var(--emerald)">
             <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2" /></svg></div>
-            <h3><span lang="zh-TW">恢復度</span><span lang="zh-CN">恢复度</span><span lang="en">Recovery</span></h3>
-            <p><span lang="zh-TW">結合夜間 HRV、靜息心率、睡眠與血氧，對照個人基準線，告訴你今天適合衝刺還是休息。</span><span lang="zh-CN">结合夜间 HRV、静息心率、睡眠与血氧，对照个人基线，告诉你今天适合冲刺还是休息。</span><span lang="en">Overnight HRV, resting HR, sleep and SpO₂ versus your baseline — push hard or take it easy.</span></p>
+            <h3><span lang="zh-TW">恢復度 &amp; 異常雷達</span><span lang="zh-CN">恢复度 &amp; 异常雷达</span><span lang="en">Recovery &amp; Health Monitor</span></h3>
+            <p><span lang="zh-TW">結合夜間 HRV、靜息心率、睡眠與血氧對照 60 天基準線，多指標同時偏離時由異常雷達提早預警。</span><span lang="zh-CN">结合夜间 HRV、静息心率、睡眠与血氧对照 60 天基线，多指标同时偏离时由异常雷达提前预警。</span><span lang="en">Scores overnight HRV, RHR, sleep &amp; SpO₂ vs. your 60-day baseline, with early multi-vital anomaly alerts.</span></p>
           </div>
           <div class="feat reveal" style="--c: var(--cyan)">
             <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.05 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.29 1-3a2.5 2.5 0 0 0 2.5 2.5z" /></svg></div>
-            <h3><span lang="zh-TW">運動負荷與目標</span><span lang="zh-CN">运动负荷与目标</span><span lang="en">Strain &amp; daily target</span></h3>
-            <p><span lang="zh-TW">以 TRIMP 累積全天心血管負荷，並依恢復度給出今日建議的活動量區間。</span><span lang="zh-CN">以 TRIMP 累积全天心血管负荷，并依据恢复度给出今日建议的活动量区间。</span><span lang="en">All-day cardiovascular load via TRIMP, plus a recovery-guided target for today.</span></p>
+            <h3><span lang="zh-TW">運動負荷與心率步數</span><span lang="zh-CN">运动负荷与心率步数</span><span lang="en">Strain &amp; HR + Steps</span></h3>
+            <p><span lang="zh-TW">以 TRIMP 累積全天心血管負荷與今日建議區間，心率曲線同步疊加逐小時步數掌握活動節奏。</span><span lang="zh-CN">以 TRIMP 累积全天心血管负荷与今日建议区间，心率曲线同步叠加逐小时步数掌握活动节奏。</span><span lang="en">Tracks all-day TRIMP load with a recovery-guided target, plus an HR curve overlaid with hourly steps.</span></p>
           </div>
           <div class="feat reveal" style="--c: var(--indigo)">
             <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" /></svg></div>
-            <h3><span lang="zh-TW">睡眠分數與睡眠需求</span><span lang="zh-CN">睡眠分数与睡眠需求</span><span lang="en">Sleep score &amp; need</span></h3>
-            <p><span lang="zh-TW">依目標睡眠、前一晚睡眠債與昨日負荷動態調整需求，評估時長、深睡/REM 與效率。</span><span lang="zh-CN">按目标睡眠、前一晚睡眠债与昨日负荷动态调整需求，评估时长、深睡/REM 与效率。</span><span lang="en">Dynamic sleep need from your goal, sleep debt and yesterday's strain; scores duration, deep/REM and efficiency.</span></p>
+            <h3><span lang="zh-TW">睡眠深度與跨時區保護</span><span lang="zh-CN">睡眠深度与跨时区保护</span><span lang="en">Sleep Depth &amp; Jet-Lag Guard</span></h3>
+            <p><span lang="zh-TW">評估動態睡眠需求、入睡耗時、醒來次數、作息規律與呼吸速率，跨時區飛行自動切換保護不失真。</span><span lang="zh-CN">评估动态睡眠需求、入睡耗时、醒来次数、作息规律与呼吸速率，跨时区飞行自动切换保护不失真。</span><span lang="en">Dynamic sleep need, latency, awakenings, regularity &amp; breathing rate, with automatic jet-lag protection.</span></p>
+          </div>
+          <div class="feat reveal" style="--c: var(--cyan)">
+            <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z" /><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z" /><path d="M12 5v13" /></svg></div>
+            <h3><span lang="zh-TW">全天壓力與 HRV 關聯</span><span lang="zh-CN">全天压力与 HRV 关联</span><span lang="en">Daytime Stress &amp; HRV Link</span></h3>
+            <p><span lang="zh-TW">視覺化全天壓力曲線、恢復平衡與高低壓時段占比，並自動分析高壓日對隔夜 HRV 的影響。</span><span lang="zh-CN">可视化全天压力曲线、恢复平衡与高低压时段占比，并自动分析高压日对隔夜 HRV 的影响。</span><span lang="en">Charts your daytime stress curve and recovery balance, revealing how high-stress days impact next-night HRV.</span></p>
           </div>
           <div class="feat reveal" style="--c: var(--rose)">
             <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z" /><path d="M3.22 12H9.5l.5-1 2 4.5 2-7 1.5 3.5h5.27" /></svg></div>
-            <h3><span lang="zh-TW">最大攝氧量與體能年齡</span><span lang="zh-CN">最大摄氧量与体能年龄</span><span lang="en">VO₂ max &amp; fitness age</span></h3>
-            <p><span lang="zh-TW">依近 60 天戶外跑步或快走配速＋心率儲備校正 VO₂ max（不靠靜息心率硬猜），對照 FRIEND 常模算出體能年齡。</span><span lang="zh-CN">根据近 60 天户外跑步或快走配速＋心率储备校准 VO₂ max（不靠静息心率硬猜），对照 FRIEND 常模算出体能年龄。</span><span lang="en">Calibrates VO₂ max strictly from outdoor runs or brisk walks (no RHR guessing), mapped to FRIEND age-sex norms.</span></p>
+            <h3><span lang="zh-TW">海拔校正 VO₂ max 與體能年齡</span><span lang="zh-CN">海拔校准 VO₂ max 与体能年龄</span><span lang="en">VO₂ max &amp; Fitness Age</span></h3>
+            <p><span lang="zh-TW">依近 60 天戶外跑步或快走配速＋心率儲備校正，自動排除起伏地形，對照 FRIEND 常模算出體能年齡。</span><span lang="zh-CN">按近 60 天户外跑步或快走配速＋心率储备校准，自动排除起伏地形，对照 FRIEND 常模算出体能年龄。</span><span lang="en">Calibrates VO₂ max from flat outdoor runs or walks (auto-excluding hills) and maps to FRIEND norms.</span></p>
           </div>
           <div class="feat reveal" style="--c: var(--amber)">
             <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18" /><path d="m19 9-5 5-4-4-3 3" /></svg></div>
-            <h3><span lang="zh-TW">每週負荷平衡</span><span lang="zh-CN">每周负荷平衡</span><span lang="en">Weekly load balance</span></h3>
-            <p><span lang="zh-TW">比較近 7 天與近 28 天的運動量，告訴你是在進步、維持，還是練過頭。</span><span lang="zh-CN">对比近 7 天与近 28 天的运动量，告诉你是在进步、维持，还是练过头了。</span><span lang="en">Compares 7-day vs 28-day load to show if you're building, maintaining or overreaching.</span></p>
+            <h3><span lang="zh-TW">每週負荷平衡 &amp; 多期對比</span><span lang="zh-CN">每周负荷平衡 &amp; 多期对比</span><span lang="en">Weekly Load &amp; 7D/30D Compare</span></h3>
+            <p><span lang="zh-TW">以 ACWR 7/28 天比值判讀訓練節奏，並提供「今日 vs. 7 天 vs. 30 天」全指標對照表一眼掌握趨勢。</span><span lang="zh-CN">以 ACWR 7/28 天比值判读训练节奏，并提供「今日 vs. 7 天 vs. 30 天」全指标对照表一眼掌握趋势。</span><span lang="en">Monitors 7- vs. 28-day ACWR load balance alongside a side-by-side Today vs. 7D vs. 30D baseline table.</span></p>
           </div>
           <div class="feat reveal" style="--c: var(--emerald)">
             <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8" /><path d="M12 9v4l2 2M5 3 2 6M22 6l-3-3M12 2v3" /></svg></div>
-            <h3><span lang="zh-TW">運動紀錄</span><span lang="zh-CN">运动记录</span><span lang="en">Workout log</span></h3>
-            <p><span lang="zh-TW">每次運動的時長、距離、配速、心率區間、熱量、血氧與達標單次 VO₂ max，一次列出。</span><span lang="zh-CN">每次运动的时长、距离、配速、心率区间、热量、血氧与达标单次 VO₂ max，一目了然。</span><span lang="en">Duration, distance, pace, HR zones, calories, SpO₂ and qualifying session VO₂ max in one place.</span></p>
-          </div>
-          <div class="feat reveal" style="--c: var(--amber)">
-            <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20M2 12h20" /><circle cx="12" cy="12" r="9" /></svg></div>
-            <h3><span lang="zh-TW">心率熱量估算</span><span lang="zh-CN">心率热量估算</span><span lang="en">HR-based calorie burn</span></h3>
-            <p><span lang="zh-TW">用全天心率搭配身高體重估算活動消耗與基礎代謝，沒運動的日子也算得出來。</span><span lang="zh-CN">用全天心率结合身高体重估算活动消耗与基础代谢，没运动的日子也能算出来。</span><span lang="en">All-day HR plus height &amp; weight estimate active burn and BMR — even on rest days.</span></p>
+            <h3><span lang="zh-TW">運動紀錄與心率熱量</span><span lang="zh-CN">运动记录与心率热量</span><span lang="en">Workouts &amp; HR Calorie Burn</span></h3>
+            <p><span lang="zh-TW">支援運動分類篩選並展開心率區間、配速、海拔與血氧細項，同時以全天心率估算活動熱量與 BMR。</span><span lang="zh-CN">支持运动分类筛选并展开心率区间、配速、海拔与血氧详情，同时以全天心率估算活动热量与 BMR。</span><span lang="en">Filter workouts by sport and expand HR zones, pace, elevation &amp; SpO₂, plus all-day Flex-HR calorie burn.</span></p>
           </div>
           <div class="feat reveal" style="--c: var(--cyan)">
             <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" /></svg></div>
@@ -1831,8 +1840,8 @@
           </div>
           <div class="feat reveal" style="--c: var(--indigo)">
             <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2" /><path d="M12 18h.01" /></svg></div>
-            <h3><span lang="zh-TW">獨立手機 App &amp; 原生手感</span><span lang="zh-CN">独立手机 App &amp; 原生手感</span><span lang="en">Standalone Mobile App &amp; PWA</span></h3>
-            <p><span lang="zh-TW">提供零伺服器 Android APK 與 iOS IPA（側載）（下拉更新、左右滑切日期、自動檢查更新），也支援 iPhone Safari PWA。</span><span lang="zh-CN">提供零服务器 Android APK 与 iOS IPA（侧载）（下拉刷新、左右滑切日期、自动检查更新），也支持 iPhone Safari PWA。</span><span lang="en">Zero-server Android APK &amp; sideloadable iOS IPA with pull-to-refresh, swipe-between-days &amp; auto-updates, plus installable PWA.</span></p>
+            <h3><span lang="zh-TW">4 分頁獨立手機 App &amp; PWA</span><span lang="zh-CN">4 分页独立手机 App &amp; PWA</span><span lang="en">4-Tab Mobile App &amp; PWA</span></h3>
+            <p><span lang="zh-TW">今日、趨勢、活動、設定四大分頁零伺服器即裝即用，支援下拉更新、左右滑切日期與自動檢查更新。</span><span lang="zh-CN">今日、趋势、活动、设置四大分页零服务器即装即用，支持下拉刷新、左右滑切日期与自动检查更新。</span><span lang="en">Four tabs (Today, Trends, Activity, Settings) in a zero-server APK &amp; iOS IPA with swipe &amp; auto-updates.</span></p>
           </div>
         </div>
       </div>
@@ -1868,6 +1877,18 @@
               </div>
             </div>
             <figcaption><span lang="zh-TW">長期趨勢</span><span lang="zh-CN">长期趋势</span><span lang="en">Trends</span></figcaption>
+          </figure>
+          <figure class="reveal">
+            <div class="frame">
+              <div>
+                <picture data-shot="activity">
+                  <source type="image/webp" />
+                  <img alt="Activity and training" width="828" height="1720" loading="lazy" decoding="async" />
+                </picture>
+                <noscript><img src="./screenshots/activity.png" alt="Activity and training" width="828" height="1720" /></noscript>
+              </div>
+            </div>
+            <figcaption><span lang="zh-TW">活動與訓練</span><span lang="zh-CN">活动与训练</span><span lang="en">Activity</span></figcaption>
           </figure>
           <figure class="reveal">
             <div class="frame">
@@ -1974,7 +1995,7 @@
           </div>
           <div class="card reveal">
             <h3><span class="tag" style="--c: var(--indigo)">Process S</span><span lang="zh-TW">睡眠</span><span lang="zh-CN">睡眠</span><span lang="en">Sleep</span></h3>
-            <p><span lang="zh-TW">睡眠需求 = 目標睡眠 + 部分睡眠債 + 昨日高負荷加成；分數由時長、深眠/REM 與連續性組成。</span><span lang="zh-CN">睡眠需求 = 目标睡眠 + 部分睡眠债 + 昨日高负荷加成；分数由时长、深睡/REM 与连续性组成。</span><span lang="en">Need = goal + partial sleep debt + strain bonus; score blends duration, Deep+REM &amp; continuity.</span></p>
+            <p><span lang="zh-TW">睡眠需求 = 目標睡眠 + 睡眠債 + 昨日負荷加成；同時追蹤入睡耗時、作息規律與跨時區保護。</span><span lang="zh-CN">睡眠需求 = 目标睡眠 + 睡眠债 + 昨日负荷加成；同时追踪入睡耗时、作息规律与跨时区保护。</span><span lang="en">Need = goal + sleep debt + strain bonus; also tracks latency, bedtime regularity &amp; cross-timezone guard.</span></p>
             <div class="formula">need = base + min(90, 0.4 · debt) + strain bonus</div>
             <div class="sci-card-foot">
               <div class="cite">Borbély — Two-Process Model</div>
@@ -1985,7 +2006,7 @@
           </div>
           <div class="card reveal">
             <h3><span class="tag" style="--c: var(--rose)">VO₂ max</span><span lang="zh-TW">心肺適能</span><span lang="zh-CN">心肺适能</span><span lang="en">Cardio fitness</span></h3>
-            <p><span lang="zh-TW">純運動校正（不靠靜息心率硬猜）：優先用戶外跑步配速＋%HRR，無跑步改採戶外快走，並自動排除忘記停錶。</span><span lang="zh-CN">纯运动校准（不靠静息心率硬猜）：优先用户外跑步配速＋%HRR，无跑步时改用户外快走，并自动排除忘记停表。</span><span lang="en">Exercise-only calibration (no RHR guessing): ACSM outdoor runs first or Rockport brisk walks, with forgotten-timer guards.</span></p>
+            <p><span lang="zh-TW">純運動校正（不靠靜息心率硬猜）：優先平地戶外跑＋%HRR，自動排除起伏地形與忘記停錶。</span><span lang="zh-CN">纯运动校准（不靠静息心率硬猜）：优先平地户外跑＋%HRR，自动排除起伏地形与忘记停表。</span><span lang="en">Exercise-only calibration (no RHR guessing): flat outdoor runs or walks with hill &amp; forgotten-timer filters.</span></p>
             <div class="formula">VO₂max = 3.5 + (0.2 · v<sub>m/min</sub>) / %HRR</div>
             <div class="sci-card-foot">
               <div class="cite">ACSM · Kline (1987) · FRIEND Registry</div>

@@ -49,7 +49,7 @@ describe('Landing page (site/index.html) multi-language i18n parity', () => {
 
   it('provides localized WebP screenshots for every language and wires dynamic screenshot switching', () => {
     const langs = ['zh-TW', 'zh-CN', 'en'];
-    const shots = ['desktop-today', 'today', 'trends', 'settings'];
+    const shots = ['desktop-today', 'today', 'trends', 'activity', 'settings'];
 
     for (const lang of langs) {
       for (const shot of shots) {
@@ -81,6 +81,7 @@ describe('Landing page (site/index.html) multi-language i18n parity', () => {
     expect(siteHtml.match(/<picture data-shot="desktop-today">/g) ?? []).toHaveLength(1);
     expect(siteHtml.match(/<picture data-shot="today">/g) ?? []).toHaveLength(2);
     expect(siteHtml.match(/<picture data-shot="trends">/g) ?? []).toHaveLength(1);
+    expect(siteHtml.match(/<picture data-shot="activity">/g) ?? []).toHaveLength(1);
     expect(siteHtml.match(/<picture data-shot="settings">/g) ?? []).toHaveLength(1);
   });
 });

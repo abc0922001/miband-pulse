@@ -24,42 +24,43 @@
 <p align="center">
   <img src="docs/screenshots/readme-hero.png" alt="MiBand Pulse — Desktop &amp; Mobile Today Dashboard (Dark Theme)" width="100%" />
   <br />
-  <sub><b>Today Dashboard (Dark)</b> · Recovery, Strain &amp; Sleep rings, Overnight HRV, Resting HR, SpO₂, Daily Movement Goal &amp; Sleep Stages</sub>
+  <sub><b>Today Dashboard (Dark)</b> · Recovery, Strain &amp; Sleep rings, Overnight HRV, Resting HR, SpO₂, Health Monitor Radar, Sleep Depth &amp; HR + Steps Curve</sub>
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/readme-mobile.png" alt="MiBand Pulse — Mobile App (Today, Trends &amp; Settings)" width="100%" />
+  <img src="docs/screenshots/readme-mobile.png" alt="MiBand Pulse — Mobile App 4-Tab Overview (Today, Trends, Activity &amp; Settings)" width="100%" />
   <br />
-  <sub><b>Standalone Mobile App (Android / iOS)</b> · Today (Dark), 30-Day Trends &amp; VO₂ max (Light), and Mi Cloud Sync &amp; Settings (Dark)</sub>
+  <sub><b>Standalone Mobile App (4 Tabs · Android / iOS)</b> · Today (Dark), Trends &amp; 7D/30D Compare (Light), Activity &amp; VO₂ max (Dark), and Mi Cloud Settings (Dark)</sub>
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/readme-trends.png" alt="MiBand Pulse — Desktop 30-Day Baseline Trends (Light Theme)" width="100%" />
+  <img src="docs/screenshots/readme-trends.png" alt="MiBand Pulse — Desktop 30-Day Baseline Trends &amp; Comparison (Light Theme)" width="100%" />
   <br />
-  <sub><b>Long-Term Trends (Light)</b> · Weekly Activity Balance (ACWR), Cardio Fitness &amp; Fitness Age, and 30-Day Recovery vs. Strain</sub>
+  <sub><b>Long-Term Trends (Light)</b> · Today vs. 7D vs. 30D Baseline Table, 30-Day Recovery vs. Strain, Overnight HRV, Resting HR &amp; Stress × HRV Correlation</sub>
 </p>
 
 ---
 
 ## Why MiBand Pulse?
 
-Modern Xiaomi wearables (like **Mi Band 11** / **Mi Band 10 Pro** and Xiaomi watches) already capture rich raw signals — continuous heart rate, resting HR, sleep stages, SpO₂, workouts, and overnight **HRV** — yet the default companion app leaves two gaps:
+Modern Xiaomi wearables (like **Mi Band 11** / **Mi Band 10 Pro** and Xiaomi watches) already capture rich raw signals — continuous heart rate, resting HR, daytime stress, sleep stages, SpO₂, workouts, and overnight **HRV** — yet the default companion app leaves two gaps:
 
-1. **Missing readiness & training load insights:** Official Mi Fitness lacks baseline-driven HRV Recovery, Banister TRIMP Strain, ACWR weekly load balance, and calibrated VO₂ max / Fitness Age.
+1. **Missing readiness, stress & training load insights:** Official Mi Fitness lacks baseline-driven HRV Recovery, Health Monitor anomaly alerts, Stress × HRV correlation, Banister TRIMP Strain, ACWR weekly load balance, Today vs. 7D/30D baseline tables, and elevation-aware VO₂ max / Fitness Age.
 2. **Restricted Apple Health bridge on iOS:** Overnight HRV and complete readiness data are not exported to Apple Health, preventing iPhone users from feeding band metrics into third-party analytics apps.
 
 ### What MiBand Pulse Calculates
 
-Every metric is implemented transparently in [`packages/core/src/analytics/`](packages/core/src/analytics) and shared identically across Mobile and Server:
+Every metric is implemented transparently in [`packages/core/src/analytics/`](packages/core/src/analytics), shared identically across Mobile and Server, and organized across **4 clean tabs** (`Today`, `Trends`, `Activity`, `Settings`):
 
 | Metric | What It Measures |
 |---|---|
-| **Recovery (`0–100%`)** | Overnight `ln(HRV)` (45%), resting HR (30%), Sleep Score (25%) & low-SpO₂ penalty vs. your rolling 60-day baseline |
-| **Cardiovascular Strain (`0–100%` / `0–21`)** | Sex-specific Banister exponential TRIMP with quadratic light-movement ramp, 15-min off-wrist protection & 5 HR zones |
-| **Sleep Score & Need (`0–100%`)** | Borbély Process S dynamic sleep need (base target + debt + yesterday's strain) scoring duration, Deep+REM & continuity |
-| **VO₂ max & Fitness Age** | Pure exercise calibration from outdoor runs (ACSM) or brisk walks (Rockport), forgotten-timer safeguard, per-workout VO₂ max & FRIEND norms |
-| **Training Load (ACWR)** | 7-day acute vs. 28-day chronic load balance (`overreaching` / `productive` / `maintaining` / `undertraining`), target strain & weekly aerobic minutes |
-| **Calorie Burn & Steps** | All-day Flex-HR + Keytel active kcal, Mifflin–St Jeor BMR, and wearable-first hourly step aggregation |
+| **Recovery (`0–100%`) & Health Monitor** | Overnight `ln(HRV)` (45%), resting HR (30%), Sleep Score (25%) & low-SpO₂ penalty vs. your 60-day baseline, plus multi-vital anomaly radar alerts |
+| **Cardiovascular Strain (`0–100%` / `0–21`)** | Sex-specific Banister exponential TRIMP with quadratic light-movement ramp, 15-min off-wrist protection, 5 HR zones & ambient hourly steps overlay |
+| **Sleep Score, Depth & Jet-Lag Guard** | Borbély Process S dynamic sleep need + Deep/REM/efficiency, onset latency, awakenings, bedtime regularity (social jetlag), breathing rate & cross-timezone protection |
+| **Daytime Stress & HRV Link** | All-day stress curve, recovery balance score, high-stress duration, and personal Stress × Next-Day HRV correlation |
+| **Today vs. 7D vs. 30D Comparison** | Leakage-free `[D-7..D-1]` & `[D-30..D-1]` comparison table across 9 recovery & activity metrics with polarity-aware deltas |
+| **Elevation-Aware VO₂ max & Fitness Age** | Flat outdoor run (ACSM) & brisk walk (Rockport) calibration with automatic hill & forgotten-timer filtering, per-workout VO₂ max & FRIEND age norms |
+| **Training Load (ACWR) & Workouts** | 7-day acute vs. 28-day chronic balance, weekly Z2+ cardio goal, sport-filterable workout logs with expandable HR zones/pace/elevation/SpO₂ & Flex-HR calorie burn |
 
 > 📖 **Full Equations, Thresholds & System Architecture:** Read the **[GitHub Wiki — Metrics & Algorithms](https://github.com/chiehmin/miband-pulse/wiki/Metrics-and-Algorithms)** and **[Architecture & Self-Hosting](https://github.com/chiehmin/miband-pulse/wiki/Architecture-and-Self-Hosting)**.
 

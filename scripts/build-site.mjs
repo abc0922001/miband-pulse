@@ -27,7 +27,7 @@ for (const f of ['icon.svg', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.p
   cpSync(join(root, 'packages/web/public', f), join(out, f));
 }
 mkdirSync(join(out, 'screenshots'), { recursive: true });
-for (const shot of ['desktop-today.png', 'today.png', 'trends.png', 'settings.png']) {
+for (const shot of ['desktop-today.png', 'today.png', 'trends.png', 'activity.png', 'settings.png']) {
   cpSync(join(root, 'docs/screenshots', shot), join(out, 'screenshots', shot));
 }
 cpSync(demoDist, join(out, 'demo'), { recursive: true });

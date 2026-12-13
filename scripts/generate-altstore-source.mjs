@@ -244,15 +244,15 @@ export function buildAltStoreSource(releases, repo = DEFAULT_REPO) {
     name: 'MiBand Pulse',
     bundleIdentifier: BUNDLE_ID,
     developerName: 'Chieh-Min Wang',
-    subtitle: 'HRV Recovery, Strain, Sleep & VO₂ max for Xiaomi Mi Bands',
+    subtitle: 'HRV Recovery, Strain, Stress, Sleep & VO₂ max for Mi Bands',
     localizedDescription:
       'Unlock the full physiology potential of your Xiaomi Mi Band — with zero home server and zero subscriptions.\n\n' +
-      'MiBand Pulse connects directly to Xiaomi Mi Fitness Cloud from your iPhone, stores 120+ days of history in on-device SQLite (credentials encrypted in device-only iOS Keychain), and computes transparent, unit-tested sports-science metrics:\n' +
-      '• Recovery Score (0–100%) from overnight ln(HRV), Resting HR & Sleep vs. your 30–60 day personal baseline\n' +
-      '• Cardiovascular Strain (0–100% & 0–21) via Banister exponential TRIMP + daily target zone\n' +
-      '• Dynamic Sleep Need & Sleep Score (Deep, REM, Light, Awake, Efficiency)\n' +
-      '• Estimated VO₂ max, Fitness Age (FRIEND norms) & Weekly Load Balance (ACWR)\n' +
-      '• Workout logs with HR zones & SpO₂, plus Flex-HR / Keytel daily calorie burn\n\n' +
+      'MiBand Pulse connects directly to Xiaomi Mi Fitness Cloud from your iPhone, stores 120+ days of history in on-device SQLite (credentials encrypted in device-only iOS Keychain), and computes transparent, unit-tested sports-science metrics across 4 dedicated tabs (Today, Trends, Activity, Settings):\n' +
+      '• Recovery Score (0–100%) & Health Monitor anomaly alerts from overnight ln(HRV), Resting HR, Sleep & SpO₂ vs. your 30–60 day baseline\n' +
+      '• Cardiovascular Strain (0–100% & 0–21) via Banister exponential TRIMP, daily target zone & HR curve with hourly steps overlay\n' +
+      '• Dynamic Sleep Need, Sleep Depth (onset latency, awakenings, regularity & breathing rate) & cross-timezone jet-lag protection\n' +
+      '• Daytime Stress curve, Recovery Balance & Stress × Next-Day HRV correlation, plus Today vs. 7D vs. 30D multi-period comparison\n' +
+      '• Elevation-aware VO₂ max, Fitness Age (FRIEND norms), Weekly Load Balance (ACWR), filterable expandable Workout Logs & Flex-HR calorie burn\n\n' +
       '100% open source (CC BY-NC-SA 4.0) with no paid Apple Developer entitlements required.',
     iconURL: `${SITE_BASE_URL}/icon-512.png`,
     tintColor: '#10b981',
@@ -260,6 +260,7 @@ export function buildAltStoreSource(releases, repo = DEFAULT_REPO) {
     screenshotURLs: [
       `${SITE_BASE_URL}/screenshots/today.png`,
       `${SITE_BASE_URL}/screenshots/trends.png`,
+      `${SITE_BASE_URL}/screenshots/activity.png`,
       `${SITE_BASE_URL}/screenshots/settings.png`,
     ],
     screenshots: {
@@ -271,6 +272,11 @@ export function buildAltStoreSource(releases, repo = DEFAULT_REPO) {
         },
         {
           imageURL: `${SITE_BASE_URL}/screenshots/trends.png`,
+          width: 828,
+          height: 1720,
+        },
+        {
+          imageURL: `${SITE_BASE_URL}/screenshots/activity.png`,
           width: 828,
           height: 1720,
         },
@@ -400,12 +406,14 @@ export function buildNightlyAltStoreSource({
         screenshotURLs: [
           `${SITE_BASE_URL}/screenshots/today.png`,
           `${SITE_BASE_URL}/screenshots/trends.png`,
+          `${SITE_BASE_URL}/screenshots/activity.png`,
           `${SITE_BASE_URL}/screenshots/settings.png`,
         ],
         screenshots: {
           iphone: [
             { imageURL: `${SITE_BASE_URL}/screenshots/today.png`, width: 828, height: 1720 },
             { imageURL: `${SITE_BASE_URL}/screenshots/trends.png`, width: 828, height: 1720 },
+            { imageURL: `${SITE_BASE_URL}/screenshots/activity.png`, width: 828, height: 1720 },
             { imageURL: `${SITE_BASE_URL}/screenshots/settings.png`, width: 828, height: 1720 },
           ],
         },
