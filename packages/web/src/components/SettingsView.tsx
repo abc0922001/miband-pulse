@@ -39,7 +39,7 @@ import {
   resolveUpdateDownloadUrl,
   UpdateCheckResult,
 } from '../lib/appUpdate';
-import { copy, Lang } from '../lib/i18n';
+import { copy, isSupportedLang, Lang, SUPPORTED_LANGUAGES } from '../lib/i18n';
 import { getLocalApiAdapter } from '../lib/localAdapter';
 import {
   AuthUser,
@@ -67,13 +67,23 @@ interface SettingsViewProps {
   onUsersChanged: () => void;
 }
 
-const MI_REGIONS: ReadonlyArray<{ code: string; labelZh: string; labelEn: string }> = [
-  { code: 'sg', labelZh: '台灣／新加坡／亞洲 (sg)', labelEn: 'Singapore / Taiwan / Asia (sg)' },
-  { code: 'cn', labelZh: '中國大陸 (cn)', labelEn: 'China (cn)' },
-  { code: 'us', labelZh: '美國 (us)', labelEn: 'United States (us)' },
-  { code: 'de', labelZh: '歐洲 (de)', labelEn: 'Europe (de)' },
-  { code: 'ru', labelZh: '俄羅斯 (ru)', labelEn: 'Russia (ru)' },
-  { code: 'i2', labelZh: '印度 (i2)', labelEn: 'India (i2)' },
+const MI_REGIONS: ReadonlyArray<{
+  code: string;
+  labelZhTw: string;
+  labelZhCn: string;
+  labelEn: string;
+}> = [
+  {
+    code: 'sg',
+    labelZhTw: '台灣／新加坡／亞洲 (sg)',
+    labelZhCn: '台湾 / 新加坡 / 亚洲 (sg)',
+    labelEn: 'Singapore / Taiwan / Asia (sg)',
+  },
+  { code: 'cn', labelZhTw: '中國大陸 (cn)', labelZhCn: '中国大陆 (cn)', labelEn: 'China (cn)' },
+  { code: 'us', labelZhTw: '美國 (us)', labelZhCn: '美国 (us)', labelEn: 'United States (us)' },
+  { code: 'de', labelZhTw: '歐洲 (de)', labelZhCn: '欧洲 (de)', labelEn: 'Europe (de)' },
+  { code: 'ru', labelZhTw: '俄羅斯 (ru)', labelZhCn: '俄罗斯 (ru)', labelEn: 'Russia (ru)' },
+  { code: 'i2', labelZhTw: '印度 (i2)', labelZhCn: '印度 (i2)', labelEn: 'India (i2)' },
 ];
 
 export function SettingsView({
@@ -87,7 +97,7 @@ export function SettingsView({
   onUnauthorized,
   onDataChanged,
   onMiConnected,
-  onChangeLang: _onChangeLang,
+  onChangeLang,
   onUserUpdated,
   onSessionTokenChanged,
   onUsersChanged,
@@ -811,7 +821,7 @@ export function SettingsView({
                     >
                       {MI_REGIONS.map((r) => (
                         <option key={r.code} value={r.code}>
-                          {lang === 'zh-TW' ? r.labelZh : r.labelEn}
+                          {lang === 'zh-TW' ? r.labelZhTw : lang === 'zh-CN' ? r.labelZhCn : r.labelEn}
                         </option>
                       ))}
                     </select>
@@ -1311,25 +1321,52 @@ export function SettingsView({
               )}
             </div>
 
-            <div>
-              <label className="mb-1 block text-xs text-zinc-600 dark:text-zinc-400">
-                {t.stepGoalLabel}
-              </label>
-              <div className="relative">
-                <select
-                  value={profile.stepGoal ?? 8000}
-                  onChange={(e) =>
-                    setProfile({ ...profile, stepGoal: Number(e.target.value) || 8000 })
-                  }
-                  className="h-10 w-full appearance-none rounded-xl border border-zinc-200 bg-zinc-50 pl-3 pr-10 text-sm text-zinc-900 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:focus:border-emerald-400/60 dark:focus:bg-zinc-950"
-                >
-                  {Array.from({ length: 35 }, (_, idx) => 3000 + idx * 500).map((n) => (
-                    <option key={n} value={n}>
-                      {n.toLocaleString()} {t.stepsUnit}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
+            <div className="grid grid-cols-2 items-end gap-3">
+              <div>
+                <label className="mb-1 block text-xs leading-snug text-zinc-600 dark:text-zinc-400">
+                  {t.stepGoalLabel}
+                </label>
+                <div className="relative">
+                  <select
+                    value={profile.stepGoal ?? 8000}
+                    onChange={(e) =>
+                      setProfile({ ...profile, stepGoal: Number(e.target.value) || 8000 })
+                    }
+                    className="h-10 w-full appearance-none rounded-xl border border-zinc-200 bg-zinc-50 pl-3 pr-10 text-sm text-zinc-900 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:focus:border-emerald-400/60 dark:focus:bg-zinc-950"
+                  >
+                    {Array.from({ length: 35 }, (_, idx) => 3000 + idx * 500).map((n) => (
+                      <option key={n} value={n}>
+                        {n.toLocaleString()} {t.stepsUnit}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs leading-snug text-zinc-600 dark:text-zinc-400">
+                  {t.language}
+                </label>
+                <div className="relative">
+                  <select
+                    value={lang}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      if (isSupportedLang(next)) {
+                        onChangeLang(next);
+                        setProfile({ ...profile, language: next });
+                      }
+                    }}
+                    className="h-10 w-full appearance-none rounded-xl border border-zinc-200 bg-zinc-50 pl-3 pr-10 text-sm text-zinc-900 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:focus:border-emerald-400/60 dark:focus:bg-zinc-950"
+                  >
+                    {SUPPORTED_LANGUAGES.map((opt) => (
+                      <option key={opt.code} value={opt.code}>
+                        {opt.nativeLabel}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
+                </div>
               </div>
             </div>
 

@@ -1,3 +1,4 @@
+import { isSupportedLang, Lang, resolveBrowserLang } from './i18n';
 import { AuthUser } from './types';
 
 const STORAGE_KEY = 'miband_pulse_session_v1';
@@ -45,18 +46,18 @@ export function clearSession(): void {
   }
 }
 
-export function loadSavedLang(): 'zh-TW' | 'en' {
+export function loadSavedLang(): Lang {
   try {
     const raw = localStorage.getItem(LANG_KEY);
-    if (raw === 'en' || raw === 'zh-TW') return raw;
+    if (isSupportedLang(raw)) return raw;
   } catch {
     // Ignore storage errors
   }
   const browserLang = typeof navigator !== 'undefined' ? navigator.language ?? '' : '';
-  return browserLang.toLowerCase().startsWith('zh') ? 'zh-TW' : 'en';
+  return resolveBrowserLang(browserLang);
 }
 
-export function saveLang(lang: 'zh-TW' | 'en'): void {
+export function saveLang(lang: Lang): void {
   try {
     localStorage.setItem(LANG_KEY, lang);
   } catch {

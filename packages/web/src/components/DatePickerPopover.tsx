@@ -1,7 +1,7 @@
 import { Calendar, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { copy, Lang } from '../lib/i18n';
+import { copy, isChineseLang, Lang } from '../lib/i18n';
 import { RecoveryResult } from '../lib/types';
 
 interface DatePickerPopoverProps {
@@ -178,9 +178,9 @@ export function DatePickerPopover({
 
   const firstWeekday = new Date(viewYear, viewMonth, 1).getDay();
   const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
-  const weekdays = lang === 'zh-TW' ? WEEKDAYS_ZH : WEEKDAYS_EN;
+  const weekdays = isChineseLang(lang) ? WEEKDAYS_ZH : WEEKDAYS_EN;
   const monthTitle =
-    lang === 'zh-TW' ? `${viewYear}年${viewMonth + 1}月` : `${MONTHS_EN[viewMonth]} ${viewYear}`;
+    isChineseLang(lang) ? `${viewYear}年${viewMonth + 1}月` : `${MONTHS_EN[viewMonth]} ${viewYear}`;
 
   const cells: Array<number | null> = [];
   for (let i = 0; i < firstWeekday; i++) cells.push(null);
@@ -219,7 +219,7 @@ export function DatePickerPopover({
             <div className="mb-2.5 flex items-center justify-between">
               <button
                 type="button"
-                aria-label={lang === 'zh-TW' ? '上個月' : 'Previous month'}
+                aria-label={t.prevMonth}
                 onClick={() => shiftMonth(-1)}
                 className="flex h-8 w-8 items-center justify-center rounded-full text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800"
               >
@@ -230,7 +230,7 @@ export function DatePickerPopover({
               </span>
               <button
                 type="button"
-                aria-label={lang === 'zh-TW' ? '下個月' : 'Next month'}
+                aria-label={t.nextMonth}
                 disabled={!canGoNextMonth}
                 onClick={() => shiftMonth(1)}
                 className="flex h-8 w-8 items-center justify-center rounded-full text-zinc-600 hover:bg-zinc-100 disabled:opacity-30 dark:text-zinc-300 dark:hover:bg-zinc-800"

@@ -155,7 +155,7 @@ export function TodayView({
         <div className="flex min-w-0 items-center gap-1.5">
           <button
             type="button"
-            aria-label={lang === 'zh-TW' ? '前一天' : 'Previous day'}
+            aria-label={t.swipePrevDay}
             onClick={() => onShiftDate(-1)}
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-zinc-200 bg-white text-zinc-700 shadow-xs hover:bg-zinc-100 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-300 dark:shadow-none dark:hover:bg-zinc-800"
           >
@@ -177,7 +177,7 @@ export function TodayView({
           />
           <button
             type="button"
-            aria-label={lang === 'zh-TW' ? '後一天' : 'Next day'}
+            aria-label={t.swipeNextDay}
             disabled={isToday}
             onClick={() => onShiftDate(1)}
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-zinc-200 bg-white text-zinc-700 shadow-xs hover:bg-zinc-100 disabled:opacity-30 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-300 dark:shadow-none dark:hover:bg-zinc-800"
@@ -826,7 +826,7 @@ export function TodayView({
                   className="text-[11px] font-medium text-emerald-600 hover:underline dark:text-emerald-400"
                 >
                   {data.caloriesSource === 'heart_rate'
-                    ? (lang === 'zh-TW' ? '設定身高以估計 BMR' : 'Add height for BMR')
+                    ? t.addHeightForBmr
                     : t.setBodyMetricsHint}{' '}
                   →
                 </button>

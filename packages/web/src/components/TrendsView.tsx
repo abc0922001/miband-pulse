@@ -48,9 +48,9 @@ export function TrendsView({ lang, trends, days, loading = false, onChangeDays }
   const loadBadgeMap: Record<TrainingLoadStatus, { label: string; cls: string }> = {
     calibrating: {
       label: hasFullBaseButLowWeek
-        ? (lang === 'zh-TW' ? '本週資料累積中' : 'Weekly data needed')
+        ? t.loadStatusWeeklyNeeded
         : wornDays > 0
-          ? `${t.loadStatusCalibrating} · ${Math.min(wornDays, 14)}/14${lang === 'zh-TW' ? ' 天' : 'd'}`
+          ? `${t.loadStatusCalibrating} · ${Math.min(wornDays, 14)}/14${t.daysShortUnit}`
           : t.loadStatusCalibrating,
       cls: 'bg-zinc-200 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300',
     },
@@ -74,9 +74,7 @@ export function TrendsView({ lang, trends, days, loading = false, onChangeDays }
 
   const loadSummaryMap: Record<TrainingLoadStatus, string> = {
     calibrating: hasFullBaseButLowWeek
-      ? (lang === 'zh-TW'
-          ? '已建立 14 天個人基準，但近 7 天配戴不足 4 天；持續配戴滿 4 天後即恢復本週負荷區間判定。'
-          : '14-day baseline ready, but fewer than 4 worn days were recorded this week — wear your band for 4+ days to resume status grading.')
+      ? t.loadSummaryWeeklyNeeded
       : t.loadSummaryCalibrating.replace('{days}', String(Math.min(wornDays, 14))),
     undertraining: t.loadSummaryUndertraining,
     maintaining: t.loadSummaryMaintaining,

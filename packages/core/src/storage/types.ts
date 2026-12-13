@@ -11,6 +11,9 @@ import {
 
 export const DEFAULT_USER_ID = 'default';
 
+export const SUPPORTED_PROFILE_LANGUAGES = ['zh-TW', 'zh-CN', 'en'] as const;
+export type ProfileLanguage = (typeof SUPPORTED_PROFILE_LANGUAGES)[number];
+
 export interface UserProfileSettings {
   age: number;
   sex: 'male' | 'female' | 'other';
@@ -20,7 +23,7 @@ export interface UserProfileSettings {
   baseSleepNeedMin: number;
   stepGoal: number;
   syncIntervalMinutes: number;
-  language: 'zh-TW' | 'en';
+  language: ProfileLanguage;
 }
 
 export const DEFAULT_USER_PROFILE: UserProfileSettings = {
@@ -91,7 +94,7 @@ export function normalizeUserProfilePatch(
         ? Math.round(partial.syncIntervalMinutes)
         : current.syncIntervalMinutes,
     language:
-      partial.language === 'zh-TW' || partial.language === 'en'
+      partial.language === 'zh-TW' || partial.language === 'zh-CN' || partial.language === 'en'
         ? partial.language
         : current.language,
   };

@@ -1,4 +1,4 @@
-import { Lang } from '../lib/i18n';
+import { copy, Lang } from '../lib/i18n';
 
 export const DONATE_URL = 'https://www.paypal.com/ncp/payment/9DTDTDPS7HE38';
 export const SHOW_DONATE = import.meta.env.VITE_HIDE_DONATE !== 'true';
@@ -10,7 +10,7 @@ interface AppFooterProps {
 }
 
 export function AppFooter({ className = '', lang, hideDonate = false }: AppFooterProps) {
-  const donateLabel = lang === 'zh-TW' ? '請作者喝杯咖啡' : 'Buy Me a Coffee';
+  const donateLabel = copy[lang ?? 'en'].supportTitle;
   return (
     <footer
       className={`text-center text-[11px] leading-relaxed text-zinc-600 dark:text-zinc-400 ${className}`.trim()}

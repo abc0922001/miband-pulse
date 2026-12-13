@@ -5,6 +5,7 @@ import { SavedSession } from '../lib/connection';
 import { copy, Lang } from '../lib/i18n';
 import { Theme } from '../lib/theme';
 import { AppFooter } from './AppFooter';
+import { LanguageSwitcher } from './LanguageSwitcher';
 
 interface UnlockScreenProps {
   lang: Lang;
@@ -13,7 +14,7 @@ interface UnlockScreenProps {
   multiUser?: boolean;
   initialError?: string | null;
   onUnlocked: (session: SavedSession) => void;
-  onToggleLang: () => void;
+  onChangeLang: (lang: Lang) => void;
   onToggleTheme: () => void;
 }
 
@@ -24,7 +25,7 @@ export function UnlockScreen({
   multiUser = false,
   initialError = null,
   onUnlocked,
-  onToggleLang,
+  onChangeLang,
   onToggleTheme,
 }: UnlockScreenProps) {
   const t = copy[lang];
@@ -116,13 +117,7 @@ export function UnlockScreen({
               <Moon className="h-4 w-4 text-indigo-600" />
             )}
           </button>
-          <button
-            type="button"
-            onClick={onToggleLang}
-            className="h-9 whitespace-nowrap rounded-lg border border-zinc-200 bg-white px-2.5 text-xs font-medium text-zinc-700 shadow-xs hover:bg-zinc-100 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-300 dark:shadow-none dark:hover:bg-zinc-800"
-          >
-            {lang === 'zh-TW' ? 'EN' : '繁中'}
-          </button>
+          <LanguageSwitcher lang={lang} onChangeLang={onChangeLang} size="md" />
         </div>
       </div>
 

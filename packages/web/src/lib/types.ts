@@ -257,7 +257,7 @@ export interface UserProfileSettings {
   baseSleepNeedMin: number;
   stepGoal?: number;
   syncIntervalMinutes: number;
-  language: 'zh-TW' | 'en';
+  language: 'zh-TW' | 'zh-CN' | 'en';
 }
 
 export type UserRole = 'admin' | 'member';

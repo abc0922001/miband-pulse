@@ -37,9 +37,10 @@ import {
   saveLang,
   saveSession,
 } from './lib/connection';
-import { copy, Lang } from './lib/i18n';
+import { copy, getLanguageMeta, isSupportedLang, Lang, resolveBrowserLang } from './lib/i18n';
 import { applyTheme, resolveInitialTheme, subscribeSystemTheme, Theme } from './lib/theme';
 import { AuthUser, DailyOverview, FamilyMemberSummary, RecoveryResult, TrendsResponse } from './lib/types';
+import { LanguageSwitcher } from './components/LanguageSwitcher';
 import { PullToRefresh } from './components/PullToRefresh';
 import { BeforeInstallPromptEvent, InstallBanner } from './components/InstallBanner';
 import { TodayView } from './components/TodayView';
@@ -73,7 +74,13 @@ function resolveInitialTab(): Tab {
 
 function resolveInitialLang(): Lang {
   const param = new URLSearchParams(window.location.search).get('lang');
-  if (param === 'en' || param === 'zh-TW') return param;
+  if (param) {
+    if (isSupportedLang(param)) return param;
+    const normalized = param.trim().toLowerCase();
+    if (normalized === 'en' || normalized.startsWith('zh')) {
+      return resolveBrowserLang(param);
+    }
+  }
   return loadSavedLang();
 }
 
@@ -152,7 +159,7 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    document.documentElement.lang = lang === 'zh-TW' ? 'zh-Hant' : 'en';
+    document.documentElement.lang = getLanguageMeta(lang).htmlLang;
   }, [lang]);
 
   useEffect(() => {
@@ -1008,7 +1015,7 @@ export function App() {
           multiUser={multiUser}
           initialError={unlockError}
           onUnlocked={handleUnlocked}
-          onToggleLang={() => handleSetLang(lang === 'zh-TW' ? 'en' : 'zh-TW')}
+          onChangeLang={handleSetLang}
           onToggleTheme={handleToggleTheme}
         />
       </Suspense>
@@ -1157,13 +1164,7 @@ export function App() {
                 <Moon className="h-3.5 w-3.5 text-indigo-600" />
               )}
             </button>
-            <button
-              type="button"
-              onClick={() => handleSetLang(lang === 'zh-TW' ? 'en' : 'zh-TW')}
-              className="flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-lg border border-zinc-200 bg-white px-2.5 text-[11px] font-medium text-zinc-700 shadow-xs transition active:scale-95 hover:bg-zinc-100 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-300 dark:shadow-none dark:hover:bg-zinc-800"
-            >
-              {lang === 'zh-TW' ? 'EN' : '繁中'}
-            </button>
+            <LanguageSwitcher lang={lang} onChangeLang={handleSetLang} size="sm" />
           </div>
         </div>
 
