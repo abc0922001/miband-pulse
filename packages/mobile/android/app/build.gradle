@@ -2,7 +2,7 @@ import groovy.json.JsonSlurper
 
 apply plugin: 'com.android.application'
 
-def fallbackPackageVersion = "0.2.3"
+def fallbackPackageVersion = "0.2.4"
 def rootPackageFile = file('../../../../package.json')
 def rootPackageVersion = rootPackageFile.exists()
     ? (new JsonSlurper().parseText(rootPackageFile.text)?.version?.toString() ?: fallbackPackageVersion)
