@@ -293,6 +293,10 @@ describe('Umami cookieless anonymous app analytics', () => {
     expect(installAgeBucket(NOW, NOW + 31 * DAY)).toBe('31d+');
     expect(classifyErrorMessage('Failed to fetch')).toBe('network');
     expect(classifyErrorMessage('Invalid verification code')).toBe('otp_invalid');
+    expect(classifyErrorMessage('OTP verification failed (code 2)')).toBe('otp_invalid');
+    expect(classifyErrorMessage('验证码错误 (code 70014)')).toBe('otp_invalid');
+    expect(classifyErrorMessage('Xiaomi error 87001')).toBe('captcha');
+    expect(classifyErrorMessage('用户名或密码不正确')).toBe('invalid_credentials');
     expect(classifyErrorMessage('Mi session expired, please log in again')).toBe('auth_expired');
     expect(classifyErrorMessage('')).toBe('other');
   });

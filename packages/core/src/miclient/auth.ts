@@ -76,6 +76,20 @@ export class SimpleCookieJar {
   >();
   private nextSeq = 1;
 
+  /**
+   * Single-valued Xiaomi Passport auth/identity cookies where a newly issued value
+   * on `.xiaomi.com` or `account.xiaomi.com` must supersede any older value on sibling
+   * Xiaomi domains rather than being shadowed by an older host-only entry.
+   */
+  private static readonly SINGLE_VALUED_AUTH_COOKIES = new Set([
+    'identity_session',
+    'ick',
+    'step1Token',
+    'passToken',
+    'userId',
+    'cUserId',
+  ]);
+
   private static cookieKey(domain: string, hostOnly: boolean, name: string): string {
     return `${domain}|${hostOnly ? 'H' : 'D'}|${name}`;
   }
@@ -94,6 +108,24 @@ export class SimpleCookieJar {
       hostOnly,
       seq: this.nextSeq++,
     });
+  }
+
+  /**
+   * Sets a domain cookie and removes any stale host-only or subdomain cookie of the same name
+   * under that domain (e.g. an older `ick`, `step1Token`, or `identity_session` on
+   * `account.xiaomi.com` that would otherwise shadow a refreshed `.xiaomi.com` value).
+   */
+  setOverride(name: string, value: string, domain = '.xiaomi.com'): void {
+    const normDomain = normalizeCookieDomain(domain);
+    for (const [key, entry] of this.cookies.entries()) {
+      if (
+        entry.name === name &&
+        (entry.domain === normDomain || entry.domain.endsWith(`.${normDomain}`))
+      ) {
+        this.cookies.delete(key);
+      }
+    }
+    this.set(name, value, domain, false);
   }
 
   delete(name: string, domain?: string, hostOnly?: boolean): void {
@@ -149,6 +181,19 @@ export class SimpleCookieJar {
       if (expired) {
         this.delete(name, domain, hostOnly);
       } else {
+        if (
+          SimpleCookieJar.SINGLE_VALUED_AUTH_COOKIES.has(name) &&
+          (domain === 'xiaomi.com' || domain.endsWith('.xiaomi.com'))
+        ) {
+          for (const [key, entry] of this.cookies.entries()) {
+            if (
+              entry.name === name &&
+              (entry.domain === 'xiaomi.com' || entry.domain.endsWith('.xiaomi.com'))
+            ) {
+              this.cookies.delete(key);
+            }
+          }
+        }
         this.cookies.set(SimpleCookieJar.cookieKey(domain, hostOnly, name), {
           name,
           value: cleanValue,
@@ -279,23 +324,87 @@ function extractRegionFromUrl(url: string): string | null {
   }
 }
 
+function isAllowedXiaomiHost(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return (
+      host === 'xiaomi.com' ||
+      host.endsWith('.xiaomi.com') ||
+      host === 'mi.com' ||
+      host.endsWith('.mi.com')
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function fetchFollowingRedirects(
+  transport: MiHttpTransport,
+  jar: SimpleCookieJar,
+  startUrl: string,
+  maxHops = 6,
+): Promise<{ res: MiHttpResponse; finalUrl: string }> {
+  let currentUrl = startUrl;
+  let res = await fetchWithJar(transport, jar, currentUrl, { method: 'GET' });
+  for (let hop = 0; hop < maxHops; hop++) {
+    const location = getHeader(res, 'location');
+    if (res.status >= 300 && res.status < 400 && location) {
+      const nextUrl = new URL(location, currentUrl).toString();
+      if (!isAllowedXiaomiHost(nextUrl)) break;
+      currentUrl = nextUrl;
+      res = await fetchWithJar(transport, jar, currentUrl, { method: 'GET' });
+      continue;
+    }
+    break;
+  }
+  return { res, finalUrl: currentUrl };
+}
+
+function parseExtensionPragmaSsecurity(res: MiHttpResponse): string {
+  const raw = getHeader(res, 'extension-pragma');
+  if (!raw) return '';
+  try {
+    const parsed = JSON.parse(raw) as { ssecurity?: unknown };
+    return typeof parsed.ssecurity === 'string' && parsed.ssecurity.trim()
+      ? parsed.ssecurity.trim()
+      : '';
+  } catch {
+    return '';
+  }
+}
+
 async function followStsRedirects(
   transport: MiHttpTransport,
   jar: SimpleCookieJar,
   startUrl: string,
   maxHops = 12,
-): Promise<{ serviceToken: string; region: string; cUserId: string; userId: string; passToken: string }> {
+  stopOnServiceToken = true,
+): Promise<{
+  serviceToken: string;
+  ssecurity: string;
+  region: string;
+  cUserId: string;
+  userId: string;
+  passToken: string;
+}> {
   let currentUrl = startUrl;
   let region = extractRegionFromUrl(startUrl) ?? '';
   let serviceToken = '';
+  let ssecurity = '';
   let cUserId = '';
   let userId = '';
   let passToken = '';
+  let tipsRetried = false;
 
   for (let hop = 0; hop < maxHops; hop++) {
     const res = await fetchWithJar(transport, jar, currentUrl, { method: 'GET' });
     const detected = extractRegionFromUrl(currentUrl);
     if (detected && !region) region = detected;
+
+    const pragmaSsec = parseExtensionPragmaSsecurity(res);
+    if (pragmaSsec) ssecurity = pragmaSsec;
 
     const headerServiceToken =
       getHeader(res, `${DEFAULT_SID}_serviceToken`) || getHeader(res, 'serviceToken');
@@ -314,25 +423,82 @@ async function followStsRedirects(
       const nextUrl = new URL(location, currentUrl).toString();
       const locRegion = extractRegionFromUrl(nextUrl);
       if (locRegion) region = locRegion;
-      if (serviceToken) break;
+      if (stopOnServiceToken && serviceToken) break;
       currentUrl = nextUrl;
       continue;
+    }
+
+    // Xiaomi's Auth2/end occasionally responds with HTTP 200 HTML "Xiaomi Account - Tips"
+    // on the first GET and returns the 302 + extension-pragma on the immediate second GET.
+    if (
+      !stopOnServiceToken &&
+      !tipsRetried &&
+      res.status === 200 &&
+      res.text.includes('Xiaomi Account - Tips')
+    ) {
+      tipsRetried = true;
+      continue;
+    }
+
+    // If Auth2/end returned ssecurity in extension-pragma with an inline STS URL in the body, follow it.
+    if (!stopOnServiceToken && ssecurity && !serviceToken && res.text) {
+      const stsMatch = res.text.match(/https:\/\/[a-z0-9.-]*(?:hlth\.io\.mi\.com|sts[^\s"'<>]*)[^\s"'<>]*/i);
+      if (stsMatch && isAllowedXiaomiHost(stsMatch[0]) && stsMatch[0] !== currentUrl) {
+        currentUrl = stsMatch[0];
+        continue;
+      }
     }
 
     if (serviceToken) break;
     break;
   }
 
-  return { serviceToken, region, cUserId, userId, passToken };
+  return { serviceToken, ssecurity, region, cUserId, userId, passToken };
+}
+
+export type OtpChannel = 'email' | 'phone';
+type OtpFlag = 4 | 8;
+
+function flagToChannel(flag: OtpFlag): OtpChannel {
+  return flag === 4 ? 'phone' : 'email';
+}
+
+function channelToFlag(channel: OtpChannel): OtpFlag {
+  return channel === 'phone' ? 4 : 8;
+}
+
+function flagApiSuffix(flag: OtpFlag): 'Phone' | 'Email' {
+  return flag === 4 ? 'Phone' : 'Email';
 }
 
 export interface PendingLoginChallenge {
   type: 'otp' | 'captcha';
   message: string;
   challengeId: string;
+  channel?: OtpChannel;
+  availableChannels?: OtpChannel[];
   maskedTarget?: string;
   notificationUrl?: string;
   captchaImageBase64?: string;
+  /** True when Xiaomi requires solving an image captcha before dispatching the OTP code (code 87001). */
+  otpSendNeedsCaptcha?: boolean;
+}
+
+export interface SendOtpOptions {
+  channel?: OtpChannel;
+  captchaCode?: string;
+  /** When true (initial login auto-send), fall back to another available channel on failure or captcha. */
+  allowChannelFallback?: boolean;
+}
+
+export interface SendOtpResult {
+  channel: OtpChannel;
+  availableChannels: OtpChannel[];
+  maskedTarget: string;
+  sent: boolean;
+  captchaImageBase64?: string;
+  otpSendNeedsCaptcha?: boolean;
+  message?: string;
 }
 
 export type PasswordLoginOutcome =
@@ -348,10 +514,17 @@ interface PendingSession {
   meta: { sign: string; qs: string; callback: string };
   userId?: string;
   notificationUrl?: string;
+  finalNotificationUrl?: string;
+  identityContext?: string;
   verifyPageUrl?: string;
   sessionWarmed?: boolean;
+  availableFlags?: OtpFlag[];
+  activeFlag?: OtpFlag;
+  channelTargets?: Partial<Record<OtpFlag, string>>;
   maskedTarget?: string;
+  ticketSent?: boolean;
   otpSendCount?: number;
+  otpCaptchaIck?: string;
   captchaIck?: string;
   createdAt: number;
 }
@@ -447,64 +620,257 @@ async function exchangeAuthObject(
   };
 }
 
-async function warmOtpSession(session: PendingSession, transport: MiHttpTransport): Promise<string> {
-  if (!session.notificationUrl) return '';
-  if (session.sessionWarmed) return session.maskedTarget ?? '';
+function parseSupportedOtpFlags(
+  listObj: Record<string, unknown> | null,
+  notificationUrl: string,
+): OtpFlag[] {
+  const ordered: OtpFlag[] = [];
+  const pushUnique = (val: unknown) => {
+    const n = Number(val);
+    if ((n === 4 || n === 8) && !ordered.includes(n)) {
+      ordered.push(n);
+    }
+  };
 
-  let maskedTarget = session.maskedTarget ?? '';
+  if (listObj) {
+    // Xiaomi's `/identity/list` returns `{ flag: 4|8, options: [4, 8] }`.
+    // Put Xiaomi's preferred `flag` first, then any additional supported channels from `options`.
+    pushUnique(listObj.flag);
+    if (Array.isArray(listObj.options)) {
+      for (const opt of listObj.options) {
+        pushUnique(opt);
+      }
+    }
+  }
+
+  if (ordered.length > 0) return ordered;
+
+  // Fallback when `/identity/list` did not return structured options: check URL hint, try both.
+  try {
+    const u = new URL(notificationUrl);
+    const hint = u.searchParams.get('flag') ?? u.searchParams.get('_flag');
+    if (hint === '4') return [4, 8];
+  } catch {
+    // ignore malformed URL
+  }
+  return [8, 4];
+}
+
+function buildVerifyPageUrl(notificationUrl: string, flag: OtpFlag): string {
+  const suffix = flagApiSuffix(flag);
+  return notificationUrl
+    .replace('/identity/authStart', `/identity/verify${suffix}`)
+    .replace('/fe/service/identity/authStart', `/fe/service/identity/verify${suffix}`);
+}
+
+async function warmOtpSession(session: PendingSession, transport: MiHttpTransport): Promise<void> {
+  if (!session.notificationUrl) return;
+  // Never re-run `/identity/list` after the identity_session cookie is established;
+  // re-requesting `/identity/list` rotates `identity_session` and invalidates any sent OTP.
+  if (session.sessionWarmed) return;
+
+  let finalNotificationUrl = session.notificationUrl;
   let warmedAny = false;
   try {
-    await fetchWithJar(transport, session.jar, session.notificationUrl, { method: 'GET' });
+    const started = await fetchFollowingRedirects(transport, session.jar, session.notificationUrl, 6);
+    finalNotificationUrl = started.finalUrl || session.notificationUrl;
     warmedAny = true;
   } catch {
     // continue
   }
+  session.finalNotificationUrl = finalNotificationUrl;
 
+  let listObj: Record<string, unknown> | null = null;
   try {
-    const u = new URL(session.notificationUrl);
-    const context = u.searchParams.get('context') ?? '';
-    if (context) {
-      await fetchWithJar(
-        transport,
-        session.jar,
-        `${ACCOUNT_DOMAIN}/identity/list?sid=${DEFAULT_SID}&supportedMask=0&_locale=en_US&context=${encodeURIComponent(context)}`,
-        { method: 'GET', headers: { Referer: session.notificationUrl } },
-      );
-      warmedAny = true;
+    const listUrlObj = new URL(finalNotificationUrl);
+    listUrlObj.pathname = '/identity/list';
+    if (!listUrlObj.searchParams.has('sid')) listUrlObj.searchParams.set('sid', DEFAULT_SID);
+    if (!listUrlObj.searchParams.has('_locale')) listUrlObj.searchParams.set('_locale', 'en_US');
+    session.identityContext = listUrlObj.searchParams.get('context') ?? '';
+
+    const listRes = await fetchWithJar(transport, session.jar, listUrlObj.toString(), {
+      method: 'GET',
+      headers: { Referer: finalNotificationUrl },
+    });
+    warmedAny = true;
+    try {
+      listObj = parsePassportJson(listRes, 'identity/list');
+    } catch {
+      listObj = null;
     }
   } catch {
-    // continue
+    try {
+      session.identityContext = new URL(finalNotificationUrl).searchParams.get('context') ?? '';
+    } catch {
+      session.identityContext = '';
+    }
   }
 
-  try {
-    const maskRes = await fetchWithJar(
-      transport,
-      session.jar,
-      `${ACCOUNT_DOMAIN}/identity/auth/verifyEmail?_flag=8&_json=true`,
-      { method: 'GET', headers: { Referer: session.notificationUrl } },
-    );
-    const maskObj = parsePassportJson(maskRes, 'verifyEmail mask');
-    if (maskObj.email) maskedTarget = String(maskObj.email);
-    warmedAny = true;
-  } catch {
-    // continue
+  const flags = parseSupportedOtpFlags(listObj, finalNotificationUrl);
+  session.availableFlags = flags;
+  if (!session.activeFlag || !flags.includes(session.activeFlag)) {
+    session.activeFlag = flags[0];
   }
-
-  session.verifyPageUrl = session.notificationUrl
-    .replace('/identity/authStart', '/identity/verifyEmail')
-    .replace('/fe/service/identity/authStart', '/fe/service/identity/verifyEmail');
-  session.maskedTarget = maskedTarget;
+  session.channelTargets = session.channelTargets ?? {};
   if (warmedAny) {
     session.sessionWarmed = true;
   }
+}
 
-  return maskedTarget;
+async function probeOtpChannel(
+  session: PendingSession,
+  transport: MiHttpTransport,
+  flag: OtpFlag,
+): Promise<{ ok: boolean; maskedTarget: string; unavailable?: boolean; code?: number; desc?: string }> {
+  const suffix = flagApiSuffix(flag);
+  const referer = session.finalNotificationUrl || session.notificationUrl || ACCOUNT_DOMAIN;
+  try {
+    const probeRes = await fetchWithJar(
+      transport,
+      session.jar,
+      `${ACCOUNT_DOMAIN}/identity/auth/verify${suffix}?_flag=${flag}&_json=true`,
+      { method: 'GET', headers: { Referer: referer } },
+    );
+    const probeObj = parsePassportJson(probeRes, `verify${suffix} probe`);
+    const hasCode = probeObj.code !== undefined && probeObj.code !== null;
+    const code = hasCode ? Number(probeObj.code) : 0;
+    const rawTarget = flag === 4 ? probeObj.phone : probeObj.email;
+    const maskedTarget = rawTarget ? String(rawTarget) : session.channelTargets?.[flag] ?? '';
+    if (maskedTarget) {
+      session.channelTargets = { ...(session.channelTargets ?? {}), [flag]: maskedTarget };
+    }
+    if (hasCode && code !== 0) {
+      return {
+        ok: false,
+        maskedTarget,
+        unavailable: true,
+        code,
+        desc: String(probeObj.desc ?? probeObj.description ?? `Verification channel unavailable (code ${code})`),
+      };
+    }
+    session.verifyPageUrl = buildVerifyPageUrl(referer, flag);
+    return { ok: true, maskedTarget };
+  } catch {
+    session.verifyPageUrl = buildVerifyPageUrl(referer, flag);
+    return { ok: true, maskedTarget: session.channelTargets?.[flag] ?? '' };
+  }
+}
+
+async function sendOtpTicketForFlag(
+  session: PendingSession,
+  transport: MiHttpTransport,
+  flag: OtpFlag,
+  captchaCode?: string,
+): Promise<
+  | { ok: true; flag: OtpFlag; maskedTarget: string }
+  | { ok: false; needsCaptcha: true; flag: OtpFlag; maskedTarget: string; captchaImageBase64: string }
+  | { ok: false; needsCaptcha?: false; unavailable?: boolean; flag: OtpFlag; code: number; desc: string }
+> {
+  const probe = await probeOtpChannel(session, transport, flag);
+  if (!probe.ok) {
+    return {
+      ok: false,
+      unavailable: probe.unavailable,
+      flag,
+      code: probe.code ?? -1,
+      desc: probe.desc ?? 'Verification channel unavailable.',
+    };
+  }
+
+  const suffix = flagApiSuffix(flag);
+  const retry = String(session.otpSendCount ?? 0);
+  const sendParams = new URLSearchParams({ _dc: String(Date.now()) });
+  if (session.identityContext) {
+    sendParams.set('sid', DEFAULT_SID);
+    sendParams.set('context', session.identityContext);
+    sendParams.set('mask', '0');
+    sendParams.set('_locale', 'en_US');
+  }
+  const endpoint = `${ACCOUNT_DOMAIN}/identity/auth/send${suffix}Ticket?${sendParams.toString()}`;
+
+  if (captchaCode?.trim() && session.otpCaptchaIck) {
+    session.jar.setOverride('ick', session.otpCaptchaIck, '.xiaomi.com');
+  }
+  const ick = session.jar.find('ick') ?? '';
+  const form = new URLSearchParams({
+    _flag: String(flag),
+    retry,
+    icode: captchaCode?.trim() ?? '',
+    _json: 'true',
+  });
+  if (ick) form.set('ick', ick);
+
+  const referer = session.verifyPageUrl || session.finalNotificationUrl || session.notificationUrl || ACCOUNT_DOMAIN;
+  const res = await fetchWithJar(transport, session.jar, endpoint, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+      Referer: referer,
+      'X-Requested-With': 'XMLHttpRequest',
+    },
+    body: form.toString(),
+  });
+  const obj = parsePassportJson(res, `send${suffix}Ticket`);
+  const code = Number(obj.code ?? -1);
+
+  if (code === 0) {
+    session.otpSendCount = (session.otpSendCount ?? 0) + 1;
+    session.activeFlag = flag;
+    session.ticketSent = true;
+    session.maskedTarget = probe.maskedTarget;
+    session.otpCaptchaIck = undefined;
+    return { ok: true, flag, maskedTarget: probe.maskedTarget };
+  }
+
+  // Xiaomi frequently asks for a graphic captcha (code 87001) before sending SMS/resend tickets.
+  if (code === 87001 && obj.captchaUrl) {
+    const capUrl = absAccountUrl(String(obj.captchaUrl));
+    const imgRes = await fetchWithJar(transport, session.jar, capUrl, {
+      method: 'GET',
+      responseType: 'bytes',
+      headers: { Referer: referer },
+    });
+    const imgBytes = imgRes.bytes ?? new Uint8Array(0);
+    session.otpCaptchaIck = getHeader(imgRes, 'ick') ?? session.jar.find('ick');
+    session.activeFlag = flag;
+    session.maskedTarget = probe.maskedTarget;
+    return {
+      ok: false,
+      needsCaptcha: true,
+      flag,
+      maskedTarget: probe.maskedTarget,
+      captchaImageBase64: `data:image/jpeg;base64,${bytesToBase64(imgBytes)}`,
+    };
+  }
+
+  session.otpCaptchaIck = undefined;
+  const desc = String(obj.desc ?? obj.description ?? `Failed to send OTP (code ${code})`);
+  return { ok: false, flag, code, desc };
+}
+
+function formatOtpSentMessage(channel: OtpChannel, maskedTarget: string): string {
+  if (channel === 'phone') {
+    return maskedTarget
+      ? `SMS verification code sent to ${maskedTarget}. Enter the 6-digit code below.`
+      : 'SMS verification code sent to your Mi account phone. Enter the 6-digit code below.';
+  }
+  return maskedTarget
+    ? `Verification code sent to ${maskedTarget}. Enter the 6-digit code below.`
+    : 'Verification code sent to your Mi account email. Enter the 6-digit code below.';
+}
+
+function formatOtpCaptchaMessage(channel: OtpChannel, maskedTarget: string): string {
+  const channelName = channel === 'phone' ? 'SMS' : 'email';
+  return maskedTarget
+    ? `Enter the captcha below to send the ${channelName} code to ${maskedTarget}.`
+    : `Enter the captcha below to send the ${channelName} verification code.`;
 }
 
 export async function sendEmailOtp(
   challengeId: string,
   transportOverride?: MiHttpTransport,
-): Promise<{ maskedTarget: string }> {
+  options: SendOtpOptions = {},
+): Promise<SendOtpResult> {
   prunePendingSessions();
   const session = pendingSessions.get(challengeId);
   if (!session || !session.notificationUrl) {
@@ -512,28 +878,85 @@ export async function sendEmailOtp(
   }
   const transport = transportOverride ?? session.transport;
 
-  const maskedTarget = await warmOtpSession(session, transport);
-  const retry = String(session.otpSendCount ?? 0);
-  const endpoint = `${ACCOUNT_DOMAIN}/identity/auth/sendEmailTicket?_dc=${Date.now()}`;
-  const form = new URLSearchParams({ retry, icode: '', _json: 'true' });
-  const res = await fetchWithJar(transport, session.jar, endpoint, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/x-www-form-urlencoded',
-      Referer: session.verifyPageUrl || session.notificationUrl,
-      'X-Requested-With': 'XMLHttpRequest',
-    },
-    body: form.toString(),
-  });
-  const obj = parsePassportJson(res, 'sendEmailTicket');
-  const code = Number(obj.code ?? -1);
-  if (code !== 0) {
-    const desc = String(obj.desc ?? obj.description ?? `Failed to send OTP (code ${code})`);
-    throw new Error(desc);
+  await warmOtpSession(session, transport);
+  const availableFlags: OtpFlag[] =
+    session.availableFlags && session.availableFlags.length > 0 ? [...session.availableFlags] : [8, 4];
+
+  let candidates: OtpFlag[];
+  if (options.channel) {
+    candidates = [channelToFlag(options.channel)];
+  } else if (options.allowChannelFallback) {
+    candidates = availableFlags;
+  } else {
+    candidates = [session.activeFlag ?? availableFlags[0]];
   }
-  session.otpSendCount = (session.otpSendCount ?? 0) + 1;
-  return { maskedTarget };
+
+  let captchaFallback: {
+    flag: OtpFlag;
+    maskedTarget: string;
+    captchaImageBase64: string;
+  } | null = null;
+  let lastError = 'Failed to send verification code.';
+
+  for (const flag of candidates) {
+    const attempt = await sendOtpTicketForFlag(session, transport, flag, options.captchaCode);
+    if (attempt.ok) {
+      const remainingFlags = session.availableFlags ?? availableFlags;
+      const availableChannels = remainingFlags.map(flagToChannel);
+      const channel = flagToChannel(flag);
+      return {
+        channel,
+        availableChannels,
+        maskedTarget: attempt.maskedTarget,
+        sent: true,
+        message: formatOtpSentMessage(channel, attempt.maskedTarget),
+      };
+    }
+
+    if (attempt.needsCaptcha) {
+      // Save the first captcha challenge; if auto-sending with a second channel available,
+      // try the other channel first in case it can send without captcha.
+      if (!captchaFallback) {
+        captchaFallback = {
+          flag: attempt.flag,
+          maskedTarget: attempt.maskedTarget,
+          captchaImageBase64: attempt.captchaImageBase64,
+        };
+      }
+      if (!options.allowChannelFallback) {
+        break;
+      }
+      continue;
+    }
+
+    lastError = attempt.desc;
+    if (attempt.unavailable && session.availableFlags && session.availableFlags.length > 1) {
+      session.availableFlags = session.availableFlags.filter((f) => f !== flag);
+    }
+  }
+
+  if (captchaFallback) {
+    session.activeFlag = captchaFallback.flag;
+    session.maskedTarget = captchaFallback.maskedTarget;
+    const remainingFlags = session.availableFlags ?? availableFlags;
+    const availableChannels = remainingFlags.map(flagToChannel);
+    const channel = flagToChannel(captchaFallback.flag);
+    return {
+      channel,
+      availableChannels,
+      maskedTarget: captchaFallback.maskedTarget,
+      sent: false,
+      captchaImageBase64: captchaFallback.captchaImageBase64,
+      otpSendNeedsCaptcha: true,
+      message: formatOtpCaptchaMessage(channel, captchaFallback.maskedTarget),
+    };
+  }
+
+  throw new Error(lastError);
 }
+
+/** Alias for `sendEmailOtp` supporting both Email and Phone SMS verification channels. */
+export const sendOtp = sendEmailOtp;
 
 async function postLoginStep2(
   transport: MiHttpTransport,
@@ -544,8 +967,8 @@ async function postLoginStep2(
   meta: { sign: string; qs: string; callback: string },
   deviceId: string,
 ): Promise<{ res: MiHttpResponse; obj: Record<string, unknown>; rawText: string }> {
-  jar.set('deviceId', deviceId, '.xiaomi.com');
-  jar.set('step1Token', step1Token, '.xiaomi.com');
+  jar.setOverride('deviceId', deviceId, '.xiaomi.com');
+  jar.setOverride('step1Token', step1Token, '.xiaomi.com');
   const form = new URLSearchParams({
     user: userId,
     code,
@@ -567,6 +990,29 @@ async function postLoginStep2(
   return { res, obj, rawText };
 }
 
+function formatVerifyOtpError(code: number, obj: Record<string, unknown>): string {
+  const rawDesc =
+    (typeof obj.desc === 'string' && obj.desc.trim()) ||
+    (typeof obj.description === 'string' && obj.description.trim()) ||
+    '';
+  if (code === 70014) {
+    return rawDesc
+      ? `${rawDesc} (code 70014)`
+      : 'Incorrect or expired verification code (code 70014). Please check the code or click Resend.';
+  }
+  if (code === 2) {
+    return rawDesc
+      ? `${rawDesc} (code 2)`
+      : 'Verification code rejected or session expired (code 2). Please click Resend to request a new code, or cancel and sign in again.';
+  }
+  if (code === 87001) {
+    return rawDesc
+      ? `${rawDesc} (code 87001)`
+      : 'Additional captcha verification required (code 87001). Please click Resend.';
+  }
+  return rawDesc || `OTP verification failed (code ${code})`;
+}
+
 export async function verifyEmailOtp(
   challengeId: string,
   otpCode: string,
@@ -580,57 +1026,96 @@ export async function verifyEmailOtp(
   const transport = transportOverride ?? session.transport;
 
   await warmOtpSession(session, transport);
-  const endpoint = `${ACCOUNT_DOMAIN}/identity/auth/verifyEmail?_dc=${Date.now()}`;
+  if (!session.ticketSent) {
+    throw new Error(
+      'No verification code has been sent for this session yet. Please click Resend (or complete the captcha to send a code) first.',
+    );
+  }
+
+  const flag: OtpFlag = session.activeFlag ?? session.availableFlags?.[0] ?? 8;
+  const suffix = flagApiSuffix(flag);
+  const verifyParams = new URLSearchParams({ _dc: String(Date.now()) });
+  if (session.identityContext) {
+    verifyParams.set('_flag', String(flag));
+    verifyParams.set('_json', 'true');
+    verifyParams.set('sid', DEFAULT_SID);
+    verifyParams.set('context', session.identityContext);
+    verifyParams.set('mask', '0');
+    verifyParams.set('_locale', 'en_US');
+  }
+  const endpoint = `${ACCOUNT_DOMAIN}/identity/auth/verify${suffix}?${verifyParams.toString()}`;
   const trimmedCode = otpCode.trim();
+  const ick = session.jar.find('ick') ?? '';
   const form = new URLSearchParams({
-    _flag: '8',
+    _flag: String(flag),
     ticket: trimmedCode,
     trust: 'true',
     _json: 'true',
   });
+  if (ick) form.set('ick', ick);
+
+  const referer = session.verifyPageUrl || session.finalNotificationUrl || session.notificationUrl;
   const res = await fetchWithJar(transport, session.jar, endpoint, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded',
-      Referer: session.verifyPageUrl || session.notificationUrl,
+      Referer: referer,
       'X-Requested-With': 'XMLHttpRequest',
     },
     body: form.toString(),
   });
-  const obj = parsePassportJson(res, 'verifyEmail');
+  const obj = parsePassportJson(res, `verify${suffix}`);
   const code = Number(obj.code ?? -1);
   if (code !== 0) {
-    const desc = String(obj.desc ?? obj.description ?? `OTP verification failed (code ${code})`);
-    throw new Error(desc);
+    throw new Error(formatVerifyOtpError(code, obj));
   }
 
-  if (obj.location) {
+  let finishSts: {
+    serviceToken: string;
+    ssecurity: string;
+    region: string;
+    cUserId: string;
+    userId: string;
+    passToken: string;
+  } | null = null;
+
+  const finishUrl = obj.location
+    ? absAccountUrl(String(obj.location))
+    : session.identityContext
+      ? `${ACCOUNT_DOMAIN}/identity/result/check?sid=${encodeURIComponent(DEFAULT_SID)}&context=${encodeURIComponent(session.identityContext)}&_locale=en_US`
+      : '';
+
+  if (finishUrl) {
     try {
-      await followStsRedirects(transport, session.jar, absAccountUrl(String(obj.location)));
+      finishSts = await followStsRedirects(transport, session.jar, finishUrl, 12, false);
     } catch {
-      // continue
-    }
-  } else {
-    try {
-      const context = new URL(session.notificationUrl).searchParams.get('context') ?? '';
-      if (context) {
-        await fetchWithJar(
-          transport,
-          session.jar,
-          `${ACCOUNT_DOMAIN}/identity/list?sid=${DEFAULT_SID}&supportedMask=0&_locale=en_US&context=${encodeURIComponent(context)}`,
-          { method: 'GET', headers: { Referer: session.notificationUrl } },
-        );
-      }
-    } catch {
-      // continue
+      // continue to fallback attempts
     }
   }
 
   const inlineUserId = obj.userId ? String(obj.userId) : '';
   const inlinePass = obj.passToken ? String(obj.passToken) : '';
   if (inlineUserId && inlinePass && inlinePass.toUpperCase() !== 'EXPIRED') {
-    session.jar.set('userId', inlineUserId, '.xiaomi.com');
-    session.jar.set('passToken', inlinePass, '.xiaomi.com');
+    session.jar.setOverride('userId', inlineUserId, '.xiaomi.com');
+    session.jar.setOverride('passToken', inlinePass, '.xiaomi.com');
+  }
+
+  // Attempt 0: Direct Auth2/end capture (`extension-pragma` ssecurity + STS serviceToken)
+  if (finishSts?.ssecurity && finishSts.serviceToken) {
+    const resolvedUserId =
+      finishSts.userId || inlineUserId || session.jar.find('userId') || session.userId || '';
+    const resolvedPassToken = finishSts.passToken || inlinePass || session.jar.find('passToken') || '';
+    const resolvedCUserId = finishSts.cUserId || session.jar.find('cUserId') || '';
+    pendingSessions.delete(challengeId);
+    return {
+      userId: resolvedUserId,
+      ssecurity: finishSts.ssecurity,
+      serviceToken: finishSts.serviceToken,
+      passToken: resolvedPassToken,
+      deviceId: session.deviceId,
+      region: normalizeMiRegion(finishSts.region),
+      cUserId: resolvedCUserId,
+    };
   }
 
   const step1Token = extractHeaderOrCookie(res, session.jar, 'step1Token');
@@ -670,7 +1155,7 @@ export async function verifyEmailOtp(
   }
 
   // Attempt 2: Check /pass/serviceLogin on the trusted cookie jar directly
-  session.jar.set('deviceId', session.deviceId, '.xiaomi.com');
+  session.jar.setOverride('deviceId', session.deviceId, '.xiaomi.com');
   const slUrl =
     `${ACCOUNT_DOMAIN}/pass/serviceLogin?sid=${encodeURIComponent(DEFAULT_SID)}` +
     `&_json=true&callback=${encodeURIComponent(DEFAULT_STS_CALLBACK)}` +
@@ -742,6 +1227,9 @@ export async function verifyEmailOtp(
   );
 }
 
+/** Alias for `verifyEmailOtp` supporting both Email and Phone SMS verification channels. */
+export const verifyOtp = verifyEmailOtp;
+
 /**
  * Email/phone + password login directly to Xiaomi Passport (with Captcha & Email OTP support).
  */
@@ -773,9 +1261,8 @@ export async function loginWithPassword(
     effectivePasswordHash = prev.passwordHash;
     activeTransport = transport ?? prev.transport ?? fetchHttpTransport;
     if (prev.captchaIck) {
-      jar.set('ick', prev.captchaIck, '.xiaomi.com');
+      jar.setOverride('ick', prev.captchaIck, '.xiaomi.com');
     }
-    pendingSessions.delete(captcha.challengeId);
   } else {
     jar = new SimpleCookieJar();
     deviceId = existingDeviceId?.trim() || generateDeviceId();
@@ -799,6 +1286,9 @@ export async function loginWithPassword(
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: form.toString(),
   });
+  if (captcha) {
+    pendingSessions.delete(captcha.challengeId);
+  }
   const rawAuthText = stripXiaomiJsonPrefix(res.text);
   const obj = parsePassportJson(res, 'serviceLoginAuth2');
   const code = Number(obj.code ?? -1);
@@ -848,7 +1338,7 @@ export async function loginWithPassword(
     };
   }
 
-  // 2FA / Email OTP verification required
+  // 2FA / Email or Phone SMS OTP verification required
   if (obj.notificationUrl) {
     const challengeId = generateDeviceId();
     prunePendingSessions();
@@ -865,16 +1355,32 @@ export async function loginWithPassword(
     };
     pendingSessions.set(challengeId, pending);
 
+    let channel: OtpChannel = 'email';
+    let availableChannels: OtpChannel[] = ['email'];
     let maskedTarget = '';
     let otpSentNote = '';
+    let captchaImageBase64: string | undefined;
+    let otpSendNeedsCaptcha = false;
     try {
-      const sent = await sendEmailOtp(challengeId, activeTransport);
+      const sent = await sendEmailOtp(challengeId, activeTransport, {
+        allowChannelFallback: true,
+      });
+      channel = sent.channel;
+      availableChannels = sent.availableChannels;
       maskedTarget = sent.maskedTarget;
-      otpSentNote = maskedTarget
-        ? `Verification code sent to ${maskedTarget}. Enter the 6-digit code below.`
-        : 'Verification code sent to your Mi account email. Enter the 6-digit code below.';
+      captchaImageBase64 = sent.captchaImageBase64;
+      otpSendNeedsCaptcha = Boolean(sent.otpSendNeedsCaptcha);
+      otpSentNote =
+        sent.message ??
+        (otpSendNeedsCaptcha
+          ? formatOtpCaptchaMessage(channel, maskedTarget)
+          : formatOtpSentMessage(channel, maskedTarget));
     } catch (err) {
-      otpSentNote = `Could not auto-send email code (${(err as Error).message}). You can click Resend or open the Xiaomi verification link.`;
+      if (pending.availableFlags && pending.availableFlags.length > 0) {
+        availableChannels = pending.availableFlags.map(flagToChannel);
+        channel = flagToChannel(pending.activeFlag ?? pending.availableFlags[0]);
+      }
+      otpSentNote = `Could not auto-send verification code (${(err as Error).message}). Please click Resend or try another verification method.`;
     }
 
     return {
@@ -882,8 +1388,12 @@ export async function loginWithPassword(
       challenge: {
         type: 'otp',
         challengeId,
+        channel,
+        availableChannels,
         maskedTarget,
         notificationUrl: pending.notificationUrl,
+        captchaImageBase64,
+        otpSendNeedsCaptcha: otpSendNeedsCaptcha || undefined,
         message: otpSentNote,
       },
     };

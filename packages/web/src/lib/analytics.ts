@@ -225,11 +225,15 @@ export function classifyErrorMessage(message: string | null | undefined): Analyt
   if (/failed to fetch|network|enotfound|econnre|econnrefused|offline|load failed|socket/.test(m)) {
     return 'network';
   }
-  if (/429|too many|rate.?limit|frequent/.test(m)) return 'rate_limited';
-  if (/captcha/.test(m)) return 'captcha';
-  if (/otp|verification code|ticket/.test(m)) return 'otp_invalid';
-  if (/password|credential|70016|incorrect|wrong|invalid user/.test(m)) return 'invalid_credentials';
-  if (/401|403|unauthori|expired|token|login again|re-?login|servicetoken|ssecurity/.test(m)) {
+  if (/429|too many|rate.?limit|frequent|频繁|頻繁/.test(m)) return 'rate_limited';
+  if (/captcha|87001|图形验证|圖形驗證|图片验证|圖片驗證/.test(m)) return 'captcha';
+  if (/otp|verification code|ticket|70014|code 2\b|验证码|驗證碼|短信|简讯|簡訊|校验失败|校驗失敗|验证失败|驗證失敗/.test(m)) {
+    return 'otp_invalid';
+  }
+  if (/password|credential|70016|incorrect|wrong|invalid user|密码|密碼|用户名|帳號|账号/.test(m)) {
+    return 'invalid_credentials';
+  }
+  if (/401|403|unauthori|expired|token|login again|re-?login|servicetoken|ssecurity|过期|過期|失效/.test(m)) {
     return 'auth_expired';
   }
   if (/region|host/.test(m)) return 'region';

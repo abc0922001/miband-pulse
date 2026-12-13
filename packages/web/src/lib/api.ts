@@ -194,9 +194,12 @@ export class PulseApiClient {
       type: 'otp' | 'captcha';
       challengeId: string;
       message: string;
+      channel?: 'email' | 'phone';
+      availableChannels?: Array<'email' | 'phone'>;
       maskedTarget?: string;
       notificationUrl?: string;
       captchaImageBase64?: string;
+      otpSendNeedsCaptcha?: boolean;
     };
   }> {
     return this.request('/api/mi/login/password', {
@@ -215,10 +218,26 @@ export class PulseApiClient {
     });
   }
 
-  resendMiOtp(challengeId: string): Promise<{ ok: boolean; maskedTarget: string }> {
+  resendMiOtp(
+    challengeId: string,
+    options?: { channel?: 'email' | 'phone'; captchaCode?: string },
+  ): Promise<{
+    ok: boolean;
+    sent?: boolean;
+    channel?: 'email' | 'phone';
+    availableChannels?: Array<'email' | 'phone'>;
+    maskedTarget: string;
+    captchaImageBase64?: string;
+    otpSendNeedsCaptcha?: boolean;
+    message?: string;
+  }> {
     return this.request('/api/mi/login/otp/resend', {
       method: 'POST',
-      body: JSON.stringify({ challengeId }),
+      body: JSON.stringify({
+        challengeId,
+        ...(options?.channel ? { channel: options.channel } : {}),
+        ...(options?.captchaCode ? { captchaCode: options.captchaCode } : {}),
+      }),
     });
   }
 

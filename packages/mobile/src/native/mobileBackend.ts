@@ -269,8 +269,23 @@ export function createMobileBackendAdapter(options: CreateMobileBackendOptions):
         if (!challengeId) {
           throw new Error('challengeId is required.');
         }
-        const result = await sendEmailOtp(challengeId, transport);
-        return { ok: true, maskedTarget: result.maskedTarget } as T;
+        const rawChannel = typeof body.channel === 'string' ? body.channel.trim().toLowerCase() : '';
+        const channel = rawChannel === 'phone' || rawChannel === 'email' ? rawChannel : undefined;
+        const captchaCode =
+          typeof body.captchaCode === 'string' && body.captchaCode.trim()
+            ? body.captchaCode.trim()
+            : undefined;
+        const result = await sendEmailOtp(challengeId, transport, { channel, captchaCode });
+        return {
+          ok: true,
+          sent: result.sent,
+          channel: result.channel,
+          availableChannels: result.availableChannels,
+          maskedTarget: result.maskedTarget,
+          captchaImageBase64: result.captchaImageBase64,
+          otpSendNeedsCaptcha: result.otpSendNeedsCaptcha,
+          message: result.message,
+        } as T;
       }
 
       if (method === 'POST' && path === '/api/mi/logout') {

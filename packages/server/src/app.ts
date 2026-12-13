@@ -1078,9 +1078,21 @@ export function createApp(ctx: CreateAppContext): Hono<AppEnv> {
     if (entry.userId !== userId) {
       return c.json({ error: 'Challenge does not belong to the active user.' }, 403);
     }
+    const rawChannel = (asOptionalString(raw.channel) ?? '').trim().toLowerCase();
+    const channel = rawChannel === 'phone' || rawChannel === 'email' ? rawChannel : undefined;
+    const captchaCode = (asOptionalString(raw.captchaCode) ?? '').trim() || undefined;
     try {
-      const result = await sendEmailOtp(challengeId);
-      return c.json({ ok: true, maskedTarget: result.maskedTarget });
+      const result = await sendEmailOtp(challengeId, undefined, { channel, captchaCode });
+      return c.json({
+        ok: true,
+        sent: result.sent,
+        channel: result.channel,
+        availableChannels: result.availableChannels,
+        maskedTarget: result.maskedTarget,
+        captchaImageBase64: result.captchaImageBase64,
+        otpSendNeedsCaptcha: result.otpSendNeedsCaptcha,
+        message: result.message,
+      });
     } catch (err) {
       return c.json({ error: (err as Error).message }, 400);
     }

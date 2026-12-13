@@ -109,13 +109,17 @@ export function SettingsView({
   const [confirmDeleteMemberId, setConfirmDeleteMemberId] = useState<string | null>(null);
   const [captchaCode, setCaptchaCode] = useState('');
   const [otpCode, setOtpCode] = useState('');
+  const [otpSendCaptcha, setOtpSendCaptcha] = useState('');
   const [challenge, setChallenge] = useState<{
     type: 'otp' | 'captcha';
     challengeId: string;
     message: string;
+    channel?: 'email' | 'phone';
+    availableChannels?: Array<'email' | 'phone'>;
     maskedTarget?: string;
     notificationUrl?: string;
     captchaImageBase64?: string;
+    otpSendNeedsCaptcha?: boolean;
   } | null>(null);
   const [busy, setBusy] = useState(false);
   const [syncBusy, setSyncBusy] = useState(false);
@@ -262,6 +266,7 @@ export function SettingsView({
       setChallenge(null);
       setCaptchaCode('');
       setOtpCode('');
+      setOtpSendCaptcha('');
     }
     void refresh(() => active);
     return () => {
@@ -341,7 +346,17 @@ export function SettingsView({
   async function handlePasswordLogin(e: React.FormEvent) {
     e.preventDefault();
     if (challenge?.type === 'captcha' && !captchaCode.trim()) return;
-    if (challenge?.type === 'otp' && !otpCode.trim()) return;
+    if (challenge?.type === 'otp') {
+      if (challenge.otpSendNeedsCaptcha) {
+        if (!otpSendCaptcha.trim()) return;
+        await handleResendOtp({
+          channel: challenge.channel,
+          captchaCode: otpSendCaptcha.trim(),
+        });
+        return;
+      }
+      if (!otpCode.trim()) return;
+    }
     setError(null);
     setMessage(null);
     setBusy(true);
@@ -353,6 +368,7 @@ export function SettingsView({
         void trackMiLoginResult({ status: 'success', step: loginStep, region: otpRes.region });
         setPassword('');
         setOtpCode('');
+        setOtpSendCaptcha('');
         setChallenge(null);
         setMessage(t.loginSuccessQuickSync);
         await refresh();
@@ -378,12 +394,14 @@ export function SettingsView({
         setChallenge(res.challenge);
         setCaptchaCode('');
         setOtpCode('');
+        setOtpSendCaptcha('');
         return;
       }
       void trackMiLoginResult({ status: 'success', step: loginStep, region: res.region });
       setPassword('');
       setCaptchaCode('');
       setOtpCode('');
+      setOtpSendCaptcha('');
       setChallenge(null);
       setMessage(t.loginSuccessQuickSync);
       await refresh();
@@ -396,9 +414,15 @@ export function SettingsView({
       void trackMiLoginResult({ status: 'error', step: loginStep, error: err });
       // Server consumes & deletes captcha challengeId on submission; clear stale challenge
       // so the user isn't trapped resubmitting an expired challengeId.
-      if (challenge?.type === 'captcha') {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      if (
+        challenge?.type === 'captcha' ||
+        (challenge?.type === 'otp' && /verification session expired|sign in again/i.test(errMsg))
+      ) {
         setChallenge(null);
         setCaptchaCode('');
+        setOtpCode('');
+        setOtpSendCaptcha('');
       }
       handleApiError(err, setError);
     } finally {
@@ -406,18 +430,47 @@ export function SettingsView({
     }
   }
 
-  async function handleResendOtp() {
+  async function handleResendOtp(options?: { channel?: 'email' | 'phone'; captchaCode?: string }) {
     if (!challenge || challenge.type !== 'otp') return;
     setError(null);
+    setMessage(null);
     setBusy(true);
     try {
-      const res = await api.resendMiOtp(challenge.challengeId);
-      setMessage(
-        res.maskedTarget
-          ? t.otpResentTo.replace('{target}', res.maskedTarget)
-          : t.otpResentGeneric,
+      const res = await api.resendMiOtp(challenge.challengeId, options);
+      const nextChannel = res.channel ?? options?.channel ?? challenge.channel ?? 'email';
+      const nextAvailable = res.availableChannels ?? challenge.availableChannels;
+      const needsCaptcha = Boolean(res.otpSendNeedsCaptcha && res.captchaImageBase64);
+      setChallenge((prev) =>
+        prev && prev.type === 'otp'
+          ? {
+              ...prev,
+              channel: nextChannel,
+              availableChannels: nextAvailable,
+              maskedTarget: res.maskedTarget || prev.maskedTarget,
+              captchaImageBase64: needsCaptcha ? res.captchaImageBase64 : undefined,
+              otpSendNeedsCaptcha: needsCaptcha || undefined,
+              message: res.message || prev.message,
+            }
+          : prev,
       );
+      setOtpSendCaptcha('');
+      if (!needsCaptcha) {
+        setOtpCode('');
+        setMessage(
+          res.maskedTarget
+            ? t.otpResentTo.replace('{target}', res.maskedTarget)
+            : nextChannel === 'phone'
+              ? t.otpResentSmsGeneric
+              : t.otpResentGeneric,
+        );
+      }
     } catch (err) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      if (/verification session expired|sign in again/i.test(errMsg)) {
+        setChallenge(null);
+        setOtpCode('');
+        setOtpSendCaptcha('');
+      }
       handleApiError(err, setError);
     } finally {
       setBusy(false);
@@ -944,30 +997,72 @@ export function SettingsView({
               {challenge?.type === 'otp' && (
                 <div className="space-y-2.5 rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs text-amber-800 dark:border-amber-400/30 dark:text-amber-200">
                   <p>{challenge.message}</p>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    value={otpCode}
-                    onChange={(e) => setOtpCode(e.target.value)}
-                    placeholder={t.otpPlaceholder}
-                    className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-emerald-500 focus:outline-none dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:border-emerald-400/60"
-                  />
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
+                  {challenge.otpSendNeedsCaptcha && challenge.captchaImageBase64 ? (
+                    <div className="space-y-2">
+                      <img
+                        src={challenge.captchaImageBase64}
+                        alt="Xiaomi captcha"
+                        className="h-12 rounded bg-white p-1"
+                      />
+                      <input
+                        type="text"
+                        value={otpSendCaptcha}
+                        onChange={(e) => setOtpSendCaptcha(e.target.value)}
+                        placeholder={t.captchaLabel}
+                        className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-emerald-500 focus:outline-none dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:border-emerald-400/60"
+                      />
+                    </div>
+                  ) : (
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={otpCode}
+                      onChange={(e) => setOtpCode(e.target.value)}
+                      placeholder={
+                        challenge.channel === 'phone'
+                          ? t.otpPlaceholderSms
+                          : challenge.channel === 'email'
+                            ? t.otpPlaceholderEmail
+                            : t.otpPlaceholder
+                      }
+                      className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-emerald-500 focus:outline-none dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:border-emerald-400/60"
+                    />
+                  )}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         disabled={busy}
-                        onClick={handleResendOtp}
+                        onClick={() => void handleResendOtp({ channel: challenge.channel })}
                         className="rounded-lg border border-amber-500/40 px-2.5 py-1 text-[11px] font-medium text-amber-800 hover:bg-amber-500/15 disabled:opacity-50 dark:border-amber-300/30 dark:text-amber-200 dark:hover:bg-amber-400/10"
                       >
                         {t.resendOtp}
                       </button>
+                      {challenge.availableChannels &&
+                        challenge.availableChannels.length > 1 &&
+                        (() => {
+                          const altChannel = challenge.availableChannels.find(
+                            (ch) => ch !== (challenge.channel ?? 'email'),
+                          );
+                          if (!altChannel) return null;
+                          return (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleResendOtp({ channel: altChannel })}
+                              className="rounded-lg border border-amber-500/40 px-2.5 py-1 text-[11px] font-medium text-amber-800 hover:bg-amber-500/15 disabled:opacity-50 dark:border-amber-300/30 dark:text-amber-200 dark:hover:bg-amber-400/10"
+                            >
+                              {altChannel === 'phone' ? t.otpSwitchToSms : t.otpSwitchToEmail}
+                            </button>
+                          );
+                        })()}
                       <button
                         type="button"
                         disabled={busy}
                         onClick={() => {
                           setChallenge(null);
                           setOtpCode('');
+                          setOtpSendCaptcha('');
                           setError(null);
                         }}
                         className="rounded-lg border border-zinc-300 px-2.5 py-1 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100 disabled:opacity-50 dark:border-white/15 dark:text-zinc-300 dark:hover:bg-white/5"
@@ -975,16 +1070,6 @@ export function SettingsView({
                         {t.cancel}
                       </button>
                     </div>
-                    {challenge.notificationUrl && (
-                      <a
-                        href={challenge.notificationUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-[11px] font-semibold underline"
-                      >
-                        {t.verifyOnXiaomi} <ExternalLink className="h-3 w-3" />
-                      </a>
-                    )}
                   </div>
                 </div>
               )}
@@ -993,7 +1078,8 @@ export function SettingsView({
                 type="submit"
                 disabled={
                   busy ||
-                  (challenge?.type === 'otp' && !otpCode.trim()) ||
+                  (challenge?.type === 'otp' &&
+                    (challenge.otpSendNeedsCaptcha ? !otpSendCaptcha.trim() : !otpCode.trim())) ||
                   (challenge?.type === 'captcha' && !captchaCode.trim())
                 }
                 className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 py-2.5 text-xs font-semibold text-white transition active:scale-[0.99] hover:bg-emerald-500 disabled:opacity-60 dark:bg-emerald-500 dark:text-zinc-950 dark:hover:bg-emerald-400"
@@ -1005,7 +1091,9 @@ export function SettingsView({
                       ? t.verifyingOtp
                       : t.signingInMi
                     : challenge?.type === 'otp'
-                      ? t.verifyOtpBtn
+                      ? challenge.otpSendNeedsCaptcha
+                        ? t.otpSendWithCaptchaBtn
+                        : t.verifyOtpBtn
                       : t.signInMiShort}
                 </span>
               </button>
