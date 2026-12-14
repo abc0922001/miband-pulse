@@ -7,8 +7,15 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
 
-        window = UIWindow(windowScene: windowScene)
-        window?.rootViewController = AppBridgeViewController()
+        // Reuse the storyboard-instantiated UIWindow/AppBridgeViewController when present
+        // to avoid creating and discarding a duplicate Capacitor bridge on launch.
+        if window == nil {
+            let newWindow = UIWindow(windowScene: windowScene)
+            newWindow.rootViewController = AppBridgeViewController()
+            window = newWindow
+        } else if !(window?.rootViewController is AppBridgeViewController) {
+            window?.rootViewController = AppBridgeViewController()
+        }
         window?.makeKeyAndVisible()
 
         SceneDelegateProxy.shared.scene(scene, willConnectTo: session, options: connectionOptions)

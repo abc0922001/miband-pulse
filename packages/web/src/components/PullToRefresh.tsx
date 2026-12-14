@@ -16,7 +16,7 @@ const MAX_PULL = 96;
 const HOLDING_HEIGHT = 48;
 
 function isInteractiveTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
+  if (!(target instanceof Element)) return false;
   return Boolean(target.closest('input, textarea, select, [data-no-ptr="true"]'));
 }
 
@@ -30,8 +30,9 @@ export function PullToRefresh({
   children,
 }: PullToRefreshProps) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [pullDistance, setPullDistance] = useState(0);
-  const [isDragging, setIsDragging] = useState(false);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const indicatorRef = useRef<HTMLDivElement>(null);
+  const [ready, setReady] = useState(false);
   const [localRefreshing, setLocalRefreshing] = useState(false);
 
   const stateRef = useRef({
@@ -40,6 +41,7 @@ export function PullToRefresh({
     startX: 0,
     startY: 0,
     pullDistance: 0,
+    ready: false,
     enabled,
     busy: false,
     onRefresh,
@@ -49,9 +51,39 @@ export function PullToRefresh({
   stateRef.current.busy = refreshing || localRefreshing;
   stateRef.current.onRefresh = onRefresh;
 
+  const applyVisualOffset = (offsetPx: number, animate: boolean) => {
+    const contentEl = contentRef.current;
+    const indicatorEl = indicatorRef.current;
+    const transition = animate ? 'transform 200ms ease-out, opacity 200ms ease-out' : 'none';
+    if (contentEl) {
+      contentEl.style.willChange = offsetPx > 0 || animate ? 'transform' : 'auto';
+      contentEl.style.transition = animate ? 'transform 200ms ease-out' : 'none';
+      contentEl.style.transform = offsetPx > 0 ? `translate3d(0, ${offsetPx}px, 0)` : '';
+      if (offsetPx <= 0 && animate) {
+        window.setTimeout(() => {
+          if (contentRef.current && !contentRef.current.style.transform) {
+            contentRef.current.style.willChange = 'auto';
+          }
+        }, 220);
+      }
+    }
+    if (indicatorEl) {
+      const opacity = offsetPx <= 0 ? 0 : Math.min(1, offsetPx / 34);
+      indicatorEl.style.transition = transition;
+      indicatorEl.style.opacity = String(opacity);
+      indicatorEl.style.transform = `translate3d(0, ${Math.max(0, offsetPx - HOLDING_HEIGHT)}px, 0)`;
+    }
+  };
+
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
+
+    function clearLock() {
+      if (document.documentElement.dataset.gestureLock === 'ptr') {
+        delete document.documentElement.dataset.gestureLock;
+      }
+    }
 
     function onTouchStart(e: TouchEvent) {
       const s = stateRef.current;
@@ -69,18 +101,22 @@ export function PullToRefresh({
     function onTouchMove(e: TouchEvent) {
       const s = stateRef.current;
       if (!s.armed || e.touches.length !== 1) return;
+      if (document.documentElement.dataset.gestureLock === 'swipe') {
+        s.armed = false;
+        return;
+      }
 
       const dx = e.touches[0].clientX - s.startX;
       const dy = e.touches[0].clientY - s.startY;
 
       if (!s.pulling) {
-        if (dy <= 0 || Math.abs(dx) > Math.abs(dy)) {
+        if (dy <= 0 || Math.abs(dx) * 1.15 > dy) {
           s.armed = false;
           return;
         }
         if (dy > 8 && window.scrollY <= 2) {
           s.pulling = true;
-          setIsDragging(true);
+          document.documentElement.dataset.gestureLock = 'ptr';
         } else {
           return;
         }
@@ -88,18 +124,43 @@ export function PullToRefresh({
 
       if (s.pulling) {
         if (dy <= 0) {
+          s.pulling = false;
           s.pullDistance = 0;
-          setPullDistance(0);
+          if (s.ready) {
+            s.ready = false;
+            setReady(false);
+          }
+          clearLock();
+          applyVisualOffset(0, false);
           return;
         }
         if (e.cancelable) {
           e.preventDefault();
         }
-        // Gentle rubber-band resistance for native spring feel
+        // Gentle rubber-band resistance driven purely via GPU transform (zero layout reflows)
         const damped = Math.min(MAX_PULL, Math.round(Math.pow(Math.max(0, dy - 8), 0.86) * 1.12));
         s.pullDistance = damped;
-        setPullDistance(damped);
+        const nextReady = damped >= TRIGGER_THRESHOLD;
+        if (nextReady !== s.ready) {
+          s.ready = nextReady;
+          setReady(nextReady);
+        }
+        applyVisualOffset(damped, false);
       }
+    }
+
+    function onTouchCancel() {
+      const s = stateRef.current;
+      if (!s.armed && !s.pulling) return;
+      s.armed = false;
+      s.pulling = false;
+      s.pullDistance = 0;
+      if (s.ready) {
+        s.ready = false;
+        setReady(false);
+      }
+      clearLock();
+      applyVisualOffset(0, true);
     }
 
     function onTouchEnd() {
@@ -110,49 +171,51 @@ export function PullToRefresh({
       s.armed = false;
       s.pulling = false;
       s.pullDistance = 0;
-      setIsDragging(false);
+      if (s.ready) {
+        s.ready = false;
+        setReady(false);
+      }
+      clearLock();
 
       if (wasPulling && finalDist >= TRIGGER_THRESHOLD && !s.busy) {
         setLocalRefreshing(true);
-        setPullDistance(HOLDING_HEIGHT);
+        applyVisualOffset(HOLDING_HEIGHT, true);
         void Promise.resolve(s.onRefresh()).finally(() => {
           setLocalRefreshing(false);
-          setPullDistance(0);
+          applyVisualOffset(0, true);
         });
       } else {
-        setPullDistance(0);
+        applyVisualOffset(0, true);
       }
     }
 
     el.addEventListener('touchstart', onTouchStart, { passive: true });
     el.addEventListener('touchmove', onTouchMove, { passive: false });
     el.addEventListener('touchend', onTouchEnd, { passive: true });
-    el.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    el.addEventListener('touchcancel', onTouchCancel, { passive: true });
 
     return () => {
+      clearLock();
       el.removeEventListener('touchstart', onTouchStart);
       el.removeEventListener('touchmove', onTouchMove);
       el.removeEventListener('touchend', onTouchEnd);
-      el.removeEventListener('touchcancel', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchCancel);
     };
   }, []);
 
   const isActiveRefresh = localRefreshing;
-  const ready = pullDistance >= TRIGGER_THRESHOLD;
-  const displayHeight = isActiveRefresh ? HOLDING_HEIGHT : pullDistance;
-  const opacity = isActiveRefresh ? 1 : Math.min(1, pullDistance / 34);
 
   return (
-    <div ref={containerRef} className="relative">
+    <div ref={containerRef} className="relative overflow-x-clip">
       <div
+        ref={indicatorRef}
         aria-live="polite"
         style={{
-          height: `${displayHeight}px`,
-          opacity,
+          height: `${HOLDING_HEIGHT}px`,
+          opacity: isActiveRefresh ? 1 : 0,
+          transform: `translate3d(0, ${isActiveRefresh ? 0 : -HOLDING_HEIGHT}px, 0)`,
         }}
-        className={`flex items-center justify-center overflow-hidden ${
-          isDragging ? '' : 'transition-[height,opacity] duration-200 ease-out'
-        }`}
+        className="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center justify-center will-change-transform"
       >
         <div
           className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-[11px] font-medium shadow-xs ${
@@ -175,7 +238,9 @@ export function PullToRefresh({
           </span>
         </div>
       </div>
-      {children}
+      <div ref={contentRef}>
+        {children}
+      </div>
     </div>
   );
 }

@@ -1,6 +1,6 @@
 {
   "name": "miband-pulse",
-  "version": "0.1.7",
+  "version": "0.2.6",
   "license": "CC-BY-NC-SA-4.0",
   "private": true,
   "description": "Open-source Mi Band HRV, Recovery, Strain & Sleep analytics — Android APK, iOS IPA & Self-hosted Docker/PWA",
@@ -23,10 +23,13 @@
     "version:sync": "node scripts/sync-version.mjs",
     "version:check": "node scripts/sync-version.mjs --check",
     "start": "npm run start -w @miband-pulse/server",
-    "typecheck": "npm run build -w @miband-pulse/core && npm run typecheck -w @miband-pulse/server && npm run typecheck -w @miband-pulse/web && npm run typecheck -w @miband-pulse/mobile",
+    "typecheck": "npm run build -w @miband-pulse/core && npm run typecheck -w @miband-pulse/core && npm run typecheck -w @miband-pulse/server && npm run typecheck -w @miband-pulse/web && npm run typecheck -w @miband-pulse/mobile",
+    "lint:arch": "node scripts/check-architecture.mjs",
     "test": "vitest run",
     "telemetry:verify": "node scripts/verify-umami.mjs",
-    "build:pages": "npm run build:demo -w @miband-pulse/web && node scripts/build-site.mjs"
+    "audit:i18n-ui": "node .agents/skills/i18n-ui-audit/scripts/audit-i18n-layout.mjs",
+    "screenshots:update": "node .agents/skills/site-screenshots/scripts/capture-screenshots.mjs",
+    "build:pages": "npm run build -w @miband-pulse/core && npm run build:demo -w @miband-pulse/web && npm run build:demo:nightly -w @miband-pulse/web && node scripts/build-site.mjs"
   },
   "devDependencies": {
     "concurrently": "^9.1.2",

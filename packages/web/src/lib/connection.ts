@@ -1,3 +1,4 @@
+import { isSupportedLang, Lang, resolveBrowserLang } from './i18n';
 import { AuthUser } from './types';
 
 const STORAGE_KEY = 'miband_pulse_session_v1';
@@ -29,20 +30,51 @@ export function loadSession(): SavedSession | null {
 }
 
 export function saveSession(session: SavedSession): void {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
+  } catch {
+    // Ignore storage quota or restricted-WebView errors
+  }
 }
 
 export function clearSession(): void {
-  localStorage.removeItem(STORAGE_KEY);
-  localStorage.removeItem(LEGACY_STORAGE_KEY);
+  try {
+    localStorage.removeItem(STORAGE_KEY);
+    localStorage.removeItem(LEGACY_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
 }
 
-export function loadSavedLang(): 'zh-TW' | 'en' {
-  const raw = localStorage.getItem(LANG_KEY);
-  if (raw === 'en' || raw === 'zh-TW') return raw;
-  return navigator.language.toLowerCase().startsWith('zh') ? 'zh-TW' : 'en';
+export function loadSavedLang(): Lang {
+  try {
+    const raw = localStorage.getItem(LANG_KEY);
+    if (isSupportedLang(raw)) return raw;
+  } catch {
+    // Ignore storage errors
+  }
+  const browserLang = typeof navigator !== 'undefined' ? navigator.language ?? '' : '';
+  return resolveBrowserLang(browserLang);
 }
 
-export function saveLang(lang: 'zh-TW' | 'en'): void {
-  localStorage.setItem(LANG_KEY, lang);
+export function saveLang(lang: Lang): void {
+  try {
+    localStorage.setItem(LANG_KEY, lang);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function resolveInitialLang(): Lang {
+  if (typeof window !== 'undefined' && window.location?.search) {
+    const param = new URLSearchParams(window.location.search).get('lang');
+    if (param) {
+      if (isSupportedLang(param)) return param;
+      const normalized = param.trim().toLowerCase();
+      if (normalized === 'en' || normalized.startsWith('zh')) {
+        return resolveBrowserLang(param);
+      }
+    }
+  }
+  return loadSavedLang();
 }

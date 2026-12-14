@@ -4,7 +4,7 @@ import { copy, Lang } from '../lib/i18n';
 
 const DISMISS_KEY = 'miband_pulse_install_banner_dismissed_v1';
 
-interface BeforeInstallPromptEvent extends Event {
+export interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
@@ -28,9 +28,15 @@ function detectIosPlatform(): { isIos: boolean; isIosNonSafari: boolean } {
 
 interface InstallBannerProps {
   lang: Lang;
+  deferredPrompt?: BeforeInstallPromptEvent | null;
+  onClearPrompt?: () => void;
 }
 
-export function InstallBanner({ lang }: InstallBannerProps) {
+export function InstallBanner({
+  lang,
+  deferredPrompt: externalPrompt = null,
+  onClearPrompt,
+}: InstallBannerProps) {
   const t = copy[lang];
   const [visible, setVisible] = useState<boolean>(() => {
     if (isRunningStandalone()) return false;
@@ -40,13 +46,14 @@ export function InstallBanner({ lang }: InstallBannerProps) {
       return true;
     }
   });
-  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [localPrompt, setLocalPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const deferredPrompt = externalPrompt ?? localPrompt;
   const { isIos, isIosNonSafari } = detectIosPlatform();
 
   useEffect(() => {
     function handleBeforeInstallPrompt(e: Event) {
       e.preventDefault();
-      setDeferredPrompt(e as BeforeInstallPromptEvent);
+      setLocalPrompt(e as BeforeInstallPromptEvent);
     }
 
     function handleAppInstalled() {
@@ -55,7 +62,8 @@ export function InstallBanner({ lang }: InstallBannerProps) {
       } catch {
         // ignore storage errors
       }
-      setDeferredPrompt(null);
+      setLocalPrompt(null);
+      onClearPrompt?.();
       setVisible(false);
     }
 
@@ -65,9 +73,14 @@ export function InstallBanner({ lang }: InstallBannerProps) {
       window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
       window.removeEventListener('appinstalled', handleAppInstalled);
     };
-  }, []);
+  }, [onClearPrompt]);
+
+  const isTouchMobile =
+    typeof navigator !== 'undefined' &&
+    (/android|iphone|ipad|ipod|mobile/i.test(navigator.userAgent) || isIos);
 
   if (!visible) return null;
+  if (!deferredPrompt && !isTouchMobile) return null;
 
   function handleDismiss() {
     try {
@@ -80,11 +93,17 @@ export function InstallBanner({ lang }: InstallBannerProps) {
 
   async function handleInstallClick() {
     if (!deferredPrompt) return;
-    await deferredPrompt.prompt();
-    const choice = await deferredPrompt.userChoice;
-    setDeferredPrompt(null);
-    if (choice.outcome === 'accepted') {
-      handleDismiss();
+    try {
+      await deferredPrompt.prompt();
+      const choice = await deferredPrompt.userChoice;
+      if (choice.outcome === 'accepted') {
+        handleDismiss();
+      }
+    } catch {
+      // Prompt may already have been consumed or cancelled by the browser
+    } finally {
+      setLocalPrompt(null);
+      onClearPrompt?.();
     }
   }
 

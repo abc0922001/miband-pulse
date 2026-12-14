@@ -1,7 +1,8 @@
 import { Calendar, ChevronLeft, ChevronRight } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { copy, Lang } from '../lib/i18n';
+import { useDismissableOverlay } from '../hooks/useDismissableOverlay';
+import { copy, isChineseLang, Lang } from '../lib/i18n';
 import { RecoveryResult } from '../lib/types';
 
 interface DatePickerPopoverProps {
@@ -124,30 +125,19 @@ export function DatePickerPopover({
     };
   }, [open, viewYear, viewMonth]);
 
-  useEffect(() => {
-    if (!open) return;
-
-    const handlePointerDown = (e: PointerEvent) => {
-      const target = e.target as Node;
-      if (triggerRef.current?.contains(target) || panelRef.current?.contains(target)) {
-        return;
-      }
-      setOpen(false);
-    };
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
-    };
-
-    document.addEventListener('pointerdown', handlePointerDown);
-    document.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('pointerdown', handlePointerDown);
-      document.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [open]);
+  useDismissableOverlay({
+    open,
+    onDismiss: () => setOpen(false),
+    refs: [triggerRef, panelRef],
+  });
 
   const todayYM = parseIsoYearMonth(todayDate);
+  const effectiveTodayDate =
+    todayDate ||
+    (() => {
+      const now = new Date();
+      return `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
+    })();
   const canGoNextMonth =
     viewYear < todayYM.year || (viewYear === todayYM.year && viewMonth < todayYM.month);
 
@@ -164,9 +154,9 @@ export function DatePickerPopover({
 
   const firstWeekday = new Date(viewYear, viewMonth, 1).getDay();
   const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
-  const weekdays = lang === 'zh-TW' ? WEEKDAYS_ZH : WEEKDAYS_EN;
+  const weekdays = isChineseLang(lang) ? WEEKDAYS_ZH : WEEKDAYS_EN;
   const monthTitle =
-    lang === 'zh-TW' ? `${viewYear}年${viewMonth + 1}月` : `${MONTHS_EN[viewMonth]} ${viewYear}`;
+    isChineseLang(lang) ? `${viewYear}年${viewMonth + 1}月` : `${MONTHS_EN[viewMonth]} ${viewYear}`;
 
   const cells: Array<number | null> = [];
   for (let i = 0; i < firstWeekday; i++) cells.push(null);
@@ -181,7 +171,7 @@ export function DatePickerPopover({
         aria-label={t.selectDate}
         aria-expanded={open}
         aria-haspopup="dialog"
-        className="flex h-8 items-center gap-1.5 whitespace-nowrap rounded-full border border-zinc-200 bg-white px-2.5 text-sm font-semibold text-zinc-900 shadow-xs transition-colors hover:bg-zinc-100 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100 dark:shadow-none dark:hover:bg-zinc-800"
+        className="flex h-9 items-center gap-1.5 whitespace-nowrap rounded-full border border-zinc-200 bg-white px-3 text-sm font-semibold text-zinc-900 shadow-xs transition-colors hover:bg-zinc-100 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100 dark:shadow-none dark:hover:bg-zinc-800"
       >
         <Calendar className="h-3.5 w-3.5 shrink-0 text-zinc-400 dark:text-zinc-500" />
         <span className="tabular-nums">{label}</span>
@@ -199,14 +189,15 @@ export function DatePickerPopover({
                 ? { top: `${pos.top}px`, left: `${pos.left}px`, visibility: 'visible' }
                 : { top: '0px', left: '0px', visibility: 'hidden' }
             }
-            className="fixed z-50 w-[280px] rounded-2xl border border-zinc-200 bg-white p-3.5 shadow-xl dark:border-white/10 dark:bg-zinc-900 dark:shadow-2xl"
+            className="fixed z-50 w-[min(280px,calc(100vw-24px))] rounded-2xl border border-zinc-200 bg-white p-3.5 shadow-xl dark:border-white/10 dark:bg-zinc-900 dark:shadow-2xl"
           >
             {/* Month navigation */}
             <div className="mb-2.5 flex items-center justify-between">
               <button
                 type="button"
+                aria-label={t.prevMonth}
                 onClick={() => shiftMonth(-1)}
-                className="flex h-7 w-7 items-center justify-center rounded-full text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                className="flex h-8 w-8 items-center justify-center rounded-full text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800"
               >
                 <ChevronLeft className="h-4 w-4" />
               </button>
@@ -215,9 +206,10 @@ export function DatePickerPopover({
               </span>
               <button
                 type="button"
+                aria-label={t.nextMonth}
                 disabled={!canGoNextMonth}
                 onClick={() => shiftMonth(1)}
-                className="flex h-7 w-7 items-center justify-center rounded-full text-zinc-600 hover:bg-zinc-100 disabled:opacity-30 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                className="flex h-8 w-8 items-center justify-center rounded-full text-zinc-600 hover:bg-zinc-100 disabled:opacity-30 dark:text-zinc-300 dark:hover:bg-zinc-800"
               >
                 <ChevronRight className="h-4 w-4" />
               </button>
@@ -228,7 +220,7 @@ export function DatePickerPopover({
               {weekdays.map((wd) => (
                 <div
                   key={wd}
-                  className="py-1 text-[11px] font-medium text-zinc-400 dark:text-zinc-500"
+                  className="py-1 text-[11px] font-medium text-zinc-500 dark:text-zinc-400"
                 >
                   {wd}
                 </div>
@@ -242,9 +234,9 @@ export function DatePickerPopover({
                   return <div key={`blank-${idx}`} className="h-9" />;
                 }
                 const iso = `${viewYear}-${pad2(viewMonth + 1)}-${pad2(day)}`;
-                const isFuture = Boolean(todayDate && iso > todayDate);
+                const isFuture = iso > effectiveTodayDate;
                 const isSelected = iso === selectedDate;
-                const isCurrentToday = iso === todayDate;
+                const isCurrentToday = iso === effectiveTodayDate;
                 const dotClass = zoneDotClass(dayZones?.[iso], isSelected);
 
                 return (

@@ -90,30 +90,65 @@ export function createCapacitorHttpTransport(): MiHttpTransport {
         };
       }
 
-      // Fallback to built-in CapacitorHttp plugin
-      const res = await CapacitorHttp.request({
-        url: req.url,
-        method,
-        headers: req.headers,
-        data: req.body,
-        disableRedirects,
-        responseType: responseType === 'bytes' ? 'arraybuffer' : 'text',
-        connectTimeout: timeoutMs,
-        readTimeout: timeoutMs,
-      });
+      // Fallback to built-in CapacitorHttp plugin — enforce the same HTTPS Xiaomi/Mi host allowlist
+      // as our native MiHttp plugin and normalize timeout/network error prefixes for retry logic.
+      let parsedUrl: URL;
+      try {
+        parsedUrl = new URL(req.url);
+      } catch {
+        throw new Error('Invalid request URL.');
+      }
+      const host = parsedUrl.hostname.toLowerCase();
+      const allowedHost =
+        parsedUrl.protocol === 'https:' &&
+        (host === 'xiaomi.com' ||
+          host.endsWith('.xiaomi.com') ||
+          host === 'mi.com' ||
+          host.endsWith('.mi.com'));
+      if (!allowedHost) {
+        throw new Error(`Blocked request to non-Xiaomi host: ${parsedUrl.hostname}`);
+      }
+
+      let res;
+      try {
+        res = await CapacitorHttp.request({
+          url: req.url,
+          method,
+          headers: req.headers,
+          data: req.body,
+          disableRedirects,
+          responseType: responseType === 'bytes' ? 'arraybuffer' : 'text',
+          connectTimeout: timeoutMs,
+          readTimeout: timeoutMs,
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (/timeout|timed?\s*out|aborted/i.test(msg)) {
+          throw new Error(`[timeout] ${msg}`);
+        }
+        throw new Error(`[network] ${msg}`);
+      }
 
       const headers = normalizeHeaders(res.headers);
       const setCookies = splitSetCookieHeaders(headers['set-cookie']);
 
       if (responseType === 'bytes') {
         const b64 = typeof res.data === 'string' ? res.data : '';
+        let bytes: Uint8Array = new Uint8Array(0);
+        if (b64 && res.status >= 200 && res.status < 300) {
+          try {
+            bytes = base64ToBytes(b64);
+          } catch {
+            bytes = new Uint8Array(0);
+          }
+        }
         return {
           status: res.status,
           ok: res.status >= 200 && res.status < 300,
           headers,
           setCookies,
           text: '',
-          bytes: b64 ? base64ToBytes(b64) : new Uint8Array(0),
+          bytes,
         };
       }
 

@@ -1,5 +1,7 @@
+import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   AnalyticsApiSource,
@@ -8,6 +10,9 @@ import {
   HeartbeatSnapshot,
   installAgeBucket,
   isAnalyticsEnabled,
+  isAnalyticsVersionUpgrade,
+  normalizeAnalyticsVersion,
+  resetAnalyticsFallbackCacheForTests,
   sanitizeAnalyticsDeviceModel,
   setAnalyticsEnabled,
   trackHeartbeat,
@@ -15,6 +20,7 @@ import {
   trackMiRegionChanged,
   trackSyncFailure,
   UMAMI_ENDPOINT,
+  UMAMI_FALLBACK_ENDPOINT,
   UMAMI_HOSTNAME,
   UMAMI_WEBSITE_ID,
 } from '../lib/analytics';
@@ -102,6 +108,7 @@ describe('Umami cookieless anonymous app analytics', () => {
 
   beforeEach(() => {
     storage.clear();
+    resetAnalyticsFallbackCacheForTests();
     Object.defineProperty(globalThis, 'localStorage', {
       value: storage,
       configurable: true,
@@ -177,10 +184,19 @@ describe('Umami cookieless anonymous app analytics', () => {
     expect((next[1].data as Record<string, unknown>).install_age).toBe('1-7d');
   });
 
-  it('treats devices upgrading from the pre-UUID ping as existing users (no install event)', async () => {
+  it('treats devices upgrading from the pre-UUID ping as existing users (app_updated, no install event)', async () => {
     storage.setItem('miband_pulse_analytics_last_ping_v1', String(NOW - 5 * DAY));
     const calls: Call[] = [];
-    expect(await heartbeat(createMockFetch(calls), NOW)).toEqual(['daily_active', 'monthly_active']);
+    expect(await heartbeat(createMockFetch(calls), NOW)).toEqual([
+      'app_updated',
+      'daily_active',
+      'monthly_active',
+    ]);
+    const events = umamiEvents(calls);
+    expect(events[1]).toMatchObject({
+      name: 'app_updated',
+      data: { mode: 'mobile', platform: 'android', from_version: 'legacy', version: '0.2.0' },
+    });
   });
 
   it('uses the server-issued instance UUID and acks only after Umami accepts', async () => {
@@ -278,6 +294,10 @@ describe('Umami cookieless anonymous app analytics', () => {
     expect(installAgeBucket(NOW, NOW + 31 * DAY)).toBe('31d+');
     expect(classifyErrorMessage('Failed to fetch')).toBe('network');
     expect(classifyErrorMessage('Invalid verification code')).toBe('otp_invalid');
+    expect(classifyErrorMessage('OTP verification failed (code 2)')).toBe('otp_invalid');
+    expect(classifyErrorMessage('验证码错误 (code 70014)')).toBe('otp_invalid');
+    expect(classifyErrorMessage('Xiaomi error 87001')).toBe('captcha');
+    expect(classifyErrorMessage('用户名或密码不正确')).toBe('invalid_credentials');
     expect(classifyErrorMessage('Mi session expired, please log in again')).toBe('auth_expired');
     expect(classifyErrorMessage('')).toBe('other');
   });
@@ -727,5 +747,467 @@ describe('Umami cookieless anonymous app analytics', () => {
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+
+  it('treats missing syncStatus/lastSyncAt (undefined) as not ready for daily_active', async () => {
+    const api: AnalyticsApiSource = {
+      getMiStatus: async () =>
+        ({
+          connected: true,
+          userId: '12345',
+          region: 'sg',
+          healthHost: 'sg.hlth.io.mi.com',
+          syncing: false,
+          syncStatus: undefined,
+        }) as unknown as MiStatusResponse,
+      getToday: async () => {
+        throw new Error('getToday should not be called before initial sync');
+      },
+      getTrends: async () => {
+        throw new Error('getTrends should not be called');
+      },
+    };
+    const snap = await collectAnalyticsSnapshot(api);
+    expect(snap.readyForDaily).toBe(false);
+  });
+
+  it('queues a follow-up heartbeat when triggered while another heartbeat is in flight', async () => {
+    let resolveFirst!: (val: HeartbeatSnapshot) => void;
+    const firstSnapshotPromise = new Promise<HeartbeatSnapshot>((r) => {
+      resolveFirst = r;
+    });
+    const calls: Call[] = [];
+    const fetchImpl = createMockFetch(calls);
+
+    // 1st heartbeat runs while sync hasn't settled -> sends only `install`
+    const p1 = trackHeartbeat({
+      lang: 'en',
+      theme: 'dark',
+      force: true,
+      nowMs: NOW,
+      versionOverride: '0.1.7',
+      fetchImpl,
+      getSnapshot: () => firstSnapshotPromise,
+    });
+
+    // 2nd heartbeat arrives mid-flight right as sync finishes -> gets queued and sends daily + monthly
+    const p2 = trackHeartbeat({
+      lang: 'en',
+      theme: 'dark',
+      force: true,
+      nowMs: NOW,
+      versionOverride: '0.1.7',
+      fetchImpl,
+      getSnapshot: async () => snapshot,
+    });
+
+    resolveFirst({
+      miConnected: true,
+      miRegion: 'sg',
+      workouts7d: 0,
+      hasHrv: false,
+      syncing: true,
+      readyForDaily: false,
+    });
+
+    const [res1, res2] = await Promise.all([p1, p2]);
+    expect(res1).toEqual(['install', 'daily_active', 'monthly_active']);
+    expect(res2).toEqual(['install', 'daily_active', 'monthly_active']);
+  });
+
+  it('acks already-sent server periods even if a later event throws a network error', async () => {
+    registerLocalApiAdapter(null);
+    const ackPayloads: Array<Record<string, unknown>> = [];
+    let umamiSendCount = 0;
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = String(input);
+      const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      if (url === '/api/telemetry/claim') {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            instanceId: '22222222-3333-4444-8555-666666666666',
+            instanceCreatedAt: Math.floor((NOW - 10 * DAY) / 1000),
+            claims: { install: false, daily: true, monthly: true },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === '/api/telemetry/ack') {
+        ackPayloads.push(body);
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      umamiSendCount++;
+      // 1 = pageview (ok), 2 = daily_active (ok), 3+ = monthly_active primary & fallback drop!
+      if (umamiSendCount >= 3) {
+        throw new Error('network dropped mid-batch');
+      }
+      return new Response(JSON.stringify({ cache: 'tok_partial' }), { status: 200 });
+    };
+
+    const sent = await heartbeat(fetchImpl, NOW, 'mp_tok');
+    expect(sent).toEqual(['daily_active']);
+    expect(ackPayloads).toEqual([{ install: false, daily: true, monthly: false }]);
+  });
+
+  it('does not mint a local UUID or emit duplicate install on server /api/telemetry/claim 503/401 errors', async () => {
+    registerLocalApiAdapter(null);
+    const umamiCalls: string[] = [];
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url === '/api/telemetry/claim') {
+        return new Response(JSON.stringify({ error: 'temporary outage' }), { status: 503 });
+      }
+      umamiCalls.push(url);
+      return new Response(JSON.stringify({ cache: 'should-not-run' }), { status: 200 });
+    };
+
+    const sent = await heartbeat(fetchImpl, NOW, 'mp_tok');
+    expect(sent).toEqual([]);
+    expect(umamiCalls).toHaveLength(0);
+    expect(localStorage.getItem('miband_pulse_analytics_install_v1')).toBeNull();
+  });
+
+  it('drains a 3rd heartbeat trigger arriving while the 2nd queued heartbeat is running', async () => {
+    let resolveFirst!: (val: HeartbeatSnapshot) => void;
+    const firstSnapshotPromise = new Promise<HeartbeatSnapshot>((r) => {
+      resolveFirst = r;
+    });
+    let resolveSecond!: (val: HeartbeatSnapshot) => void;
+    const secondSnapshotPromise = new Promise<HeartbeatSnapshot>((r) => {
+      resolveSecond = r;
+    });
+    const calls: Call[] = [];
+    const fetchImpl = createMockFetch(calls);
+
+    const p1 = trackHeartbeat({
+      lang: 'en',
+      theme: 'dark',
+      force: true,
+      nowMs: NOW,
+      versionOverride: '0.1.8',
+      fetchImpl,
+      getSnapshot: () => firstSnapshotPromise,
+    });
+
+    // 2nd trigger queued while 1st is running (still syncing)
+    void trackHeartbeat({
+      lang: 'en',
+      theme: 'dark',
+      force: true,
+      nowMs: NOW,
+      versionOverride: '0.1.8',
+      fetchImpl,
+      getSnapshot: () => {
+        // 3rd trigger arrives mid-flight while 2nd is running and now sync is ready!
+        void trackHeartbeat({
+          lang: 'en',
+          theme: 'dark',
+          force: true,
+          nowMs: NOW,
+          versionOverride: '0.1.8',
+          fetchImpl,
+          getSnapshot: async () => snapshot,
+        });
+        return secondSnapshotPromise;
+      },
+    });
+
+    resolveFirst({
+      miConnected: true,
+      miRegion: 'sg',
+      workouts7d: 0,
+      hasHrv: false,
+      syncing: true,
+      readyForDaily: false,
+    });
+
+    await new Promise((r) => setTimeout(r, 10));
+    resolveSecond({
+      miConnected: true,
+      miRegion: 'sg',
+      workouts7d: 0,
+      hasHrv: false,
+      syncing: true,
+      readyForDaily: false,
+    });
+
+    const sent = await p1;
+    expect(sent).toEqual(['install', 'daily_active', 'monthly_active']);
+  });
+
+  it('sends directly to Umami Cloud first and never touches fallback proxy when primary succeeds', async () => {
+    const calls: Call[] = [];
+    const fetchImpl = createMockFetch(calls);
+
+    const sent = await heartbeat(fetchImpl, NOW);
+    expect(sent).toEqual(['install', 'daily_active', 'monthly_active']);
+    expect(calls.every((c) => c.url === UMAMI_ENDPOINT)).toBe(true);
+    expect(calls.some((c) => c.url === UMAMI_FALLBACK_ENDPOINT)).toBe(false);
+  });
+
+  it('falls back to the edge proxy on DNS/network failure and stays sticky for the rest of the batch', async () => {
+    const attemptedUrls: string[] = [];
+    const deliveredEvents: Array<string | undefined> = [];
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = String(input);
+      attemptedUrls.push(url);
+      if (url === UMAMI_ENDPOINT) {
+        throw new TypeError('Failed to fetch');
+      }
+      const parsed = JSON.parse(String(init?.body ?? '{}')) as { payload?: { name?: string } };
+      deliveredEvents.push(parsed.payload?.name);
+      return new Response(JSON.stringify({ cache: 'tok_proxy_1' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    };
+
+    const sent = await heartbeat(fetchImpl, NOW);
+    expect(sent).toEqual(['install', 'daily_active', 'monthly_active']);
+    // Only the initial pageview attempted primary; subsequent events went straight to fallback.
+    expect(attemptedUrls).toEqual([
+      UMAMI_ENDPOINT,
+      UMAMI_FALLBACK_ENDPOINT,
+      UMAMI_FALLBACK_ENDPOINT,
+      UMAMI_FALLBACK_ENDPOINT,
+      UMAMI_FALLBACK_ENDPOINT,
+    ]);
+    expect(deliveredEvents).toEqual([undefined, 'install', 'daily_active', 'monthly_active']);
+  });
+
+  it('falls back to the edge proxy on upstream 5xx errors', async () => {
+    const attemptedUrls: string[] = [];
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input);
+      attemptedUrls.push(url);
+      if (url === UMAMI_ENDPOINT) {
+        return new Response('upstream unavailable', { status: 503 });
+      }
+      return new Response(JSON.stringify({ cache: 'tok_503_fb' }), { status: 200 });
+    };
+
+    const ok = await trackMiLoginResult(
+      { status: 'success', step: 'password', region: 'sg' },
+      { force: true, versionOverride: '0.2.2', fetchImpl },
+    );
+    expect(ok).toBe(true);
+    expect(attemptedUrls).toEqual([UMAMI_ENDPOINT, UMAMI_FALLBACK_ENDPOINT]);
+  });
+
+  it('does not retry on fallback proxy when primary returns 400', async () => {
+    const attemptedUrls: string[] = [];
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input);
+      attemptedUrls.push(url);
+      return new Response('bad request', { status: 400 });
+    };
+
+    const ok = await trackMiLoginResult(
+      { status: 'success', step: 'password', region: 'sg' },
+      { force: true, versionOverride: '0.2.2', fetchImpl },
+    );
+    expect(ok).toBe(false);
+    expect(attemptedUrls).toEqual([UMAMI_ENDPOINT]);
+  });
+
+  it('falls back to the edge proxy when primary returns synthetic 403 or 451 blocker responses', async () => {
+    for (const status of [403, 451]) {
+      resetAnalyticsFallbackCacheForTests();
+      const attemptedUrls: string[] = [];
+      const fetchImpl: typeof fetch = async (input) => {
+        const url = String(input);
+        attemptedUrls.push(url);
+        if (url === UMAMI_ENDPOINT) {
+          return new Response('blocked', { status });
+        }
+        return new Response(JSON.stringify({ cache: `tok_${status}_fb` }), { status: 200 });
+      };
+
+      const ok = await trackMiLoginResult(
+        { status: 'success', step: 'password', region: 'sg' },
+        { force: true, versionOverride: '0.2.2', fetchImpl },
+      );
+      expect(ok).toBe(true);
+      expect(attemptedUrls).toEqual([UMAMI_ENDPOINT, UMAMI_FALLBACK_ENDPOINT]);
+    }
+  });
+
+  it('disables default production fallback when endpointOverride is explicitly provided', async () => {
+    const attemptedUrls: string[] = [];
+    const customEndpoint = 'http://127.0.0.1:3999/api/send';
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input);
+      attemptedUrls.push(url);
+      throw new TypeError('connection refused');
+    };
+
+    const ok = await trackMiLoginResult(
+      { status: 'success', step: 'password', region: 'sg' },
+      { force: true, versionOverride: '0.2.2', endpointOverride: customEndpoint, fetchImpl },
+    );
+    expect(ok).toBe(false);
+    expect(attemptedUrls).toEqual([customEndpoint]);
+  });
+
+  it('landing page loads Umami Cloud directly first with a guarded fallback to the edge proxy', () => {
+    const siteHtmlPath = fileURLToPath(new URL('../../../../site/index.html', import.meta.url));
+    const html = fs.readFileSync(siteHtmlPath, 'utf8');
+    expect(html).toContain('src="https://cloud.umami.is/script.js"');
+    expect(html).toContain(`data-website-id="${UMAMI_WEBSITE_ID}"`);
+    expect(html).toContain('onerror="window.__mpUmamiFallback&&window.__mpUmamiFallback()"');
+    expect(html).toContain('window.__mpUmamiFallbackLoaded');
+    expect(html).toContain('https://mp-edge.chiehmin18.workers.dev/np/x.js');
+    expect(html).toContain('https://mp-edge.chiehmin18.workers.dev/np');
+  });
+
+  it('normalizes Nightly versions to X.Y.Z-nightly and emits app_updated once per version transition', async () => {
+    expect(normalizeAnalyticsVersion('0.2.2-nightly+91.ce72315')).toBe('0.2.2-nightly');
+    expect(normalizeAnalyticsVersion('v0.2.2-nightly+abc1234')).toBe('0.2.2-nightly');
+    expect(normalizeAnalyticsVersion('v0.2.2')).toBe('0.2.2');
+
+    const calls: Call[] = [];
+    const fetchImpl = createMockFetch(calls);
+
+    // 1. Fresh install on 0.2.2 emits install (no app_updated)
+    const s1 = await trackHeartbeat({
+      lang: 'zh-TW',
+      theme: 'dark',
+      getSnapshot: async () => snapshot,
+      force: true,
+      nowMs: NOW,
+      versionOverride: '0.2.2',
+      fetchImpl,
+    });
+    expect(s1).toEqual(['install', 'daily_active', 'monthly_active']);
+
+    // 2. Same-day upgrade to 0.2.2-nightly+91.ce72315 emits app_updated immediately with normalized version
+    calls.length = 0;
+    const s2 = await trackHeartbeat({
+      lang: 'zh-TW',
+      theme: 'dark',
+      getSnapshot: async () => snapshot,
+      force: true,
+      nowMs: NOW + 60_000,
+      versionOverride: '0.2.2-nightly+91.ce72315',
+      fetchImpl,
+    });
+    expect(s2).toEqual(['app_updated']);
+    const upd1 = umamiEvents(calls).find((e) => e.name === 'app_updated');
+    expect(upd1).toMatchObject({
+      name: 'app_updated',
+      data: {
+        mode: 'mobile',
+        platform: 'android',
+        from_version: '0.2.2',
+        version: '0.2.2-nightly',
+      },
+    });
+
+    // 3. Consecutive Nightly build on the same base (0.2.2-nightly+92.def5678) does NOT re-fire app_updated
+    calls.length = 0;
+    const s3 = await trackHeartbeat({
+      lang: 'zh-TW',
+      theme: 'dark',
+      getSnapshot: async () => snapshot,
+      force: true,
+      nowMs: NOW + 120_000,
+      versionOverride: '0.2.2-nightly+92.def5678',
+      fetchImpl,
+    });
+    expect(s3).toEqual([]);
+
+    // 4. Upgrading from 0.2.2-nightly to stable 0.2.3 emits app_updated with from_version='0.2.2-nightly'
+    calls.length = 0;
+    const s4 = await trackHeartbeat({
+      lang: 'zh-TW',
+      theme: 'dark',
+      getSnapshot: async () => snapshot,
+      force: true,
+      nowMs: NOW + 180_000,
+      versionOverride: '0.2.3',
+      fetchImpl,
+    });
+    expect(s4).toEqual(['app_updated']);
+    const upd2 = umamiEvents(calls).find((e) => e.name === 'app_updated');
+    expect(upd2).toMatchObject({
+      name: 'app_updated',
+      data: {
+        mode: 'mobile',
+        platform: 'android',
+        from_version: '0.2.2-nightly',
+        version: '0.2.3',
+      },
+    });
+  });
+
+  it('keeps fallback proxy sticky across calls in the same session after primary fails', async () => {
+    const attemptedUrls: string[] = [];
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input);
+      attemptedUrls.push(url);
+      if (url === UMAMI_ENDPOINT) throw new TypeError('Failed to fetch');
+      return new Response(JSON.stringify({ cache: 'tok_sticky' }), { status: 200 });
+    };
+
+    const ok1 = await trackMiLoginResult(
+      { status: 'success', step: 'password', region: 'sg' },
+      { force: true, versionOverride: '0.2.2-nightly+91.ce72315', fetchImpl },
+    );
+    const ok2 = await trackMiRegionChanged('cn', 'sg', {
+      force: true,
+      versionOverride: '0.2.2-nightly+91.ce72315',
+      fetchImpl,
+    });
+    expect(ok1).toBe(true);
+    expect(ok2).toBe(true);
+    // Primary failed once on first call; second call skipped primary and hit fallback directly.
+    expect(attemptedUrls).toEqual([
+      UMAMI_ENDPOINT,
+      UMAMI_FALLBACK_ENDPOINT,
+      UMAMI_FALLBACK_ENDPOINT,
+    ]);
+  });
+
+  it('only emits app_updated on forward version upgrades (never downgrades) and falls back to primary if sticky relay fails', async () => {
+    expect(isAnalyticsVersionUpgrade(null, '0.2.3')).toBe(true);
+    expect(isAnalyticsVersionUpgrade('0.2.2', '0.2.2-nightly')).toBe(true);
+    expect(isAnalyticsVersionUpgrade('0.2.2-nightly', '0.2.3')).toBe(true);
+    expect(isAnalyticsVersionUpgrade('0.2.3', '0.2.2')).toBe(false);
+    expect(isAnalyticsVersionUpgrade('0.2.3-nightly', '0.2.3')).toBe(false);
+
+    // Sticky fallback recovers to primary when fallback relay fails
+    let failPrimary = true;
+    let failFallback = false;
+    const attempted: string[] = [];
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input);
+      attempted.push(url);
+      if (url === UMAMI_ENDPOINT && failPrimary) throw new TypeError('blocked');
+      if (url === UMAMI_FALLBACK_ENDPOINT && failFallback) throw new TypeError('relay down');
+      return new Response(JSON.stringify({ cache: 'tok_rec' }), { status: 200 });
+    };
+
+    const ok1 = await trackMiLoginResult(
+      { status: 'success', step: 'password', region: 'sg' },
+      { force: true, versionOverride: '0.2.3', fetchImpl },
+    );
+    expect(ok1).toBe(true);
+
+    // Now relay fails while primary is reachable again -> must recover to primary!
+    failPrimary = false;
+    failFallback = true;
+    const ok2 = await trackMiRegionChanged('sg', 'cn', {
+      force: true,
+      versionOverride: '0.2.3',
+      fetchImpl,
+    });
+    expect(ok2).toBe(true);
+    expect(attempted).toEqual([
+      UMAMI_ENDPOINT,
+      UMAMI_FALLBACK_ENDPOINT,
+      UMAMI_FALLBACK_ENDPOINT,
+      UMAMI_ENDPOINT,
+    ]);
   });
 });

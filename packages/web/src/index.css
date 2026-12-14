@@ -10,9 +10,10 @@
 }
 
 .dark {
+  color-scheme: dark;
   --app-bar-bg: #09090b;
-  --chart-grid: rgba(255, 255, 255, 0.06);
-  --chart-axis: #71717a;
+  --chart-grid: rgba(255, 255, 255, 0.08);
+  --chart-axis: #a1a1aa;
   --gauge-track: rgba(255, 255, 255, 0.08);
 }
 
@@ -67,6 +68,25 @@
     -webkit-user-select: none;
     user-select: none;
   }
+
+  button:focus:not(:focus-visible),
+  a:focus:not(:focus-visible) {
+    outline: none;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  summary:focus-visible {
+    outline: 2px solid rgba(16, 185, 129, 0.55);
+    outline-offset: 2px;
+  }
+
+  select.appearance-none {
+    -webkit-appearance: none;
+    -moz-appearance: none;
+    appearance: none;
+    background-image: none;
+  }
 }
 
 .safe-top {
@@ -92,12 +112,22 @@
 }
 
 .safe-bottom {
-  padding-bottom: max(env(safe-area-inset-bottom), 0.75rem);
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), 0.75rem);
+}
+
+.safe-main-bottom {
+  padding-bottom: calc(5.75rem + env(safe-area-inset-bottom, 0px));
+}
+
+@media (min-width: 768px) {
+  .safe-main-bottom {
+    padding-bottom: 2.5rem;
+  }
 }
 
 .safe-x {
-  padding-left: max(env(safe-area-inset-left), 1rem);
-  padding-right: max(env(safe-area-inset-right), 1rem);
+  padding-left: max(env(safe-area-inset-left, 0px), 1rem);
+  padding-right: max(env(safe-area-inset-right, 0px), 1rem);
 }
 
 @keyframes pulse-sync-slide {

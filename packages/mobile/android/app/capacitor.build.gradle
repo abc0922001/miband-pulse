@@ -12,7 +12,6 @@ dependencies {
     implementation project(':capacitor-community-sqlite')
     implementation project(':capacitor-app')
     implementation project(':capacitor-splash-screen')
-    implementation project(':capacitor-status-bar')
     implementation project(':capawesome-capacitor-background-task')
     implementation project(':capacitor-secure-storage-plugin')
 

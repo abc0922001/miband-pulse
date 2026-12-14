@@ -1,19 +1,14 @@
 import { App } from '@capacitor/app';
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, SystemBars, SystemBarsStyle } from '@capacitor/core';
 import { SplashScreen } from '@capacitor/splash-screen';
-import { StatusBar, Style } from '@capacitor/status-bar';
-import type { Theme } from '@miband-pulse/web';
+import type { ThemeMode } from '@miband-pulse/core';
 
-export function syncNativeStatusBar(theme: Theme): void {
+export function syncNativeStatusBar(theme: ThemeMode): void {
   if (!Capacitor.isNativePlatform()) return;
-  const isDark = theme === 'dark';
-  void StatusBar.setStyle({ style: isDark ? Style.Dark : Style.Light }).catch(() => undefined);
-  if (Capacitor.getPlatform() === 'android') {
-    void StatusBar.setOverlaysWebView({ overlay: true }).catch(() => undefined);
-    void StatusBar.setBackgroundColor({ color: isDark ? '#09090b' : '#f4f4f5' }).catch(
-      () => undefined,
-    );
-  }
+  const style = theme === 'dark' ? SystemBarsStyle.Dark : SystemBarsStyle.Light;
+  // Capacitor 8 built-in SystemBars updates both status bar and Android navigation bar,
+  // persists across Android configuration changes, and avoids StatusBar.swift viewDidAppear resets.
+  void SystemBars.setStyle({ style }).catch(() => undefined);
 }
 
 export function attachNativeBackButtonHandler(): void {
@@ -22,13 +17,14 @@ export function attachNativeBackButtonHandler(): void {
     const backEvent = new CustomEvent('miband-pulse:back', { cancelable: true });
     const notPrevented = window.dispatchEvent(backEvent);
     if (!notPrevented) {
-      // Handled by React UI (e.g. returned to Today tab)
+      // Handled by React UI (e.g. closed popover or returned to Today tab)
       return;
     }
     if (canGoBack) {
       window.history.back();
     } else {
-      void App.exitApp();
+      // Minimize rather than killing the Activity so active 60d backfills finish cleanly
+      void App.minimizeApp().catch(() => App.exitApp());
     }
   });
 }
@@ -39,7 +35,7 @@ export function hideNativeSplashScreen(): void {
 }
 
 export async function getNativeAppVersion(): Promise<string> {
-  const fallback = import.meta.env.VITE_APP_VERSION || '0.1.0';
+  const fallback = import.meta.env.VITE_APP_VERSION || '0.0.0';
   if (!Capacitor.isNativePlatform()) return fallback;
   try {
     const info = await App.getInfo();

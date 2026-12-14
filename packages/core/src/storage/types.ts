@@ -3,13 +3,16 @@ import {
   HeartRateSample,
   RestingHrSample,
   SleepSession,
-  SleepStage,
   SpO2Sample,
   StepsRecord,
+  StressSample,
   WorkoutRecord,
-} from '../miclient/types.js';
+} from '../domain/types.js';
 
 export const DEFAULT_USER_ID = 'default';
+
+export const SUPPORTED_PROFILE_LANGUAGES = ['zh-TW', 'zh-CN', 'en'] as const;
+export type ProfileLanguage = (typeof SUPPORTED_PROFILE_LANGUAGES)[number];
 
 export interface UserProfileSettings {
   age: number;
@@ -20,7 +23,7 @@ export interface UserProfileSettings {
   baseSleepNeedMin: number;
   stepGoal: number;
   syncIntervalMinutes: number;
-  language: 'zh-TW' | 'en';
+  language: ProfileLanguage;
 }
 
 export const DEFAULT_USER_PROFILE: UserProfileSettings = {
@@ -91,28 +94,15 @@ export function normalizeUserProfilePatch(
         ? Math.round(partial.syncIntervalMinutes)
         : current.syncIntervalMinutes,
     language:
-      partial.language === 'zh-TW' || partial.language === 'en'
+      partial.language === 'zh-TW' || partial.language === 'zh-CN' || partial.language === 'en'
         ? partial.language
         : current.language,
   };
 }
 
-export interface StoredSleepRow {
-  startTime: number;
-  endTime: number;
+export interface StoredSleepRow
+  extends Omit<SleepSession, 'inBedStart' | 'inBedEnd' | 'tzIn15Min'> {
   date: string;
-  durationMin: number;
-  deepMin: number;
-  lightMin: number;
-  remMin: number;
-  awakeMin: number;
-  efficiency: number;
-  stages: SleepStage[];
-  avgHrvMs: number | null;
-  minHrvMs: number | null;
-  maxHrvMs: number | null;
-  hrvAnalysisTimeSec: number | null;
-  avgHr: number | null;
 }
 
 export interface StoredWorkoutRow extends WorkoutRecord {
@@ -123,6 +113,12 @@ export interface SyncStatusInfo {
   lastSyncAt: number | null;
   lastSyncStatus: 'idle' | 'syncing' | 'ok' | 'error';
   lastSyncError: string | null;
+  /** Unix timestamp (seconds) of the last sync attempt (used for failure retry backoff). */
+  lastAttemptAt?: number | null;
+  /** Number of consecutive failed sync attempts since the last success. */
+  consecutiveFailures?: number;
+  /** True when the last failure was MiAuthExpiredError (pauses automatic retries until re-login). */
+  authExpired?: boolean;
   /** Sanitized public Xiaomi wearable model slug (e.g. `miwear.watch.q66gln`), never SN/MAC/DID. */
   deviceModel?: string | null;
   lastCounts: {
@@ -133,6 +129,7 @@ export interface SyncStatusInfo {
     steps: number;
     calories?: number;
     workouts?: number;
+    stress?: number;
   } | null;
 }
 
@@ -151,7 +148,22 @@ export interface SyncResult {
   steps: number;
   calories: number;
   workouts: number;
+  stress?: number;
   hrvSessionsFound: number;
+}
+
+export function createEmptySyncResult(): SyncResult {
+  return {
+    heartRate: 0,
+    restingHr: 0,
+    sleep: 0,
+    spo2: 0,
+    steps: 0,
+    calories: 0,
+    workouts: 0,
+    stress: 0,
+    hrvSessionsFound: 0,
+  };
 }
 
 export interface ParsedSyncBatch {
@@ -162,7 +174,9 @@ export interface ParsedSyncBatch {
   steps: StepsRecord[];
   calories: CaloriesRecord[];
   workouts: WorkoutRecord[];
+  stress?: StressSample[];
   deviceModel?: string | null;
+  failedStreams?: Array<{ name: string; error: string }>;
 }
 
 export interface PulseDataReader {
@@ -192,11 +206,29 @@ export interface PulseDataReader {
     endTs: number,
     userId?: string,
   ): number[];
+  /** Optional batched timestamped SpO2 query used by dashboard/trends to eliminate N+1 lookups. */
+  getSpO2SamplesWithTimestampsByDateRange?(
+    startDate: string,
+    endDate: string,
+    userId?: string,
+  ): SpO2Sample[];
+  /** Optional daytime stress samples keyed by YYYY-MM-DD. */
+  getStressByDateRange?(
+    startDate: string,
+    endDate: string,
+    userId?: string,
+  ): Map<string, StressSample[]>;
   getStepsByDateRange(
     startDate: string,
     endDate: string,
     userId?: string,
   ): Map<string, number>;
+  /** Optional hourly step buckets keyed by YYYY-MM-DD (used for HR + Steps timeline overlay). */
+  getHourlyStepsByDateRange?(
+    startDate: string,
+    endDate: string,
+    userId?: string,
+  ): Map<string, Array<{ ts: number; steps: number }>>;
   getCaloriesByDateRange(
     startDate: string,
     endDate: string,
@@ -209,46 +241,11 @@ export interface PulseDataReader {
   ): StoredWorkoutRow[];
 }
 
-export interface AsyncPulseDataReader {
-  getUserProfile(userId?: string): Promise<UserProfileSettings>;
-  getSleepSessionsByDateRange(
-    startDate: string,
-    endDate: string,
-    userId?: string,
-  ): Promise<StoredSleepRow[]>;
-  getRestingHrRange(
-    startDate: string,
-    endDate: string,
-    userId?: string,
-  ): Promise<Map<string, number>>;
-  getHeartRateByDateRange(
-    startDate: string,
-    endDate: string,
-    userId?: string,
-  ): Promise<Map<string, HeartRateSample[]>>;
-  getSpO2ByDateRange(
-    startDate: string,
-    endDate: string,
-    userId?: string,
-  ): Promise<Map<string, number[]>>;
-  getSpO2SamplesByTimestampRange(
-    startTs: number,
-    endTs: number,
-    userId?: string,
-  ): Promise<number[]>;
-  getStepsByDateRange(
-    startDate: string,
-    endDate: string,
-    userId?: string,
-  ): Promise<Map<string, number>>;
-  getCaloriesByDateRange(
-    startDate: string,
-    endDate: string,
-    userId?: string,
-  ): Promise<Map<string, number>>;
-  getWorkoutsByDateRange(
-    startDate: string,
-    endDate: string,
-    userId?: string,
-  ): Promise<StoredWorkoutRow[]>;
-}
+type AsyncifyMethod<T> = T extends (...args: infer A) => infer R
+  ? (...args: A) => Promise<R>
+  : T;
+
+/** Async mirror of `PulseDataReader` (used by on-device Capacitor SQLite storage). */
+export type AsyncPulseDataReader = {
+  [K in keyof PulseDataReader]: AsyncifyMethod<PulseDataReader[K]>;
+};

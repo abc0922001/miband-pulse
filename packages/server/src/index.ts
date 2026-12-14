@@ -49,17 +49,42 @@ function main(): void {
       console.log(
         `[MiBand Pulse] Auth protection: ${auth.isAuthRequired() ? 'ENABLED (Bearer)' : 'DISABLED (set API_AUTH_PASSWORD for remote access)'}`,
       );
+      if (config.host === '0.0.0.0' && !auth.isAuthRequired()) {
+        console.warn(
+          '[MiBand Pulse] WARNING: Server is listening on 0.0.0.0 with authentication DISABLED! Set API_AUTH_PASSWORD or bind to 127.0.0.1 before exposing to a network.',
+        );
+      }
       if (staticWebDir) {
         console.log(`[MiBand Pulse] Serving built PWA from ${staticWebDir}`);
       }
     },
   );
 
+  let shuttingDown = false;
   const shutdown = () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     scheduler.stop();
-    server.close();
-    db.close();
-    process.exit(0);
+    scheduler.invalidateAllSyncs();
+    const forceTimer = setTimeout(() => {
+      try {
+        db.close();
+      } catch {
+        // ignore close error on forced exit
+      }
+      process.exit(0);
+    }, 5000);
+    forceTimer.unref?.();
+    server.close(() => {
+      clearTimeout(forceTimer);
+      try {
+        db.close();
+      } catch {
+        // ignore close error
+      }
+      process.exit(0);
+    });
+    (server as { closeIdleConnections?: () => void }).closeIdleConnections?.();
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);

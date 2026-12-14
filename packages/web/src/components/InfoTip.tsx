@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Info } from 'lucide-react';
+import { useDismissableOverlay } from '../hooks/useDismissableOverlay';
 
 interface InfoTipProps {
   text: string;
@@ -14,6 +15,8 @@ interface TipPosition {
 }
 
 const EDGE_MARGIN = 12;
+const TOP_SAFE = 60;
+const BOTTOM_SAFE = 72;
 
 export function InfoTip({ text, align = 'center' }: InfoTipProps) {
   const [open, setOpen] = useState(false);
@@ -27,7 +30,7 @@ export function InfoTip({ text, align = 'center' }: InfoTipProps) {
     const rect = btn.getBoundingClientRect();
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    const tipWidth = Math.min(256, vw - EDGE_MARGIN * 2);
+    const tipWidth = Math.min(264, vw - EDGE_MARGIN * 2);
 
     let left: number;
     if (align === 'left') {
@@ -39,12 +42,21 @@ export function InfoTip({ text, align = 'center' }: InfoTipProps) {
     }
     left = Math.max(EDGE_MARGIN, Math.min(vw - tipWidth - EDGE_MARGIN, left));
 
-    const estimatedHeight = tipRef.current?.offsetHeight ?? 96;
-    const spaceBelow = vh - rect.bottom;
-    const top =
-      spaceBelow >= estimatedHeight + 16 || rect.top < estimatedHeight + 16
-        ? rect.bottom + 8
-        : Math.max(EDGE_MARGIN, rect.top - estimatedHeight - 8);
+    const headerBottom = document.querySelector('header')?.getBoundingClientRect().bottom;
+    const topSafe =
+      headerBottom != null && Number.isFinite(headerBottom) && headerBottom > 0
+        ? Math.max(TOP_SAFE, Math.ceil(headerBottom) + 6)
+        : TOP_SAFE;
+    const estimatedHeight = Math.min(tipRef.current?.offsetHeight ?? 96, vh * 0.55);
+    const spaceBelow = vh - BOTTOM_SAFE - rect.bottom;
+    const spaceAbove = rect.top - topSafe;
+    let top: number;
+    if (spaceBelow >= estimatedHeight + 10 || spaceBelow >= spaceAbove) {
+      top = Math.min(rect.bottom + 8, vh - BOTTOM_SAFE - estimatedHeight);
+    } else {
+      top = rect.top - estimatedHeight - 8;
+    }
+    top = Math.max(topSafe, top);
 
     setPos({ top, left, width: tipWidth });
   }, [align]);
@@ -54,32 +66,18 @@ export function InfoTip({ text, align = 'center' }: InfoTipProps) {
     updatePosition();
   }, [open, updatePosition]);
 
+  useDismissableOverlay({
+    open,
+    onDismiss: () => setOpen(false),
+    refs: [buttonRef, tipRef],
+    dismissOnOutsideScroll: true,
+    scrollableRef: tipRef,
+  });
+
   useEffect(() => {
     if (!open) return;
-    function handlePointerDown(e: PointerEvent) {
-      const target = e.target as Node | null;
-      if (!target) return;
-      if (buttonRef.current?.contains(target) || tipRef.current?.contains(target)) {
-        return;
-      }
-      setOpen(false);
-    }
-    function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape') setOpen(false);
-    }
-    function handleScroll() {
-      setOpen(false);
-    }
-    document.addEventListener('pointerdown', handlePointerDown);
-    document.addEventListener('keydown', handleKeyDown);
-    window.addEventListener('scroll', handleScroll, true);
     window.addEventListener('resize', updatePosition);
-    return () => {
-      document.removeEventListener('pointerdown', handlePointerDown);
-      document.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('scroll', handleScroll, true);
-      window.removeEventListener('resize', updatePosition);
-    };
+    return () => window.removeEventListener('resize', updatePosition);
   }, [open, updatePosition]);
 
   return (
@@ -102,7 +100,7 @@ export function InfoTip({ text, align = 'center' }: InfoTipProps) {
         }}
         aria-label={text}
         aria-expanded={open}
-        className="relative inline-flex h-4 w-4 items-center justify-center rounded-full text-zinc-400 transition before:absolute before:-inset-2.5 before:content-[''] hover:text-zinc-700 focus:outline-none dark:text-zinc-500 dark:hover:text-zinc-200"
+        className="relative inline-flex h-4 w-4 items-center justify-center rounded-full text-zinc-400 transition before:absolute before:-inset-2.5 before:content-[''] hover:text-zinc-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:text-zinc-500 dark:hover:text-zinc-200"
       >
         <Info className="h-3.5 w-3.5" />
       </button>
@@ -118,7 +116,7 @@ export function InfoTip({ text, align = 'center' }: InfoTipProps) {
                 ? { top: pos.top, left: pos.left, width: pos.width }
                 : { top: -9999, left: -9999, width: 256 }
             }
-            className="fixed z-50 whitespace-normal break-words rounded-xl border border-zinc-200 bg-white px-3 py-2.5 text-left text-xs font-normal normal-case tracking-normal leading-relaxed text-zinc-700 shadow-xl dark:border-white/15 dark:bg-zinc-900 dark:text-zinc-200"
+            className="fixed z-50 max-h-[55vh] overflow-y-auto whitespace-normal break-words rounded-xl border border-zinc-200 bg-white px-3 py-2.5 text-left text-xs font-normal normal-case tracking-normal leading-relaxed text-zinc-700 shadow-xl dark:border-white/15 dark:bg-zinc-900 dark:text-zinc-200"
           >
             {text}
           </div>,

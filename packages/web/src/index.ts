@@ -1,4 +1,5 @@
 export { App } from './App';
+export { ErrorBoundary } from './components/ErrorBoundary';
 export {
   collectAnalyticsSnapshot,
   isDailySnapshotReady,
@@ -22,3 +23,5 @@ export {
 } from './lib/localAdapter';
 export type { PingResult } from './lib/api';
 export type { Theme } from './lib/theme';
+export { ensureLocaleLoaded } from './lib/i18n';
+export { resolveInitialLang } from './lib/connection';

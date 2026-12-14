@@ -1,75 +1,33 @@
-import { Flame, HeartPulse } from 'lucide-react';
+import { useMemo } from 'react';
+import { Brain } from 'lucide-react';
 import { copy, Lang } from '../lib/i18n';
-import { CardioFitnessRating, TrainingLoadStatus, TrendsResponse } from '../lib/types';
-import { BaselineLineChart, CaloriesTrendChart, RecoveryStrainChart } from './Charts';
+import { TrendsResponse } from '../lib/types';
+import { BaselineLineChart } from './charts/BaselineLineChart';
+import { RecoveryStrainChart } from './charts/RecoveryStrainChart';
+import { StressTrendChart } from './charts/StressTrendChart';
 import { InfoTip } from './InfoTip';
-import { WorkoutsCard } from './WorkoutsCard';
+import { MetricComparisonCard } from './MetricComparisonCard';
+import { DayRangeToggle } from './ui';
 
 interface TrendsViewProps {
   lang: Lang;
   trends: TrendsResponse | null;
   days: number;
+  loading?: boolean;
   onChangeDays: (days: number) => void;
 }
 
-export function TrendsView({ lang, trends, days, onChangeDays }: TrendsViewProps) {
+export function TrendsView({ lang, trends, days, loading = false, onChangeDays }: TrendsViewProps) {
   const t = copy[lang];
-  const load = trends?.trainingLoad;
-  const fitness = trends?.cardioFitness;
 
-  const ratingBadgeMap: Record<CardioFitnessRating, { label: string; cls: string }> = {
-    superior: {
-      label: t.ratingSuperior,
-      cls: 'bg-emerald-500/15 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300',
-    },
-    excellent: {
-      label: t.ratingExcellent,
-      cls: 'bg-emerald-500/15 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-400',
-    },
-    good: {
-      label: t.ratingGood,
-      cls: 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300',
-    },
-    fair: {
-      label: t.ratingFair,
-      cls: 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
-    },
-    poor: {
-      label: t.ratingPoor,
-      cls: 'bg-rose-500/15 text-rose-700 dark:text-rose-300',
-    },
-  };
-
-  const loadBadgeMap: Record<TrainingLoadStatus, { label: string; cls: string }> = {
-    calibrating: {
-      label: t.loadStatusCalibrating,
-      cls: 'bg-zinc-200 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300',
-    },
-    undertraining: {
-      label: t.loadStatusUndertraining,
-      cls: 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300',
-    },
-    maintaining: {
-      label: t.loadStatusMaintaining,
-      cls: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
-    },
-    productive: {
-      label: t.loadStatusProductive,
-      cls: 'bg-emerald-500/15 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-400',
-    },
-    overreaching: {
-      label: t.loadStatusOverreaching,
-      cls: 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
-    },
-  };
-
-  const loadSummaryMap: Record<TrainingLoadStatus, string> = {
-    calibrating: t.loadSummaryCalibrating,
-    undertraining: t.loadSummaryUndertraining,
-    maintaining: t.loadSummaryMaintaining,
-    productive: t.loadSummaryProductive,
-    overreaching: t.loadSummaryOverreaching,
-  };
+  const hrvPoints = useMemo(
+    () => (trends?.points ?? []).map((p) => ({ date: p.date, value: p.hrvMs })),
+    [trends?.points],
+  );
+  const rhrPoints = useMemo(
+    () => (trends?.points ?? []).map((p) => ({ date: p.date, value: p.restingHrBpm })),
+    [trends?.points],
+  );
 
   return (
     <div className="space-y-4">
@@ -77,275 +35,20 @@ export function TrendsView({ lang, trends, days, onChangeDays }: TrendsViewProps
         <h2 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
           {t.trendsTitle}
         </h2>
-        <div className="flex gap-1 rounded-xl border border-zinc-200 bg-white p-1 shadow-xs dark:border-white/8 dark:bg-zinc-900 dark:shadow-none">
-          {[7, 30, 60].map((d) => (
-            <button
-              key={d}
-              type="button"
-              onClick={() => onChangeDays(d)}
-              className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
-                days === d
-                  ? 'bg-zinc-900 text-white dark:bg-zinc-800 dark:text-zinc-50'
-                  : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
-              }`}
-            >
-              {d}D
-            </button>
-          ))}
-        </div>
+        <DayRangeToggle days={days} onChangeDays={onChangeDays} />
       </div>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        {/* 7d vs 28d Training Load Balance (ACWR + Weekly Fat-Burn Aerobic Goal) */}
-        {load && (
-          <div className="rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs dark:border-white/8 dark:bg-zinc-900/70 dark:shadow-none md:p-5 lg:col-span-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="flex items-center gap-1.5 text-[13px] font-semibold tracking-tight text-zinc-800 dark:text-zinc-200">
-                <Flame className="h-3.5 w-3.5 shrink-0 text-cyan-600 dark:text-cyan-400" />
-                <span>{t.trainingLoadTitle}</span>
-              </h3>
-              <span
-                className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${loadBadgeMap[load.status].cls}`}
-              >
-                {loadBadgeMap[load.status].label}
-              </span>
-            </div>
-
-            <p className="mt-2 text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">
-              {loadSummaryMap[load.status]}
-            </p>
-
-            <div className="mt-3.5 grid grid-cols-3 gap-2 sm:gap-3">
-              <div className="flex flex-col rounded-xl bg-zinc-100/90 p-3 dark:bg-zinc-950/75 sm:p-3.5">
-                <div className="flex items-center gap-1 whitespace-nowrap text-[11px] font-medium leading-4 text-zinc-500 dark:text-zinc-400">
-                  <span>{t.acute7dLabel}</span>
-                  <InfoTip text={t.tipAcuteLoad} align="left" />
-                </div>
-                <div className="mt-2 flex items-baseline gap-1 tabular-nums">
-                  <span className="text-xl font-bold leading-none text-cyan-600 dark:text-cyan-400 sm:text-2xl">
-                    {load.acuteTrimp7d}
-                  </span>
-                  <span className="text-[10px] font-medium text-zinc-500">{t.loadUnit}</span>
-                </div>
-                <div className="mt-1.5 whitespace-nowrap text-[10px] leading-tight text-zinc-500">
-                  {t.acute7dSub}
-                </div>
-              </div>
-              <div className="flex flex-col rounded-xl bg-zinc-100/90 p-3 dark:bg-zinc-950/75 sm:p-3.5">
-                <div className="flex items-center gap-1 whitespace-nowrap text-[11px] font-medium leading-4 text-zinc-500 dark:text-zinc-400">
-                  <span>{t.chronic28dLabel}</span>
-                  <InfoTip text={t.tipChronicLoad} align="center" />
-                </div>
-                <div className="mt-2 flex items-baseline gap-1 tabular-nums">
-                  <span className="text-xl font-bold leading-none text-zinc-900 dark:text-zinc-100 sm:text-2xl">
-                    {load.chronicTrimp28d}
-                  </span>
-                  <span className="text-[10px] font-medium text-zinc-500">{t.loadUnit}</span>
-                </div>
-                <div className="mt-1.5 whitespace-nowrap text-[10px] leading-tight text-zinc-500">
-                  {t.chronic28dSub}
-                </div>
-              </div>
-              <div className="flex flex-col rounded-xl bg-zinc-100/90 p-3 dark:bg-zinc-950/75 sm:p-3.5">
-                <div className="flex items-center gap-1 whitespace-nowrap text-[11px] font-medium leading-4 text-zinc-500 dark:text-zinc-400">
-                  <span>{t.acwrLabel}</span>
-                  <InfoTip text={t.tipAcwr} align="right" />
-                </div>
-                <div className="mt-2 flex items-baseline gap-1.5 tabular-nums">
-                  <span className="text-xl font-bold leading-none text-emerald-600 dark:text-emerald-400 sm:text-2xl">
-                    {load.acwr != null ? `${load.acwr.toFixed(2)}×` : '—'}
-                  </span>
-                </div>
-                <div className="mt-1.5 whitespace-nowrap text-[10px] leading-tight text-zinc-500">
-                  {t.acwrSweetSpot}
-                </div>
-              </div>
-            </div>
-
-            <div className="mt-3.5">
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="flex items-center gap-1 text-zinc-600 dark:text-zinc-300">
-                  <span>{t.weeklyAerobicLabel}</span>
-                  <InfoTip text={t.tipWeeklyAerobic} align="left" />
-                </span>
-                <span className="font-semibold text-zinc-900 dark:text-zinc-100">
-                  {load.weeklyAerobicMin} / {load.weeklyAerobicGoalMin} {t.weeklyAerobicUnit}
-                  <span className="ml-1.5 hidden text-[11px] font-normal text-zinc-500 sm:inline">
-                    ({t.weeklyAerobicGoal})
-                  </span>
-                </span>
-              </div>
-              <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-cyan-500 to-emerald-500 transition-all duration-500 dark:from-cyan-400 dark:to-emerald-400"
-                  style={{
-                    width: `${Math.min(
-                      100,
-                      Math.round((load.weeklyAerobicMin / load.weeklyAerobicGoalMin) * 100),
-                    )}%`,
-                  }}
-                />
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Cardio Fitness: Est. VO2 max & Fitness Age */}
-        {fitness && (
-          <div className="rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs dark:border-white/8 dark:bg-zinc-900/70 dark:shadow-none md:p-5 lg:col-span-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="flex items-center gap-1.5 text-[13px] font-semibold tracking-tight text-zinc-800 dark:text-zinc-200">
-                <HeartPulse className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                <span>{t.cardioFitnessTitle}</span>
-                <InfoTip text={t.tipCardioFitness} align="left" />
-              </h3>
-              <div className="flex items-center gap-1.5">
-                <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[10px] font-medium text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
-                  {fitness.method === 'running_calibrated'
-                    ? `${t.methodRunningCalibrated} · ${t.estimatedBadge}`
-                    : `${t.methodHrRatio} · ${t.estimatedBadge}`}
-                </span>
-                {fitness.rating && (
-                  <span
-                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${ratingBadgeMap[fitness.rating].cls}`}
-                  >
-                    {ratingBadgeMap[fitness.rating].label}
-                  </span>
-                )}
-              </div>
-            </div>
-
-            {fitness.vo2Max == null || fitness.fitnessAge == null ? (
-              <p className="mt-2.5 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
-                {t.cardioFitnessCalibrating}
-              </p>
-            ) : (
-              <>
-                <div className="mt-3.5 grid grid-cols-2 gap-2.5 sm:gap-3">
-                  <div className="flex flex-col rounded-xl bg-zinc-100/90 p-3 dark:bg-zinc-950/75 sm:p-3.5">
-                    <div className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
-                      {t.vo2MaxLabel}
-                    </div>
-                    <div className="mt-2 flex items-baseline gap-1.5 tabular-nums">
-                      <span className="text-2xl font-bold leading-none text-emerald-600 dark:text-emerald-400">
-                        {fitness.vo2Max.toFixed(1)}
-                      </span>
-                      <span className="text-[11px] font-medium text-zinc-500">mL/kg/min</span>
-                    </div>
-                    {fitness.normRange && (
-                      <div className="mt-1.5 text-[11px] tabular-nums text-zinc-500 dark:text-zinc-400">
-                        {t.vo2NormRangeLabel}: {fitness.normRange.goodMin.toFixed(1)}–
-                        {fitness.normRange.excellentMin.toFixed(1)}
-                      </div>
-                    )}
-                  </div>
-                  <div className="flex flex-col rounded-xl bg-zinc-100/90 p-3 dark:bg-zinc-950/75 sm:p-3.5">
-                    <div className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
-                      {t.fitnessAgeLabel}
-                    </div>
-                    <div className="mt-2 flex flex-wrap items-baseline gap-2 tabular-nums">
-                      <span className="text-2xl font-bold leading-none text-zinc-900 dark:text-zinc-100">
-                        {fitness.fitnessAge}
-                        <span className="ml-1 text-xs font-medium text-zinc-500">
-                          {t.yearsUnit}
-                        </span>
-                      </span>
-                      {fitness.ageDelta != null && (
-                        <span
-                          className={`text-[11px] font-medium ${
-                            fitness.ageDelta <= 0
-                              ? 'text-emerald-600 dark:text-emerald-400'
-                              : 'text-amber-600 dark:text-amber-400'
-                          }`}
-                        >
-                          {fitness.ageDelta < 0
-                            ? t.youngerBy.replace('{n}', String(Math.abs(fitness.ageDelta)))
-                            : fitness.ageDelta > 0
-                              ? t.olderBy.replace('{n}', String(fitness.ageDelta))
-                              : t.sameAsActualAge}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                {fitness.normRange &&
-                  (() => {
-                    const nr = fitness.normRange;
-                    const scaleMin = Math.max(
-                      15,
-                      Math.round((nr.fairMin - (nr.goodMin - nr.fairMin)) * 10) / 10,
-                    );
-                    const scaleMax =
-                      Math.round((nr.superiorMin + (nr.superiorMin - nr.excellentMin)) * 10) / 10;
-                    const span = Math.max(1, scaleMax - scaleMin);
-                    const pct = (v: number) => Math.max(0, Math.min(100, ((v - scaleMin) / span) * 100));
-                    const markerPct = Math.max(2, Math.min(98, pct(fitness.vo2Max!)));
-                    const segs = [
-                      { from: scaleMin, to: nr.fairMin, cls: 'bg-rose-500/75' },
-                      { from: nr.fairMin, to: nr.goodMin, cls: 'bg-amber-400/80' },
-                      { from: nr.goodMin, to: nr.excellentMin, cls: 'bg-cyan-500/80' },
-                      { from: nr.excellentMin, to: nr.superiorMin, cls: 'bg-emerald-500/85' },
-                      { from: nr.superiorMin, to: scaleMax, cls: 'bg-emerald-400' },
-                    ];
-                    const ticks = [nr.fairMin, nr.goodMin, nr.excellentMin, nr.superiorMin];
-
-                    return (
-                      <div className="mt-3.5">
-                        <div className="flex items-center justify-between text-[10px] text-zinc-500 dark:text-zinc-400">
-                          <span>
-                            {t.vo2ScaleCaption.replace('{age}', String(fitness.actualAge))}
-                          </span>
-                          <div className="flex items-center gap-2">
-                            <span className="flex items-center gap-1">
-                              <span className="h-1.5 w-1.5 rounded-full bg-rose-500/75" />
-                              {t.ratingPoor}
-                            </span>
-                            <span className="flex items-center gap-1">
-                              <span className="h-1.5 w-1.5 rounded-full bg-cyan-500/80" />
-                              {t.ratingGood}
-                            </span>
-                            <span className="flex items-center gap-1">
-                              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                              {t.ratingSuperior}
-                            </span>
-                          </div>
-                        </div>
-
-                        <div className="relative mt-2 h-2 w-full">
-                          <div className="flex h-full w-full overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800">
-                            {segs.map((s, idx) => (
-                              <div
-                                key={idx}
-                                className={s.cls}
-                                style={{ width: `${((s.to - s.from) / span) * 100}%` }}
-                              />
-                            ))}
-                          </div>
-                          <div
-                            className="absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-zinc-900 shadow dark:border-zinc-950 dark:bg-white"
-                            style={{ left: `${markerPct}%` }}
-                          />
-                        </div>
-
-                        <div className="relative mt-1.5 h-3.5 text-[10px] tabular-nums text-zinc-400 dark:text-zinc-500">
-                          {ticks.map((v) => (
-                            <span
-                              key={v}
-                              className="absolute -translate-x-1/2"
-                              style={{ left: `${pct(v)}%` }}
-                            >
-                              {v.toFixed(1)}
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                    );
-                  })()}
-              </>
-            )}
-          </div>
-        )}
+      <div
+        className={`grid grid-cols-1 gap-4 transition-opacity duration-200 lg:grid-cols-2 ${
+          loading && trends ? 'opacity-65' : ''
+        }`}
+      >
+        {/* Today vs. 7D Avg vs. 30D Avg Comparison Table (Issue #36) */}
+        <MetricComparisonCard
+          lang={lang}
+          comparison={trends?.periodComparison ?? null}
+          loading={loading && trends === null}
+        />
 
         {/* Recovery vs Strain (Hero full-width chart on desktop) */}
         <div className="rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs dark:border-white/8 dark:bg-zinc-900/70 dark:shadow-none md:p-5 lg:col-span-2">
@@ -370,7 +73,11 @@ export function TrendsView({ lang, trends, days, onChangeDays }: TrendsViewProps
             </div>
           </div>
           <div className="mt-3">
-            <RecoveryStrainChart points={trends?.points ?? []} />
+            <RecoveryStrainChart
+              points={trends?.points ?? []}
+              recoveryLabel={t.recovery}
+              strainLabel={t.strain}
+            />
           </div>
         </div>
 
@@ -381,19 +88,59 @@ export function TrendsView({ lang, trends, days, onChangeDays }: TrendsViewProps
               <span>{t.hrvTrendTitle}</span>
               <InfoTip text={t.tipHrvTrend} align="left" />
             </h3>
-            {trends?.hrvBaselineMean != null && (
-              <span className="shrink-0 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
-                μ {trends.hrvBaselineMean} ms
-                {trends.hrvBaselineStd != null ? ` ± ${trends.hrvBaselineStd}` : ''}
+            {Number.isFinite(trends?.hrvBaselineMean) && (
+              <span className="shrink-0 whitespace-nowrap text-[11px] font-medium tabular-nums text-emerald-600 dark:text-emerald-400">
+                {t.baseline} {trends!.hrvBaselineMean} ms
+                {Number.isFinite(trends?.hrvBaselineStd) ? ` ± ${trends!.hrvBaselineStd}` : ''}
               </span>
             )}
           </div>
+          {trends?.hrvStatus &&
+            (() => {
+              const hs = trends.hrvStatus;
+              const statusLabel =
+                hs.status === 'balanced'
+                  ? t.hrvStatusBalanced
+                  : hs.status === 'unbalanced_low'
+                    ? t.hrvStatusUnbalancedLow
+                    : hs.status === 'low'
+                      ? t.hrvStatusLow
+                      : hs.status === 'unbalanced_high'
+                        ? t.hrvStatusUnbalancedHigh
+                        : t.hrvStatusCalibrating;
+              const statusCls =
+                hs.status === 'balanced'
+                  ? 'bg-emerald-500/15 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                  : hs.status === 'low'
+                    ? 'bg-rose-500/15 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300'
+                    : hs.status === 'unbalanced_low' || hs.status === 'unbalanced_high'
+                      ? 'bg-amber-500/15 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300'
+                      : 'bg-zinc-200 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300';
+              return (
+                <div className="mt-2 flex items-center justify-between gap-2 text-[11px]">
+                  <span
+                    className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-medium ${statusCls}`}
+                  >
+                    {t.hrvStatus7dPrefix} · {statusLabel}
+                  </span>
+                  {hs.rolling7dGeoMean != null && (
+                    <span className="shrink-0 whitespace-nowrap tabular-nums text-zinc-500 dark:text-zinc-400">
+                      {t.hrv7dAvgLabel} {hs.rolling7dGeoMean} ms
+                      {hs.deltaPct != null
+                        ? ` (${hs.deltaPct > 0 ? '+' : ''}${hs.deltaPct}%)`
+                        : ''}
+                    </span>
+                  )}
+                </div>
+              );
+            })()}
           <div className="mt-3">
             <BaselineLineChart
-              points={(trends?.points ?? []).map((p) => ({ date: p.date, value: p.hrvMs }))}
+              points={hrvPoints}
               mean={trends?.hrvBaselineMean ?? null}
               std={trends?.hrvBaselineStd ?? null}
               color="#10b981"
+              tooltipValueClassName="text-emerald-700 dark:text-emerald-400"
               unit="ms"
             />
           </div>
@@ -402,60 +149,86 @@ export function TrendsView({ lang, trends, days, onChangeDays }: TrendsViewProps
         {/* RHR Trend */}
         <div className="rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs dark:border-white/8 dark:bg-zinc-900/70 dark:shadow-none md:p-5">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-[13px] font-semibold tracking-tight text-zinc-800 dark:text-zinc-200">
-              {t.rhrTrendTitle}
+            <h3 className="flex items-center gap-1.5 text-[13px] font-semibold tracking-tight text-zinc-800 dark:text-zinc-200">
+              <span>{t.rhrTrendTitle}</span>
+              <InfoTip text={t.tipRhrTrend} align="left" />
             </h3>
-            {trends?.rhrBaselineMean != null && (
-              <span className="shrink-0 text-[11px] font-medium text-rose-600 dark:text-rose-400">
-                μ {trends.rhrBaselineMean} bpm
-                {trends.rhrBaselineStd != null ? ` ± ${trends.rhrBaselineStd}` : ''}
+            {Number.isFinite(trends?.rhrBaselineMean) && (
+              <span className="shrink-0 whitespace-nowrap text-[11px] font-medium tabular-nums text-rose-600 dark:text-rose-400">
+                {t.baseline} {trends!.rhrBaselineMean} bpm
+                {Number.isFinite(trends?.rhrBaselineStd) ? ` ± ${trends!.rhrBaselineStd}` : ''}
               </span>
             )}
           </div>
           <div className="mt-3">
             <BaselineLineChart
-              points={(trends?.points ?? []).map((p) => ({ date: p.date, value: p.restingHrBpm }))}
+              points={rhrPoints}
               mean={trends?.rhrBaselineMean ?? null}
               std={trends?.rhrBaselineStd ?? null}
               color="#f43f5e"
+              tooltipValueClassName="text-rose-700 dark:text-rose-400"
               unit="bpm"
             />
           </div>
         </div>
 
-        {/* Daily Calorie Burn Trend */}
-        <div className="rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs dark:border-white/8 dark:bg-zinc-900/70 dark:shadow-none md:p-5 lg:col-span-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="flex items-center gap-1.5 text-[13px] font-semibold tracking-tight text-zinc-800 dark:text-zinc-200">
-              <Flame className="h-3.5 w-3.5 shrink-0 text-amber-500 dark:text-amber-400" />
-              <span>{t.caloriesTrendTitle}</span>
-              <InfoTip text={t.tipCaloriesTrend} align="left" />
-            </h3>
-            {trends?.avgActiveCalories != null && (
-              <span className="shrink-0 text-[11px] font-medium tabular-nums text-amber-600 dark:text-amber-400">
-                {t.avgDailyActiveLabel} {trends.avgActiveCalories.toLocaleString()} kcal
-                {trends.bmrCalories != null && (
-                  <span className="ml-1.5 text-zinc-500 dark:text-zinc-400">
-                    · {t.estTotalShort} ≈{' '}
-                    {(trends.avgActiveCalories + trends.bmrCalories).toLocaleString()} kcal
-                  </span>
-                )}
-              </span>
-            )}
+        {/* Daily Stress Trend & Next-Day HRV Correlation */}
+        {trends && trends.points.some((p) => p.stressAvg != null && p.stressAvg > 0) && (
+          <div className="rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs dark:border-white/8 dark:bg-zinc-900/70 dark:shadow-none md:p-5 lg:col-span-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="flex items-center gap-1.5 text-[13px] font-semibold tracking-tight text-zinc-800 dark:text-zinc-200">
+                <Brain className="h-3.5 w-3.5 shrink-0 text-sky-500 dark:text-sky-400" />
+                <span>{t.stressTrendTitle}</span>
+                <InfoTip text={t.tipStressTrend} align="left" />
+              </h3>
+              {Number.isFinite(trends.avgStress) && (
+                <span className="shrink-0 whitespace-nowrap text-[11px] font-medium tabular-nums text-sky-600 dark:text-sky-400">
+                  {t.avgStressLabel} {trends.avgStress}
+                </span>
+              )}
+            </div>
+            <div className="mt-3">
+              <StressTrendChart
+                points={trends.points}
+                avgStress={trends.avgStress ?? null}
+                avgLabel={t.stressAvgLabel}
+                highTimeLabel={t.stressHighTimeLabel}
+              />
+            </div>
+            {trends.stressHrvCorrelation &&
+              (() => {
+                const corr = trends.stressHrvCorrelation;
+                const diffAbs = Math.abs(corr.hrvDiffPct);
+                const text =
+                  corr.hrvDiffPct < 0
+                    ? t.stressHrvInsightLower
+                        .replace('{th}', String(corr.thresholdStress))
+                        .replace('{high}', String(corr.highStressNextHrvAvg))
+                        .replace('{calm}', String(corr.calmNextHrvAvg))
+                        .replace('{diff}', String(diffAbs))
+                    : corr.hrvDiffPct > 0
+                      ? t.stressHrvInsightHigher
+                          .replace('{th}', String(corr.thresholdStress))
+                          .replace('{high}', String(corr.highStressNextHrvAvg))
+                          .replace('{calm}', String(corr.calmNextHrvAvg))
+                          .replace('{diff}', String(diffAbs))
+                      : t.stressHrvInsightFlat
+                          .replace('{th}', String(corr.thresholdStress))
+                          .replace('{calm}', String(corr.calmNextHrvAvg))
+                          .replace('{days}', String(corr.pairedDays));
+                return (
+                  <div className="mt-3 rounded-xl bg-zinc-100/90 px-3 py-2.5 dark:bg-zinc-950/75">
+                    <div className="text-[11px] font-semibold text-zinc-700 dark:text-zinc-200">
+                      {t.stressHrvCalloutTitle}
+                    </div>
+                    <p className="mt-0.5 text-xs leading-relaxed text-zinc-600 dark:text-zinc-300">
+                      {text}
+                    </p>
+                  </div>
+                );
+              })()}
           </div>
-          <div className="mt-3">
-            <CaloriesTrendChart
-              points={trends?.points ?? []}
-              avgActiveCalories={trends?.avgActiveCalories ?? null}
-              bmrCalories={trends?.bmrCalories ?? null}
-              activeLabel={t.activeCaloriesLabel}
-              totalLabel={t.estTotalShort}
-            />
-          </div>
-        </div>
-
-        {/* Workout Log */}
-        <WorkoutsCard lang={lang} workouts={trends?.workouts ?? []} days={days} />
+        )}
       </div>
     </div>
   );

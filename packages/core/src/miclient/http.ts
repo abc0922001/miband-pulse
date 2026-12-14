@@ -118,44 +118,43 @@ export const fetchHttpTransport: MiHttpTransport = {
         ? setTimeout(() => controller.abort(), req.timeoutMs)
         : null;
 
-    let res: Response;
     try {
-      res = await fetch(req.url, {
+      const res = await fetch(req.url, {
         method: req.method ?? 'GET',
         headers: req.headers,
         body: req.body,
         redirect: req.redirect ?? 'follow',
         signal: controller?.signal,
       });
-    } finally {
-      if (timeout) clearTimeout(timeout);
-    }
 
-    const headers: Record<string, string> = {};
-    res.headers.forEach((value, key) => {
-      headers[key.toLowerCase()] = value;
-    });
-    const setCookies = getResponseSetCookies(res);
+      const headers: Record<string, string> = {};
+      res.headers.forEach((value, key) => {
+        headers[key.toLowerCase()] = value;
+      });
+      const setCookies = getResponseSetCookies(res);
 
-    if (req.responseType === 'bytes') {
-      const buf = new Uint8Array(await res.arrayBuffer());
+      if (req.responseType === 'bytes') {
+        const buf = new Uint8Array(await res.arrayBuffer());
+        return {
+          status: res.status,
+          ok: res.ok,
+          headers,
+          setCookies,
+          text: '',
+          bytes: buf,
+        };
+      }
+
+      const text = await res.text();
       return {
         status: res.status,
         ok: res.ok,
         headers,
         setCookies,
-        text: '',
-        bytes: buf,
+        text,
       };
+    } finally {
+      if (timeout) clearTimeout(timeout);
     }
-
-    const text = await res.text();
-    return {
-      status: res.status,
-      ok: res.ok,
-      headers,
-      setCookies,
-      text,
-    };
   },
 };

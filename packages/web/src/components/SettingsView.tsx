@@ -1,52 +1,24 @@
-import { useEffect, useState } from 'react';
-import {
-  Check,
-  ChevronDown,
-  Coffee,
-  Copy,
-  Download,
-  ExternalLink,
-  Eye,
-  EyeOff,
-  LogOut,
-  Plus,
-  RefreshCw,
-  ShieldCheck,
-  Sliders,
-  Smartphone,
-  Trash2,
-  User,
-  UserCog,
-  Users,
-} from 'lucide-react';
-import { PulseApiClient } from '../lib/api';
-import {
-  isAnalyticsBuildEnabled,
-  isAnalyticsEnabled,
-  MiLoginStep,
-  setAnalyticsEnabled,
-  trackMiLoginResult,
-  trackMiRegionChanged,
-} from '../lib/analytics';
-import {
-  checkForAppUpdate,
-  formatApkSize,
-  getCachedUpdateResult,
-  getCurrentAppVersion,
-  resolveUpdateAssetSizeBytes,
-  resolveUpdateDownloadUrl,
-  UpdateCheckResult,
-} from '../lib/appUpdate';
-import { copy, Lang } from '../lib/i18n';
-import { getLocalApiAdapter } from '../lib/localAdapter';
-import {
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Coffee, ExternalLink, LogOut } from 'lucide-react';
+import { ApiAuthError, type PulseApiClient } from '../lib/api';
+import type { UpdateCheckResult } from '../lib/appUpdate';
+import { IS_DEMO_MODE } from '../lib/demoMode';
+import { copy, type Lang } from '../lib/i18n';
+import { getLocalApiAdapter, IS_MOBILE_BUILD } from '../lib/localAdapter';
+import type {
   AuthUser,
   FamilyMemberSummary,
   MiStatusResponse,
   UserProfileSettings,
-  UserRole,
 } from '../lib/types';
 import { AppFooter, DONATE_URL, SHOW_DONATE } from './AppFooter';
+import { AccountCard } from './settings/AccountCard';
+import { AppUpdateAndPrivacyCard } from './settings/AppUpdateAndPrivacyCard';
+import { FamilyMembersCard } from './settings/FamilyMembersCard';
+import { LocalStorageCard } from './settings/LocalStorageCard';
+import { MiAccountCard } from './settings/MiAccountCard';
+import { ProfileSettingsCard } from './settings/ProfileSettingsCard';
+import { ShortcutsTokenCard } from './settings/ShortcutsTokenCard';
 
 interface SettingsViewProps {
   lang: Lang;
@@ -56,6 +28,7 @@ interface SettingsViewProps {
   updateCheck?: UpdateCheckResult | null;
   onUpdateChecked?: (result: UpdateCheckResult) => void;
   onLock: () => void;
+  onUnauthorized?: () => void;
   onDataChanged: () => void;
   onMiConnected?: () => void;
   onChangeLang: (lang: Lang) => void;
@@ -63,15 +36,6 @@ interface SettingsViewProps {
   onSessionTokenChanged: (newToken: string, updatedUser?: AuthUser) => void;
   onUsersChanged: () => void;
 }
-
-const MI_REGIONS = [
-  { code: 'sg', label: 'Singapore / Taiwan / Asia (sg.hlth.io.mi.com)' },
-  { code: 'cn', label: 'China (hlth.io.mi.com)' },
-  { code: 'us', label: 'United States (us.hlth.io.mi.com)' },
-  { code: 'de', label: 'Europe (de.hlth.io.mi.com)' },
-  { code: 'ru', label: 'Russia (ru.hlth.io.mi.com)' },
-  { code: 'i2', label: 'India (i2.hlth.io.mi.com)' },
-];
 
 export function SettingsView({
   lang,
@@ -81,6 +45,7 @@ export function SettingsView({
   updateCheck: externalUpdateCheck,
   onUpdateChecked,
   onLock,
+  onUnauthorized,
   onDataChanged,
   onMiConnected,
   onChangeLang,
@@ -90,1569 +55,202 @@ export function SettingsView({
 }: SettingsViewProps) {
   const t = copy[lang];
   const localAdapter = getLocalApiAdapter();
-  const isStandalone = localAdapter !== null;
+  const isStandalone = IS_MOBILE_BUILD || localAdapter !== null;
+
+  const [initialLoading, setInitialLoading] = useState(true);
   const [miStatus, setMiStatus] = useState<MiStatusResponse | null>(null);
   const [profile, setProfile] = useState<UserProfileSettings | null>(null);
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [captchaCode, setCaptchaCode] = useState('');
-  const [otpCode, setOtpCode] = useState('');
-  const [challenge, setChallenge] = useState<{
-    type: 'otp' | 'captcha';
-    challengeId: string;
-    message: string;
-    maskedTarget?: string;
-    notificationUrl?: string;
-    captchaImageBase64?: string;
-  } | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [syncBusy, setSyncBusy] = useState(false);
-  const [activeSyncDays, setActiveSyncDays] = useState<number | null>(null);
   const [bgSyncing, setBgSyncing] = useState<boolean>(
     () => localAdapter?.getSyncState?.().syncing ?? false,
   );
-  const [message, setMessage] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [savedNotice, setSavedNotice] = useState(false);
-  const [appVersion, setAppVersion] = useState<string>('');
-  const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(
-    externalUpdateCheck ?? null,
-  );
-  const [updateBusy, setUpdateBusy] = useState(false);
-  const [updateError, setUpdateError] = useState<string | null>(null);
-  const [analyticsEnabled, setAnalyticsEnabledState] = useState<boolean>(() =>
-    isAnalyticsEnabled(),
-  );
 
-  // Account & Personal Shortcuts Token state
+  // Server-mode account & family members state (tree-shaken out of Mobile/Demo builds)
   const [accountUser, setAccountUser] = useState<AuthUser | null>(currentUser);
+  const [needsCurrentPassword, setNeedsCurrentPassword] = useState<boolean>(false);
   const [personalToken, setPersonalToken] = useState<string>('');
-  const [showPersonalToken, setShowPersonalToken] = useState(false);
-  const [copiedToken, setCopiedToken] = useState(false);
-  const [editingAccount, setEditingAccount] = useState(false);
-  const [changePassword, setChangePassword] = useState(false);
-  const [accDisplayName, setAccDisplayName] = useState(currentUser?.displayName ?? '');
-  const [accUsername, setAccUsername] = useState(currentUser?.username ?? '');
-  const [accCurrentPass, setAccCurrentPass] = useState('');
-  const [accNewPass, setAccNewPass] = useState('');
-  const [accountError, setAccountError] = useState<string | null>(null);
-  const [accountMessage, setAccountMessage] = useState<string | null>(null);
-  const [accountBusy, setAccountBusy] = useState(false);
-
-  // Family Members state (Admin)
   const [members, setMembers] = useState<FamilyMemberSummary[]>([]);
-  const [familyError, setFamilyError] = useState<string | null>(null);
-  const [familyMessage, setFamilyMessage] = useState<string | null>(null);
-  const [familyBusy, setFamilyBusy] = useState(false);
-  const [addingMember, setAddingMember] = useState(false);
-  const [newName, setNewName] = useState('');
-  const [newUsername, setNewUsername] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [newRole, setNewRole] = useState<UserRole>('member');
-  const [editingMemberId, setEditingMemberId] = useState<string | null>(null);
-  const [editName, setEditName] = useState('');
-  const [editUsername, setEditUsername] = useState('');
-  const [editPassword, setEditPassword] = useState('');
-  const [editRole, setEditRole] = useState<UserRole>('member');
+  const prevUserIdRef = useRef<string | null>(currentUser?.id ?? null);
 
-  async function refresh() {
-    try {
-      if (isStandalone) {
-        const [status, settings] = await Promise.all([api.getMiStatus(), api.getSettings()]);
+  const refresh = useCallback(
+    async (isActive: () => boolean = () => true) => {
+      try {
+        if (IS_MOBILE_BUILD || isStandalone) {
+          const [status, settings] = await Promise.all([api.getMiStatus(), api.getSettings()]);
+          if (!isActive()) return;
+          setMiStatus(status);
+          setProfile(settings.profile);
+          return;
+        }
+        const [status, settings, account] = await Promise.all([
+          api.getMiStatus(),
+          api.getSettings(),
+          api.getAccount(),
+        ]);
+        if (!isActive()) return;
         setMiStatus(status);
-        setProfile({ ...settings.profile, language: lang });
-        return;
+        setProfile(settings.profile);
+        setAccountUser(account.user);
+        setNeedsCurrentPassword(
+          account.needsCurrentPassword ??
+            (account.user.hasPassword || (authRequired && account.user.id === 'default')),
+        );
+        setPersonalToken(account.personalApiToken);
+        if (account.user.role === 'admin') {
+          const usersRes = await api.listUsers();
+          if (!isActive()) return;
+          setMembers(usersRes.users);
+        } else {
+          setMembers([]);
+        }
+      } catch (err) {
+        if (!isActive()) return;
+        if (err instanceof ApiAuthError) {
+          onUnauthorized?.();
+        } else {
+          setLoadError(err instanceof Error ? err.message : String(err));
+        }
+      } finally {
+        if (isActive()) setInitialLoading(false);
       }
-      const [status, settings, account] = await Promise.all([
-        api.getMiStatus(),
-        api.getSettings(),
-        api.getAccount(),
-      ]);
-      setMiStatus(status);
-      setProfile({ ...settings.profile, language: lang });
-      setAccountUser(account.user);
-      setAccDisplayName(account.user.displayName);
-      setAccUsername(account.user.username);
-      setPersonalToken(account.personalApiToken);
-      if (account.user.role === 'admin') {
-        const usersRes = await api.listUsers();
-        setMembers(usersRes.users);
-      }
-    } catch (err) {
-      setError((err as Error).message);
-    }
-  }
+    },
+    [api, authRequired, isStandalone, onUnauthorized],
+  );
 
   useEffect(() => {
-    void refresh();
-  }, [api]);
+    let active = true;
+    const nextUserId = currentUser?.id ?? null;
+    if (prevUserIdRef.current !== nextUserId) {
+      prevUserIdRef.current = nextUserId;
+      setLoadError(null);
+      setMembers([]);
+    }
+    void refresh(() => active);
+    return () => {
+      active = false;
+    };
+  }, [api, currentUser?.id, refresh]);
 
   useEffect(() => {
     if (!localAdapter?.subscribeDataUpdated) return;
-    const update = () => {
+    setBgSyncing(localAdapter.getSyncState?.().syncing ?? false);
+    return localAdapter.subscribeDataUpdated(() => {
       const syncingNow = localAdapter.getSyncState?.().syncing ?? false;
       setBgSyncing(syncingNow);
       if (!syncingNow) {
         void api.getMiStatus().then(setMiStatus).catch(() => {});
       }
-    };
-    update();
-    return localAdapter.subscribeDataUpdated(update);
+    });
   }, [api, localAdapter]);
 
-  useEffect(() => {
-    setProfile((prev) => (prev ? { ...prev, language: lang } : prev));
-  }, [lang]);
-
-  useEffect(() => {
-    if (externalUpdateCheck) {
-      setUpdateResult(externalUpdateCheck);
-    }
-  }, [externalUpdateCheck]);
-
-  useEffect(() => {
-    let active = true;
-    void getCurrentAppVersion().then((ver) => {
-      if (!active) return;
-      setAppVersion(ver);
-      if (!externalUpdateCheck) {
-        const cached = getCachedUpdateResult(ver);
-        if (cached) setUpdateResult(cached);
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, [externalUpdateCheck]);
-
-  async function handleCheckUpdate() {
-    setUpdateError(null);
-    setUpdateBusy(true);
-    try {
-      const res = await checkForAppUpdate({ force: true });
-      setAppVersion(res.currentVersion);
-      setUpdateResult(res);
-      onUpdateChecked?.(res);
-    } catch {
-      setUpdateError(t.updateCheckFailed);
-    } finally {
-      setUpdateBusy(false);
-    }
-  }
-
-  async function handleRegionChange(newRegion: string) {
-    const prevRegion = miStatus?.region ?? null;
-    setError(null);
-    setMessage(null);
-    setBusy(true);
-    try {
-      const res = await api.updateMiRegion(newRegion);
-      void trackMiRegionChanged(prevRegion, res.region);
-      setMessage(t.regionUpdatedMsg.replace('{host}', res.healthHost));
-      await refresh();
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handlePasswordLogin(e: React.FormEvent) {
-    e.preventDefault();
-    setError(null);
-    setMessage(null);
-    setBusy(true);
-    const loginStep: MiLoginStep =
-      challenge?.type === 'otp' ? 'otp' : challenge?.type === 'captcha' ? 'captcha' : 'password';
-    try {
-      if (challenge?.type === 'otp') {
-        const otpRes = await api.verifyMiOtp(challenge.challengeId, otpCode);
-        void trackMiLoginResult({ status: 'success', step: loginStep, region: otpRes.region });
-        setPassword('');
-        setOtpCode('');
-        setChallenge(null);
-        setMessage(t.loginSuccessQuickSync);
-        await refresh();
-        onDataChanged();
-        onMiConnected?.();
-        return;
-      }
-
-      const res = await api.loginMiPassword(
-        challenge?.type === 'captcha'
-          ? { challengeId: challenge.challengeId, captchaCode }
-          : { email, password },
-      );
-      if (res.challenge) {
-        void trackMiLoginResult({
-          status: 'challenge',
-          step: loginStep,
-          challenge: res.challenge.type,
-        });
-        setChallenge(res.challenge);
-        setCaptchaCode('');
-        setOtpCode('');
-        return;
-      }
-      void trackMiLoginResult({ status: 'success', step: loginStep, region: res.region });
-      setPassword('');
-      setOtpCode('');
-      setChallenge(null);
-      setMessage(t.loginSuccessQuickSync);
-      await refresh();
-      onDataChanged();
-      onMiConnected?.();
-    } catch (err) {
-      void trackMiLoginResult({ status: 'error', step: loginStep, error: err });
-      setError((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleResendOtp() {
-    if (!challenge || challenge.type !== 'otp') return;
-    setError(null);
-    setBusy(true);
-    try {
-      const res = await api.resendMiOtp(challenge.challengeId);
-      setMessage(
-        res.maskedTarget
-          ? `Verification code re-sent to ${res.maskedTarget}.`
-          : 'Verification code re-sent to your Mi email.',
-      );
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleDisconnectMi() {
-    setError(null);
-    setBusy(true);
-    try {
-      await api.logoutMi();
-      await refresh();
-      onDataChanged();
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleSync(days: number) {
-    setError(null);
-    setMessage(null);
-    setSyncBusy(true);
-    setActiveSyncDays(days);
-    try {
-      const res = await api.syncNow(days);
-      const r = res.result;
-      setMessage(
-        t.syncedSummaryMsg
-          .replace('{hr}', String(r.heartRate ?? 0))
-          .replace('{sleep}', String(r.sleep ?? 0))
-          .replace('{hrv}', String(r.hrvSessionsFound ?? 0))
-          .replace('{rhr}', String(r.restingHr ?? 0))
-          .replace('{spo2}', String(r.spo2 ?? 0)),
-      );
-      await refresh();
-      onDataChanged();
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setSyncBusy(false);
-      setActiveSyncDays(null);
-    }
-  }
-
-  async function handleSaveProfile(e: React.FormEvent) {
-    e.preventDefault();
-    if (!profile) return;
-    setError(null);
-    try {
-      const res = await api.updateSettings({ ...profile, language: lang });
-      setProfile({ ...res.profile, language: lang });
-      setSavedNotice(true);
-      setTimeout(() => setSavedNotice(false), 2000);
-      onDataChanged();
-    } catch (err) {
-      setError((err as Error).message);
-    }
-  }
-
-  async function handleSaveAccount(e: React.FormEvent) {
-    e.preventDefault();
-    setAccountError(null);
-    setAccountMessage(null);
-    setAccountBusy(true);
-    try {
-      const res = await api.updateAccount({
-        displayName: accDisplayName,
-        username: accUsername,
-        ...(changePassword && accNewPass
-          ? { currentPassword: accCurrentPass, newPassword: accNewPass }
-          : {}),
-      });
-      setAccountUser(res.user);
-      setAccCurrentPass('');
-      setAccNewPass('');
-      setChangePassword(false);
-      setEditingAccount(false);
-      setAccountMessage(t.saved);
-      onUserUpdated(res.user);
-      if (res.token) {
-        onSessionTokenChanged(res.token, res.user);
-      }
-      const activeApi = res.token ? new PulseApiClient(res.token) : api;
-      if (res.user.role === 'admin') {
-        const usersRes = await activeApi.listUsers();
-        setMembers(usersRes.users);
-      }
-      onUsersChanged();
-    } catch (err) {
-      setAccountError((err as Error).message);
-    } finally {
-      setAccountBusy(false);
-    }
-  }
-
-  async function handleRotatePersonalToken() {
-    try {
-      const res = await api.rotatePersonalToken();
-      setPersonalToken(res.personalApiToken);
-      setShowPersonalToken(true);
-    } catch (err) {
-      setError((err as Error).message);
-    }
-  }
-
-  async function handleCopyPersonalToken() {
-    if (!personalToken) return;
-    try {
-      await navigator.clipboard.writeText(personalToken);
-      setCopiedToken(true);
-      setTimeout(() => setCopiedToken(false), 1800);
-    } catch {
-      // fallback: reveal token for manual copy
-      setShowPersonalToken(true);
-    }
-  }
-
-  async function handleCreateMember(e: React.FormEvent) {
-    e.preventDefault();
-    setFamilyError(null);
-    setFamilyMessage(null);
-    setFamilyBusy(true);
-    try {
-      await api.createUser({
-        displayName: newName,
-        username: newUsername,
-        password: newPassword || undefined,
-        role: newRole,
-      });
-      setNewName('');
-      setNewUsername('');
-      setNewPassword('');
-      setNewRole('member');
-      setAddingMember(false);
-      setFamilyMessage(t.memberAddedMsg);
-      const usersRes = await api.listUsers();
-      setMembers(usersRes.users);
-      onUsersChanged();
-    } catch (err) {
-      setFamilyError((err as Error).message);
-    } finally {
-      setFamilyBusy(false);
-    }
-  }
-
-  async function handleSaveMemberEdit(e: React.FormEvent, memberId: string) {
-    e.preventDefault();
-    setFamilyError(null);
-    setFamilyMessage(null);
-    setFamilyBusy(true);
-    try {
-      const res = await api.updateUser(memberId, {
-        displayName: editName,
-        username: editUsername,
-        role: editRole,
-        ...(editPassword ? { password: editPassword } : {}),
-      });
-      setEditingMemberId(null);
-      setEditPassword('');
-      setFamilyMessage(t.memberUpdatedMsg);
-      if (res.user.id === activeUser?.id) {
-        setAccountUser(res.user);
-        onUserUpdated(res.user);
-      }
-      if (res.token) {
-        onSessionTokenChanged(res.token, res.user);
-      }
-      const activeApi = res.token ? new PulseApiClient(res.token) : api;
-      const usersRes = await activeApi.listUsers();
-      setMembers(usersRes.users);
-      onUsersChanged();
-    } catch (err) {
-      setFamilyError((err as Error).message);
-    } finally {
-      setFamilyBusy(false);
-    }
-  }
-
-  async function handleDeleteMember(member: FamilyMemberSummary) {
-    if (!window.confirm(t.deleteMemberConfirm)) return;
-    setFamilyError(null);
-    setFamilyMessage(null);
-    setFamilyBusy(true);
-    try {
-      await api.deleteUser(member.id);
-      const usersRes = await api.listUsers();
-      setMembers(usersRes.users);
-      onUsersChanged();
-    } catch (err) {
-      setFamilyError((err as Error).message);
-    } finally {
-      setFamilyBusy(false);
-    }
-  }
-
-  async function handleClearLocalCache() {
-    if (!localAdapter?.clearLocalData) return;
-    if (!window.confirm(t.clearLocalCacheConfirm)) return;
-    setError(null);
-    setMessage(null);
-    setBusy(true);
-    try {
-      await localAdapter.clearLocalData();
-      setMessage(t.clearLocalCacheDone);
-      await refresh();
-      onDataChanged();
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const exportUrl = `${window.location.origin}/api/export/hrv?days=7`;
   const activeUser = accountUser ?? currentUser;
-  const isAdmin = !isStandalone && activeUser?.role === 'admin';
+  const isAdmin = !IS_MOBILE_BUILD && !isStandalone && activeUser?.role === 'admin';
 
   return (
-    <div className="grid grid-cols-1 gap-4 md:grid-cols-2 md:items-start">
-      <div className="space-y-4">
-        {/* Account Card (Server mode only) */}
-        {!isStandalone && activeUser && (
-          <div className="rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs dark:border-white/8 dark:bg-zinc-900/70 dark:shadow-none md:p-5">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="flex items-center gap-1.5 text-[13px] font-semibold tracking-tight text-zinc-800 dark:text-zinc-200">
-                <User className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                {t.accountSection}
-              </h3>
-              <span
-                className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
-                  activeUser.role === 'admin'
-                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
-                    : 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300'
-                }`}
-              >
-                {activeUser.role === 'admin' ? t.roleAdmin : t.roleMember}
-              </span>
-            </div>
+    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+      <MiAccountCard
+        lang={lang}
+        api={api}
+        userId={currentUser?.id ?? null}
+        isStandalone={isStandalone}
+        initialLoading={initialLoading}
+        miStatus={miStatus}
+        bgSyncing={bgSyncing}
+        externalError={loadError}
+        onRefresh={() => refresh()}
+        onDataChanged={onDataChanged}
+        onMiConnected={onMiConnected}
+        onUnauthorized={onUnauthorized}
+        onSyncBusyChange={setSyncBusy}
+      />
 
-            <div className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-zinc-200/80 bg-zinc-50 px-3.5 py-2.5 dark:border-transparent dark:bg-zinc-950/80">
-              <div className="flex min-w-0 items-center gap-3">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 text-sm font-bold text-emerald-700 dark:text-emerald-400">
-                  {activeUser.displayName.slice(0, 1).toUpperCase()}
-                </div>
-                <div className="min-w-0">
-                  <div className="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                    {activeUser.displayName}
-                  </div>
-                  <div className="truncate font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
-                    @{activeUser.username}
-                  </div>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setEditingAccount((v) => !v);
-                  setChangePassword(false);
-                  setAccCurrentPass('');
-                  setAccNewPass('');
-                  setAccountError(null);
-                  setAccountMessage(null);
-                }}
-                className="flex shrink-0 items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
-              >
-                <UserCog className="h-3.5 w-3.5" />
-                {editingAccount ? t.cancel : t.editAccountBtn}
-              </button>
-            </div>
+      <ProfileSettingsCard
+        lang={lang}
+        api={api}
+        initialLoading={initialLoading}
+        initialProfile={profile}
+        onChangeLang={onChangeLang}
+        onDataChanged={onDataChanged}
+        onUnauthorized={onUnauthorized}
+      />
 
-            {accountError && (
-              <div className="mt-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
-                {accountError}
-              </div>
-            )}
-            {accountMessage && (
-              <div className="mt-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300">
-                {accountMessage}
-              </div>
-            )}
+      {/* Server-only account & family management cards (compile-time excluded from Mobile & Demo) */}
+      {!IS_MOBILE_BUILD && !IS_DEMO_MODE && !isStandalone && activeUser && (
+        <AccountCard
+          lang={lang}
+          api={api}
+          activeUser={activeUser}
+          needsCurrentPassword={needsCurrentPassword}
+          onUnauthorized={onUnauthorized}
+          onAccountSaved={(user, opts) => {
+            setAccountUser(user);
+            if (opts.passwordChanged) setNeedsCurrentPassword(true);
+            if (opts.updatedMembers) setMembers(opts.updatedMembers);
+            onUserUpdated(user);
+            if (opts.newToken) {
+              onSessionTokenChanged(opts.newToken, user);
+            } else {
+              onUsersChanged();
+            }
+          }}
+        />
+      )}
 
-            {editingAccount && (
-              <form onSubmit={handleSaveAccount} className="mt-3 space-y-2.5 border-t border-zinc-200/80 pt-3 dark:border-white/8">
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="mb-1 block text-[11px] text-zinc-600 dark:text-zinc-400">
-                      {t.displayNameLabel}
-                    </label>
-                    <input
-                      type="text"
-                      value={accDisplayName}
-                      onChange={(e) => setAccDisplayName(e.target.value)}
-                      className="h-9 w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-600 dark:focus:border-emerald-400/60 dark:focus:bg-zinc-950"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[11px] text-zinc-600 dark:text-zinc-400">
-                      Username
-                    </label>
-                    <input
-                      type="text"
-                      value={accUsername}
-                      autoCapitalize="none"
-                      autoCorrect="off"
-                      onChange={(e) => setAccUsername(e.target.value)}
-                      className="h-9 w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 font-mono text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-600 dark:focus:border-emerald-400/60 dark:focus:bg-zinc-950"
-                    />
-                  </div>
-                </div>
+      {!IS_MOBILE_BUILD && !IS_DEMO_MODE && isAdmin && activeUser && (
+        <FamilyMembersCard
+          lang={lang}
+          api={api}
+          authRequired={authRequired}
+          activeUser={activeUser}
+          members={members}
+          onMembersUpdated={setMembers}
+          onSelfUpdated={(user, newToken) => {
+            setAccountUser(user);
+            onUserUpdated(user);
+            if (newToken) onSessionTokenChanged(newToken, user);
+          }}
+          onUsersChanged={onUsersChanged}
+          onUnauthorized={onUnauthorized}
+        />
+      )}
 
-                <label className="flex cursor-pointer items-center gap-2 pt-0.5 text-xs text-zinc-600 dark:text-zinc-300">
-                  <input
-                    type="checkbox"
-                    checked={changePassword}
-                    onChange={(e) => {
-                      setChangePassword(e.target.checked);
-                      if (!e.target.checked) {
-                        setAccCurrentPass('');
-                        setAccNewPass('');
-                      }
-                    }}
-                    className="h-3.5 w-3.5 rounded border-zinc-300 accent-emerald-600 dark:border-white/20 dark:accent-emerald-400"
-                  />
-                  <span>{t.changePasswordToggle}</span>
-                </label>
+      {isStandalone && localAdapter ? (
+        <LocalStorageCard
+          lang={lang}
+          localAdapter={localAdapter}
+          syncBusy={syncBusy}
+          bgSyncing={bgSyncing}
+          onCleared={() => refresh()}
+        />
+      ) : !IS_MOBILE_BUILD && !IS_DEMO_MODE ? (
+        <ShortcutsTokenCard
+          lang={lang}
+          api={api}
+          userId={currentUser?.id ?? null}
+          personalToken={personalToken}
+          onTokenRotated={setPersonalToken}
+          onUnauthorized={onUnauthorized}
+        />
+      ) : null}
 
-                {changePassword && (
-                  <div className="space-y-2.5">
-                    {authRequired && (
-                      <div>
-                        <label className="mb-1 block text-[11px] text-zinc-600 dark:text-zinc-400">
-                          {t.currentPasswordLabel}
-                        </label>
-                        <input
-                          type="password"
-                          required
-                          value={accCurrentPass}
-                          onChange={(e) => setAccCurrentPass(e.target.value)}
-                          className="h-9 w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-600 dark:focus:border-emerald-400/60 dark:focus:bg-zinc-950"
-                        />
-                      </div>
-                    )}
-                    <div>
-                      <label className="mb-1 block text-[11px] text-zinc-600 dark:text-zinc-400">
-                        {t.newPasswordLabel}
-                      </label>
-                      <input
-                        type="password"
-                        required
-                        minLength={4}
-                        value={accNewPass}
-                        onChange={(e) => setAccNewPass(e.target.value)}
-                        className="h-9 w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-600 dark:focus:border-emerald-400/60 dark:focus:bg-zinc-950"
-                      />
-                    </div>
-                  </div>
-                )}
-                <button
-                  type="submit"
-                  disabled={accountBusy}
-                  className="w-full rounded-xl bg-zinc-900 py-2 text-xs font-semibold text-white hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-white"
-                >
-                  {t.saveAccountBtn}
-                </button>
-              </form>
-            )}
-          </div>
-        )}
+      <AppUpdateAndPrivacyCard
+        lang={lang}
+        localAdapter={localAdapter}
+        externalUpdateCheck={externalUpdateCheck}
+        onUpdateChecked={onUpdateChecked}
+      />
 
-        {/* Mi Fitness Account Card */}
-        <div className="rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs dark:border-white/8 dark:bg-zinc-900/70 dark:shadow-none md:p-5">
-          <div className="flex items-center justify-between">
-            <h3 className="text-[13px] font-semibold tracking-tight text-zinc-800 dark:text-zinc-200">
-              {t.miAccountSection}
-            </h3>
-            <span
-              className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
-                miStatus?.connected
-                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
-                  : 'bg-zinc-200 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400'
-              }`}
-            >
-              {miStatus?.connected ? t.miConnected : t.miDisconnected}
-            </span>
-          </div>
-
-          {error && (
-            <div className="mt-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
-              {error}
-            </div>
-          )}
-          {message && (
-            <div className="mt-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300">
-              {message}
-            </div>
-          )}
-
-          {miStatus?.connected ? (
-            <div className="mt-3 space-y-3">
-              <div className="rounded-xl border border-zinc-200/80 bg-zinc-50 p-3 text-xs text-zinc-700 dark:border-transparent dark:bg-zinc-950/80 dark:text-zinc-300">
-                <div>
-                  User ID:{' '}
-                  <span className="font-mono text-zinc-900 dark:text-zinc-100">
-                    {miStatus.userId}
-                  </span>
-                </div>
-                {(miStatus.deviceModelName || miStatus.syncStatus.deviceModel) && (
-                  <div className="mt-1">
-                    {t.deviceModelLabel}:{' '}
-                    <span className="font-medium text-zinc-900 dark:text-zinc-100">
-                      {miStatus.deviceModelName ?? miStatus.syncStatus.deviceModel}
-                    </span>
-                  </div>
-                )}
-                <div className="mt-2">
-                  <label className="mb-1 block text-[11px] text-zinc-500 dark:text-zinc-400">
-                    {t.regionOverride}
-                  </label>
-                  <div className="relative">
-                    <select
-                      value={miStatus.region ?? 'sg'}
-                      disabled={busy}
-                      onChange={(e) => void handleRegionChange(e.target.value)}
-                      className="h-9 w-full appearance-none rounded-lg border border-zinc-200 bg-white pl-2.5 pr-10 font-mono text-xs text-zinc-900 focus:border-emerald-500 focus:outline-none dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-emerald-400/60"
-                    >
-                      {MI_REGIONS.map((r) => (
-                        <option key={r.code} value={r.code}>
-                          {r.label}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
-                  </div>
-                </div>
-                {miStatus.syncStatus.lastSyncAt && (
-                  <div className="mt-1.5 text-zinc-500 dark:text-zinc-400">
-                    {t.lastSyncLabel}:{' '}
-                    {new Date(miStatus.syncStatus.lastSyncAt * 1000).toLocaleString()}
-                  </div>
-                )}
-                {miStatus.syncStatus.lastSyncError && (
-                  <div className="mt-1 text-rose-600 dark:text-rose-400">
-                    {miStatus.syncStatus.lastSyncError}
-                  </div>
-                )}
-              </div>
-
-              {/* Primary everyday sync action */}
-              <div className="space-y-1.5">
-                <button
-                  type="button"
-                  disabled={syncBusy || bgSyncing}
-                  onClick={() => handleSync(7)}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 py-2.5 text-xs font-semibold text-white shadow-xs transition active:scale-[0.99] hover:bg-emerald-500 disabled:opacity-60 dark:bg-emerald-500 dark:text-zinc-950 dark:hover:bg-emerald-400"
-                >
-                  <RefreshCw
-                    className={`h-3.5 w-3.5 ${
-                      (syncBusy && activeSyncDays === 7) || bgSyncing ? 'animate-spin' : ''
-                    }`}
-                  />
-                  <span>
-                    {bgSyncing && !syncBusy
-                      ? t.syncing
-                      : syncBusy && activeSyncDays === 7
-                        ? t.syncing
-                        : t.syncLatestBtn}
-                  </span>
-                  <span className="rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-medium dark:bg-zinc-950/20">
-                    {t.syncLatestBadge}
-                  </span>
-                </button>
-                <p className="px-0.5 text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
-                  {t.syncLatestHint}
-                </p>
-              </div>
-
-              {/* Secondary historical backfill section */}
-              <div className="space-y-2 rounded-xl border border-zinc-200/80 bg-zinc-50/80 p-3 dark:border-white/8 dark:bg-zinc-950/60">
-                <div className="text-[11px] font-medium text-zinc-600 dark:text-zinc-300">
-                  {t.backfillSectionTitle}
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  {[
-                    { days: 30, label: t.backfill30Btn },
-                    { days: 60, label: t.backfill60Btn },
-                  ].map((opt) => (
-                    <button
-                      key={opt.days}
-                      type="button"
-                      disabled={syncBusy || bgSyncing}
-                      onClick={() => handleSync(opt.days)}
-                      className="flex items-center justify-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 py-2 text-[11px] font-medium text-zinc-700 transition active:scale-[0.98] hover:bg-zinc-100 disabled:opacity-50 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
-                    >
-                      <RefreshCw
-                        className={`h-3 w-3 shrink-0 ${
-                          syncBusy && activeSyncDays === opt.days ? 'animate-spin' : ''
-                        }`}
-                      />
-                      <span className="truncate">{opt.label}</span>
-                    </button>
-                  ))}
-                </div>
-                <p className="text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
-                  {t.backfillHint}
-                </p>
-              </div>
-
-              <button
-                type="button"
-                disabled={busy}
-                onClick={handleDisconnectMi}
-                className="w-full rounded-xl border border-rose-500/30 bg-rose-500/10 py-2 text-xs font-medium text-rose-700 hover:bg-rose-500/20 dark:text-rose-300"
-              >
-                {t.disconnectMi}
-              </button>
-            </div>
-          ) : (
-            <form onSubmit={handlePasswordLogin} className="mt-3 space-y-3">
-              <div>
-                <label className="mb-1 block text-xs text-zinc-600 dark:text-zinc-400">
-                  {t.emailLabel}
-                </label>
-                <input
-                  type="text"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  autoCapitalize="none"
-                  className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm text-zinc-900 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:focus:border-emerald-400/60 dark:focus:bg-zinc-950"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs text-zinc-600 dark:text-zinc-400">
-                  {t.miPasswordLabel}
-                </label>
-                <input
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm text-zinc-900 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:focus:border-emerald-400/60 dark:focus:bg-zinc-950"
-                />
-              </div>
-
-              {challenge?.type === 'captcha' && challenge.captchaImageBase64 && (
-                <div className="space-y-2 rounded-xl border border-amber-400/40 bg-zinc-50 p-3 dark:border-amber-400/30 dark:bg-zinc-950">
-                  <img
-                    src={challenge.captchaImageBase64}
-                    alt="Captcha"
-                    className="h-12 rounded bg-white p-1"
-                  />
-                  <input
-                    type="text"
-                    value={captchaCode}
-                    onChange={(e) => setCaptchaCode(e.target.value)}
-                    placeholder={t.captchaLabel}
-                    className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-sm text-zinc-900 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100"
-                  />
-                </div>
-              )}
-
-              {challenge?.type === 'otp' && (
-                <div className="space-y-2.5 rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs text-amber-800 dark:border-amber-400/30 dark:text-amber-200">
-                  <p>{challenge.message}</p>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    value={otpCode}
-                    onChange={(e) => setOtpCode(e.target.value)}
-                    placeholder={t.otpPlaceholder}
-                    className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-emerald-500 focus:outline-none dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:border-emerald-400/60"
-                  />
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={handleResendOtp}
-                        className="rounded-lg border border-amber-500/40 px-2.5 py-1 text-[11px] font-medium text-amber-800 hover:bg-amber-500/15 disabled:opacity-50 dark:border-amber-300/30 dark:text-amber-200 dark:hover:bg-amber-400/10"
-                      >
-                        {t.resendOtp}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => {
-                          setChallenge(null);
-                          setOtpCode('');
-                          setError(null);
-                        }}
-                        className="rounded-lg border border-zinc-300 px-2.5 py-1 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100 disabled:opacity-50 dark:border-white/15 dark:text-zinc-300 dark:hover:bg-white/5"
-                      >
-                        {t.cancel}
-                      </button>
-                    </div>
-                    {challenge.notificationUrl && (
-                      <a
-                        href={challenge.notificationUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-[11px] font-semibold underline"
-                      >
-                        Verify on Xiaomi <ExternalLink className="h-3 w-3" />
-                      </a>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={busy || (challenge?.type === 'otp' && !otpCode.trim())}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 py-2.5 text-xs font-semibold text-white transition active:scale-[0.99] hover:bg-emerald-500 disabled:opacity-60 dark:bg-emerald-500 dark:text-zinc-950 dark:hover:bg-emerald-400"
-              >
-                {busy && <RefreshCw className="h-3.5 w-3.5 animate-spin" />}
-                <span>
-                  {busy
-                    ? challenge?.type === 'otp'
-                      ? t.verifyingOtp
-                      : t.signingInMi
-                    : challenge?.type === 'otp'
-                      ? t.verifyOtpBtn
-                      : t.signInMiShort}
-                </span>
-              </button>
-            </form>
-          )}
-        </div>
-
-        {/* Standalone On-Device Info Card (Mobile app) OR iOS Shortcuts Export (Server mode) */}
-        {isStandalone ? (
-          <div className="rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs dark:border-white/8 dark:bg-zinc-900/70 dark:shadow-none md:p-5">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="flex items-center gap-1.5 text-[13px] font-semibold tracking-tight text-zinc-800 dark:text-zinc-200">
-                <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                {t.standaloneSection}
-              </h3>
-              <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
-                {localAdapter.platform === 'ios'
-                  ? 'iOS'
-                  : localAdapter.platform === 'android'
-                    ? 'Android'
-                    : t.standaloneBadge}
-              </span>
-            </div>
-            <p className="mt-2 text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">
-              {t.standaloneStorageHint}
-            </p>
-            <p className="mt-1.5 text-xs leading-relaxed text-zinc-500 dark:text-zinc-500">
-              {t.standaloneSyncHint}
-            </p>
-            {localAdapter.clearLocalData && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void handleClearLocalCache()}
-                className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-100 disabled:opacity-50 dark:border-white/10 dark:bg-zinc-950/70 dark:text-zinc-300 dark:hover:bg-zinc-800"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                {t.clearLocalCacheBtn}
-              </button>
-            )}
-          </div>
-        ) : (
-        <div className="rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs dark:border-white/8 dark:bg-zinc-900/70 dark:shadow-none md:p-5">
-          <h3 className="flex items-center gap-1.5 text-[13px] font-semibold tracking-tight text-zinc-800 dark:text-zinc-200">
-            <Smartphone className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-            {t.shortcutsSection}
-          </h3>
-          <p className="mt-1.5 text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">
-            {t.shortcutsHint}
-          </p>
-          <div className="mt-2 overflow-x-auto whitespace-nowrap rounded-xl border border-zinc-200/80 bg-zinc-50 px-3 py-2 font-mono text-[11px] text-emerald-700 dark:border-transparent dark:bg-zinc-950 dark:text-emerald-300">
-            GET {exportUrl}
-          </div>
-
-          {personalToken && (
-            <div className="mt-3 space-y-1.5">
-              <div className="flex items-center justify-between text-[11px] text-zinc-500 dark:text-zinc-400">
-                <span>{t.personalTokenLabel}</span>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowPersonalToken((v) => !v)}
-                    className="inline-flex items-center gap-1 hover:text-zinc-800 dark:hover:text-zinc-200"
-                  >
-                    {showPersonalToken ? (
-                      <>
-                        <EyeOff className="h-3 w-3" /> {t.hideTokenBtn}
-                      </>
-                    ) : (
-                      <>
-                        <Eye className="h-3 w-3" /> {t.showTokenBtn}
-                      </>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleCopyPersonalToken()}
-                    className="inline-flex items-center gap-1 hover:text-zinc-800 dark:hover:text-zinc-200"
-                  >
-                    <Copy className="h-3 w-3" />
-                    {copiedToken ? t.copiedBtn : t.copyTokenBtn}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleRotatePersonalToken()}
-                    className="inline-flex items-center gap-1 text-amber-600 hover:text-amber-500 dark:text-amber-400"
-                  >
-                    <RefreshCw className="h-3 w-3" /> {t.rotateTokenBtn}
-                  </button>
-                </div>
-              </div>
-              <div className="overflow-x-auto whitespace-nowrap rounded-xl border border-zinc-200/80 bg-zinc-50 px-3 py-2 font-mono text-[11px] text-zinc-700 dark:border-transparent dark:bg-zinc-950 dark:text-zinc-300">
-                {showPersonalToken
-                  ? personalToken
-                  : `${personalToken.slice(0, 8)}••••••••••••••••${personalToken.slice(-4)}`}
-              </div>
-            </div>
-          )}
-        </div>
-        )}
-
-        {!isStandalone && authRequired && (
-          <button
-            type="button"
-            onClick={onLock}
-            className="flex w-full items-center justify-center gap-1.5 rounded-2xl border border-zinc-200/90 bg-white py-3 text-xs font-medium text-zinc-700 shadow-xs hover:border-rose-500/40 hover:text-rose-600 dark:border-white/10 dark:bg-zinc-900/70 dark:text-zinc-300 dark:shadow-none dark:hover:text-rose-300"
-          >
-            <LogOut className="h-3.5 w-3.5" />
-            {t.lockSession}
-          </button>
-        )}
-      </div>
-
-      {/* Right Column: Family Members (Admin) + Physiology Profile */}
-      <div className="space-y-4">
-        {isAdmin && (
-          <div className="rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs dark:border-white/8 dark:bg-zinc-900/70 dark:shadow-none md:p-5">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="flex items-center gap-1.5 text-[13px] font-semibold tracking-tight text-zinc-800 dark:text-zinc-200">
-                <Users className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400" />
-                {t.familySection}
-              </h3>
-              <button
-                type="button"
-                onClick={() => {
-                  setAddingMember((v) => !v);
-                  setFamilyError(null);
-                  setFamilyMessage(null);
-                }}
-                className="flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-500 dark:bg-emerald-500 dark:text-zinc-950 dark:hover:bg-emerald-400"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                {addingMember ? t.cancel : t.addMemberBtn}
-              </button>
-            </div>
-
-            <p className="mt-1.5 text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">
-              {t.familyHint}
-            </p>
-
-            {familyError && (
-              <div className="mt-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
-                {familyError}
-              </div>
-            )}
-            {familyMessage && (
-              <div className="mt-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300">
-                {familyMessage}
-              </div>
-            )}
-
-            {addingMember && (
-              <form
-                onSubmit={handleCreateMember}
-                className="mt-3 space-y-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50 p-3 dark:border-white/10 dark:bg-zinc-950/75"
-              >
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    type="text"
-                    required
-                    value={newName}
-                    onChange={(e) => setNewName(e.target.value)}
-                    placeholder={t.newMemberNamePlaceholder}
-                    className="h-9 rounded-lg border border-zinc-200 bg-white px-2.5 text-xs text-zinc-900 focus:border-emerald-500 focus:outline-none dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100"
-                  />
-                  <input
-                    type="text"
-                    required
-                    autoCapitalize="none"
-                    autoCorrect="off"
-                    value={newUsername}
-                    onChange={(e) => setNewUsername(e.target.value)}
-                    placeholder={t.newMemberUserPlaceholder}
-                    className="h-9 rounded-lg border border-zinc-200 bg-white px-2.5 font-mono text-xs text-zinc-900 focus:border-emerald-500 focus:outline-none dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100"
-                  />
-                </div>
-                <div className="grid grid-cols-3 gap-2">
-                  <input
-                    type="password"
-                    required={authRequired}
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder={
-                      authRequired ? t.newMemberPassPlaceholder : t.newMemberPassOptional
-                    }
-                    className="col-span-2 h-9 rounded-lg border border-zinc-200 bg-white px-2.5 text-xs text-zinc-900 focus:border-emerald-500 focus:outline-none dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100"
-                  />
-                  <div className="relative">
-                    <select
-                      value={newRole}
-                      onChange={(e) => setNewRole(e.target.value as UserRole)}
-                      className="h-9 w-full appearance-none rounded-lg border border-zinc-200 bg-white pl-2.5 pr-7 text-xs text-zinc-900 focus:border-emerald-500 focus:outline-none dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100"
-                    >
-                      <option value="member">{t.roleMember}</option>
-                      <option value="admin">{t.roleAdmin}</option>
-                    </select>
-                    <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
-                  </div>
-                </div>
-                <button
-                  type="submit"
-                  disabled={familyBusy}
-                  className="w-full rounded-lg bg-emerald-600 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50 dark:bg-emerald-500 dark:text-zinc-950"
-                >
-                  {t.createMemberBtn}
-                </button>
-              </form>
-            )}
-
-            <div className="mt-3 space-y-2">
-              {members.map((member) => {
-                const isSelf = activeUser?.id === member.id;
-                const isEditingThis = editingMemberId === member.id;
-                return (
-                  <div
-                    key={member.id}
-                    className="rounded-xl border border-zinc-200/80 bg-zinc-50 p-3 dark:border-white/6 dark:bg-zinc-950/70"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex min-w-0 items-center gap-2.5">
-                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-zinc-200 text-xs font-bold text-zinc-700 dark:bg-zinc-800 dark:text-zinc-200">
-                          {member.displayName.slice(0, 1).toUpperCase()}
-                        </div>
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span className="truncate text-xs font-semibold text-zinc-900 dark:text-zinc-100">
-                              {member.displayName}
-                            </span>
-                            <span className="rounded-full bg-zinc-200/80 px-1.5 py-0.5 text-[10px] font-medium text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
-                              {member.role === 'admin' ? t.roleAdmin : t.roleMember}
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-2 text-[11px] text-zinc-500 dark:text-zinc-400">
-                            <span className="font-mono">@{member.username}</span>
-                            <span>·</span>
-                            <span
-                              className={
-                                member.miConnected
-                                  ? 'text-emerald-600 dark:text-emerald-400'
-                                  : 'text-zinc-400 dark:text-zinc-500'
-                              }
-                            >
-                              {member.miConnected ? t.miConnected : t.miDisconnected}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (isEditingThis) {
-                              setEditingMemberId(null);
-                            } else {
-                              setEditingMemberId(member.id);
-                              setEditName(member.displayName);
-                              setEditUsername(member.username);
-                              setEditRole(member.role);
-                              setEditPassword('');
-                            }
-                          }}
-                          className="rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
-                        >
-                          {isEditingThis ? t.cancel : t.resetPasswordBtn}
-                        </button>
-                        {!isSelf && (
-                          <button
-                            type="button"
-                            disabled={familyBusy}
-                            onClick={() => void handleDeleteMember(member)}
-                            aria-label={t.deleteMemberBtn}
-                            className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-1.5 text-rose-600 hover:bg-rose-500/20 disabled:opacity-50 dark:text-rose-400"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    {isEditingThis && (
-                      <form
-                        onSubmit={(e) => void handleSaveMemberEdit(e, member.id)}
-                        className="mt-2.5 space-y-2 border-t border-zinc-200/70 pt-2.5 dark:border-white/8"
-                      >
-                        <div className="grid grid-cols-2 gap-2">
-                          <input
-                            type="text"
-                            required
-                            value={editName}
-                            onChange={(e) => setEditName(e.target.value)}
-                            placeholder={t.displayNameLabel}
-                            className="h-8 rounded-lg border border-zinc-200 bg-white px-2.5 text-xs text-zinc-900 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100"
-                          />
-                          <input
-                            type="text"
-                            required
-                            autoCapitalize="none"
-                            value={editUsername}
-                            onChange={(e) => setEditUsername(e.target.value)}
-                            placeholder="username"
-                            className="h-8 rounded-lg border border-zinc-200 bg-white px-2.5 font-mono text-xs text-zinc-900 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100"
-                          />
-                        </div>
-                        <div className="grid grid-cols-3 gap-2">
-                          <input
-                            type="password"
-                            value={editPassword}
-                            onChange={(e) => setEditPassword(e.target.value)}
-                            placeholder={t.newPasswordLabel}
-                            className="col-span-2 h-8 rounded-lg border border-zinc-200 bg-white px-2.5 text-xs text-zinc-900 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100"
-                          />
-                          <div className="relative">
-                            <select
-                              value={editRole}
-                              onChange={(e) => setEditRole(e.target.value as UserRole)}
-                              className="h-8 w-full appearance-none rounded-lg border border-zinc-200 bg-white pl-2 pr-6 text-xs text-zinc-900 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100"
-                            >
-                              <option value="member">{t.roleMember}</option>
-                              <option value="admin">{t.roleAdmin}</option>
-                            </select>
-                            <ChevronDown className="pointer-events-none absolute right-1.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
-                          </div>
-                        </div>
-                        <button
-                          type="submit"
-                          disabled={familyBusy}
-                          className="w-full rounded-lg bg-zinc-900 py-1.5 text-xs font-semibold text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950"
-                        >
-                          {t.saveProfile}
-                        </button>
-                      </form>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* Physiology Profile */}
-        {profile && (
-          <form
-            onSubmit={handleSaveProfile}
-            className="space-y-3 rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs dark:border-white/8 dark:bg-zinc-900/70 dark:shadow-none md:p-5"
-          >
-            <h3 className="flex items-center gap-1.5 text-[13px] font-semibold tracking-tight text-zinc-800 dark:text-zinc-200">
-              <Sliders className="h-3.5 w-3.5 text-indigo-500 dark:text-indigo-400" />
-              {t.profileSection}
-            </h3>
-
-            <div className="grid grid-cols-2 items-end gap-3">
-              <div>
-                <label className="mb-1 block text-xs leading-snug text-zinc-600 dark:text-zinc-400">
-                  {t.age}
-                </label>
-                <input
-                  type="number"
-                  min={10}
-                  max={110}
-                  value={profile.age}
-                  onChange={(e) => setProfile({ ...profile, age: Number(e.target.value) || 30 })}
-                  className="h-10 w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 text-sm text-zinc-900 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:focus:border-emerald-400/60 dark:focus:bg-zinc-950"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs leading-snug text-zinc-600 dark:text-zinc-400">
-                  {t.sex}
-                </label>
-                <div className="relative">
-                  <select
-                    value={profile.sex}
-                    onChange={(e) =>
-                      setProfile({
-                        ...profile,
-                        sex: e.target.value as UserProfileSettings['sex'],
-                      })
-                    }
-                    className="h-10 w-full appearance-none rounded-xl border border-zinc-200 bg-zinc-50 pl-3 pr-10 text-sm text-zinc-900 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:focus:border-emerald-400/60 dark:focus:bg-zinc-950"
-                  >
-                    <option value="male">{t.male}</option>
-                    <option value="female">{t.female}</option>
-                    <option value="other">{t.other}</option>
-                  </select>
-                  <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
-                </div>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 items-end gap-3">
-              <div>
-                <label className="mb-1 block text-xs leading-snug text-zinc-600 dark:text-zinc-400">
-                  {t.heightCmLabel}
-                </label>
-                <input
-                  type="number"
-                  min={100}
-                  max={250}
-                  value={profile.heightCm ?? ''}
-                  onChange={(e) =>
-                    setProfile({
-                      ...profile,
-                      heightCm: e.target.value ? Number(e.target.value) : null,
-                    })
-                  }
-                  placeholder="175 cm"
-                  className="h-10 w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-600 dark:focus:border-emerald-400/60 dark:focus:bg-zinc-950"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs leading-snug text-zinc-600 dark:text-zinc-400">
-                  {t.weightKgLabel}
-                </label>
-                <input
-                  type="number"
-                  min={30}
-                  max={250}
-                  step="0.1"
-                  value={profile.weightKg ?? ''}
-                  onChange={(e) =>
-                    setProfile({
-                      ...profile,
-                      weightKg: e.target.value ? Number(e.target.value) : null,
-                    })
-                  }
-                  placeholder="70 kg"
-                  className="h-10 w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-600 dark:focus:border-emerald-400/60 dark:focus:bg-zinc-950"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs text-zinc-600 dark:text-zinc-400">
-                {t.customMaxHr}
-              </label>
-              <input
-                type="number"
-                min={120}
-                max={230}
-                value={profile.customMaxHr ?? ''}
-                onChange={(e) =>
-                  setProfile({
-                    ...profile,
-                    customMaxHr: e.target.value ? Number(e.target.value) : null,
-                  })
-                }
-                placeholder={`${Math.round(208 - 0.7 * profile.age)} bpm`}
-                className="h-10 w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-600 dark:focus:border-emerald-400/60 dark:focus:bg-zinc-950"
-              />
-            </div>
-
-            <div className="grid grid-cols-2 items-end gap-3">
-              <div>
-                <label className="mb-1 block text-xs leading-snug text-zinc-600 dark:text-zinc-400">
-                  {t.baseSleepNeed}
-                </label>
-                <div className="relative">
-                  <select
-                    value={profile.baseSleepNeedMin}
-                    onChange={(e) =>
-                      setProfile({ ...profile, baseSleepNeedMin: Number(e.target.value) || 450 })
-                    }
-                    className="h-10 w-full appearance-none rounded-xl border border-zinc-200 bg-zinc-50 pl-3 pr-10 text-sm text-zinc-900 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:focus:border-emerald-400/60 dark:focus:bg-zinc-950"
-                  >
-                    {Array.from({ length: 19 }, (_, idx) => 330 + idx * 15).map((min) => (
-                      <option key={min} value={min}>
-                        {Math.floor(min / 60)}h {String(min % 60).padStart(2, '0')}m
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
-                </div>
-              </div>
-              <div>
-                <label className="mb-1 block text-xs leading-snug text-zinc-600 dark:text-zinc-400">
-                  {t.syncInterval}
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  max={1440}
-                  value={profile.syncIntervalMinutes}
-                  onChange={(e) =>
-                    setProfile({ ...profile, syncIntervalMinutes: Number(e.target.value) || 0 })
-                  }
-                  className="h-10 w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 text-sm text-zinc-900 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:focus:border-emerald-400/60 dark:focus:bg-zinc-950"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs text-zinc-600 dark:text-zinc-400">
-                {t.stepGoalLabel}
-              </label>
-              <div className="relative">
-                <select
-                  value={profile.stepGoal ?? 8000}
-                  onChange={(e) =>
-                    setProfile({ ...profile, stepGoal: Number(e.target.value) || 8000 })
-                  }
-                  className="h-10 w-full appearance-none rounded-xl border border-zinc-200 bg-zinc-50 pl-3 pr-10 text-sm text-zinc-900 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:focus:border-emerald-400/60 dark:focus:bg-zinc-950"
-                >
-                  {Array.from({ length: 35 }, (_, idx) => 3000 + idx * 500).map((n) => (
-                    <option key={n} value={n}>
-                      {n.toLocaleString()} {t.stepsUnit}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
-              </div>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs text-zinc-600 dark:text-zinc-400">
-                {t.language}
-              </label>
-              <div className="relative">
-                <select
-                  value={lang}
-                  onChange={(e) => {
-                    const next = e.target.value as Lang;
-                    onChangeLang(next);
-                    setProfile((prev) => (prev ? { ...prev, language: next } : prev));
-                  }}
-                  className="h-10 w-full appearance-none rounded-xl border border-zinc-200 bg-zinc-50 pl-3 pr-10 text-sm text-zinc-900 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:focus:border-emerald-400/60 dark:focus:bg-zinc-950"
-                >
-                  <option value="zh-TW">繁體中文</option>
-                  <option value="en">English</option>
-                </select>
-                <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-zinc-900 py-2.5 text-xs font-semibold text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-white"
-            >
-              {savedNotice ? (
-                <>
-                  <Check className="h-4 w-4 text-emerald-400 dark:text-emerald-600" />
-                  {t.saved}
-                </>
-              ) : (
-                t.saveProfile
-              )}
-            </button>
-          </form>
-        )}
-      </div>
-
-      {/* App Version & Auto-Update Card */}
-      <div className="rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs dark:border-white/8 dark:bg-zinc-900/70 dark:shadow-none md:col-span-2 md:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <h3 className="flex items-center gap-1.5 text-[13px] font-semibold tracking-tight text-zinc-800 dark:text-zinc-200">
-              <Download className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400" />
-              {t.updateSectionTitle}
-            </h3>
-            {appVersion && (
-              <span className="rounded-full bg-zinc-100 px-2 py-0.5 font-mono text-[11px] font-medium text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
-                v{appVersion}
-              </span>
-            )}
-          </div>
-          <button
-            type="button"
-            disabled={updateBusy}
-            onClick={() => void handleCheckUpdate()}
-            className="flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-xs font-medium text-zinc-800 transition active:scale-95 hover:bg-zinc-100 disabled:opacity-60 dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-200 dark:hover:bg-zinc-800"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${updateBusy ? 'animate-spin text-cyan-600 dark:text-cyan-400' : ''}`} />
-            <span>{updateBusy ? t.checkingUpdate : t.checkUpdateBtn}</span>
-          </button>
-        </div>
-
-        <p className="mt-2 text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
-          {t.autoUpdateHint}
-        </p>
-
-        {updateError && (
-          <div className="mt-2.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
-            {updateError}
-          </div>
-        )}
-
-        {updateResult && !updateError && (
-          <div
-            className={`mt-2.5 rounded-xl border px-3 py-2.5 text-xs ${
-              updateResult.hasUpdate
-                ? 'border-cyan-500/30 bg-cyan-500/10 text-cyan-900 dark:border-cyan-400/25 dark:bg-cyan-500/12 dark:text-cyan-100'
-                : 'border-emerald-500/25 bg-emerald-500/10 text-emerald-800 dark:border-emerald-400/20 dark:bg-emerald-500/10 dark:text-emerald-200'
-            }`}
-          >
-            {updateResult.hasUpdate ? (
-              <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-                <div className="min-w-0">
-                  <div className="font-semibold">
-                    {t.updateFoundMsg.replace('{version}', updateResult.latest.version)}
-                    {formatApkSize(
-                      resolveUpdateAssetSizeBytes(
-                        updateResult.latest,
-                        localAdapter?.platform ?? null,
-                      ),
-                    ) && (
-                      <span className="ml-1.5 font-normal opacity-75">
-                        (
-                        {formatApkSize(
-                          resolveUpdateAssetSizeBytes(
-                            updateResult.latest,
-                            localAdapter?.platform ?? null,
-                          ),
-                        )}
-                        )
-                      </span>
-                    )}
-                  </div>
-                  <div className="mt-0.5 text-[11px] opacity-85">
-                    {localAdapter?.platform === 'android' && updateResult.latest.apkUrl
-                      ? t.updateBannerAndroidHint
-                      : localAdapter?.platform === 'ios' && updateResult.latest.ipaUrl
-                        ? t.updateBannerIosHint
-                        : t.updateBannerGenericHint}
-                  </div>
-                </div>
-                <div className="flex shrink-0 flex-wrap items-center gap-2">
-                  <a
-                    href={resolveUpdateDownloadUrl(
-                      updateResult.latest,
-                      localAdapter?.platform ?? null,
-                    )}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-600 px-3 py-1.5 text-xs font-semibold text-white transition active:scale-95 hover:bg-cyan-500 dark:bg-cyan-400 dark:text-zinc-950 dark:hover:bg-cyan-300"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    <span>
-                      {localAdapter?.platform === 'android' && updateResult.latest.apkUrl
-                        ? t.updateDownloadApkBtn
-                        : localAdapter?.platform === 'ios' && updateResult.latest.ipaUrl
-                          ? t.updateDownloadIpaBtn
-                          : t.updateOpenReleaseBtn}
-                    </span>
-                  </a>
-                  <a
-                    href={updateResult.latest.releaseUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 rounded-lg border border-cyan-600/30 px-2.5 py-1.5 text-[11px] font-medium text-cyan-800 hover:bg-cyan-500/15 dark:border-cyan-400/30 dark:text-cyan-200 dark:hover:bg-cyan-400/15"
-                  >
-                    <span>{t.releaseNotesLink}</span>
-                    <ExternalLink className="h-3 w-3" />
-                  </a>
-                </div>
-              </div>
-            ) : (
-              <div className="flex items-center justify-between gap-2">
-                <span className="flex items-center gap-1.5 font-medium">
-                  <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                  {t.upToDateMsg.replace('{version}', updateResult.currentVersion)}
-                </span>
-                <a
-                  href={updateResult.latest.releaseUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium underline underline-offset-2 opacity-80 hover:opacity-100"
-                >
-                  {t.releaseNotesLink}
-                  <ExternalLink className="h-3 w-3" />
-                </a>
-              </div>
-            )}
-          </div>
-        )}
-
-        {isAnalyticsBuildEnabled() && (
-          <div className="mt-3.5 flex items-center justify-between gap-3 border-t border-zinc-200/80 pt-3 dark:border-white/8">
-            <div className="min-w-0">
-              <div className="text-xs font-medium text-zinc-800 dark:text-zinc-200">
-                {t.analyticsToggleTitle}
-              </div>
-              <p className="mt-0.5 text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
-                {t.analyticsToggleHint}
-              </p>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={analyticsEnabled}
-              aria-label={t.analyticsToggleTitle}
-              onClick={() => {
-                const next = !analyticsEnabled;
-                setAnalyticsEnabled(next);
-                setAnalyticsEnabledState(next);
-              }}
-              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
-                analyticsEnabled
-                  ? 'bg-emerald-600 dark:bg-emerald-500'
-                  : 'bg-zinc-300 dark:bg-zinc-700'
-              }`}
-            >
-              <span
-                className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
-                  analyticsEnabled ? 'translate-x-6' : 'translate-x-1'
-                }`}
-              />
-            </button>
-          </div>
-        )}
-      </div>
+      {!IS_MOBILE_BUILD && !isStandalone && authRequired && (
+        <button
+          type="button"
+          onClick={onLock}
+          className="flex w-full items-center justify-center gap-1.5 rounded-2xl border border-zinc-200/90 bg-white py-3 text-xs font-medium text-zinc-700 shadow-xs hover:border-rose-500/40 hover:text-rose-600 dark:border-white/10 dark:bg-zinc-900/70 dark:text-zinc-300 dark:shadow-none dark:hover:text-rose-300 md:col-span-2"
+        >
+          <LogOut className="h-3.5 w-3.5" />
+          {t.lockSession}
+        </button>
+      )}
 
       {SHOW_DONATE && (
         <div className="rounded-2xl border border-amber-500/25 bg-gradient-to-br from-amber-500/[0.06] via-white to-white p-4 shadow-xs dark:border-amber-400/20 dark:from-amber-400/[0.07] dark:via-zinc-900/75 dark:to-zinc-900/70 dark:shadow-none md:col-span-2 md:flex md:items-center md:justify-between md:gap-5 md:p-5">
@@ -1676,12 +274,12 @@ export function SettingsView({
           >
             <Coffee className="h-3.5 w-3.5" />
             <span>{t.supportBtn}</span>
-            <ExternalLink className="h-3 w-3 opacity-75" />
+            <ExternalLink className="h-3.5 w-3.5 opacity-75" />
           </a>
         </div>
       )}
 
-      <AppFooter className="pt-2 md:col-span-2" />
+      <AppFooter className="pt-2 md:col-span-2" lang={lang} hideDonate={SHOW_DONATE} />
     </div>
   );
 }

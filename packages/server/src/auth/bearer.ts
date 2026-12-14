@@ -1,6 +1,10 @@
 import crypto from 'node:crypto';
 import { DEFAULT_USER_ID, PulseDatabase, StoredUserRow, UserRole } from '../storage/db.js';
-import { passwordRevision, verifyPasswordHash } from './password.js';
+import {
+  dummyPasswordVerifyAsync,
+  MAX_PASSWORD_LENGTH,
+  verifyPasswordHashAsync,
+} from './password.js';
 
 export interface AuthManagerOptions {
   password: string;
@@ -19,16 +23,14 @@ export interface ResolvedAuth {
 }
 
 const DEFAULT_SESSION_TTL_SEC = 30 * 24 * 3600; // 30 days
+const MAX_RATE_LIMIT_ENTRIES = 10_000;
+const PROCESS_HMAC_KEY = crypto.randomBytes(32);
 
 function safeEqual(a: string, b: string): boolean {
-  const bufA = Buffer.from(a, 'utf8');
-  const bufB = Buffer.from(b, 'utf8');
-  if (bufA.length !== bufB.length) {
-    // Compare against dummy buffer to avoid timing leak on length
-    crypto.timingSafeEqual(bufA, bufA);
-    return false;
-  }
-  return crypto.timingSafeEqual(bufA, bufB);
+  // HMAC both inputs with a per-process random key so timing never leaks secret length.
+  const digestA = crypto.createHmac('sha256', PROCESS_HMAC_KEY).update(a, 'utf8').digest();
+  const digestB = crypto.createHmac('sha256', PROCESS_HMAC_KEY).update(b, 'utf8').digest();
+  return crypto.timingSafeEqual(digestA, digestB);
 }
 
 /**
@@ -42,6 +44,7 @@ export class BearerAuthManager {
   private readonly sessionTtlSec: number;
   private readonly db?: PulseDatabase;
   private readonly loginAttempts = new Map<string, { count: number; resetAt: number }>();
+  private readonly bearerAttempts = new Map<string, { count: number; resetAt: number }>();
 
   constructor(options: AuthManagerOptions) {
     this.password = options.password;
@@ -67,47 +70,118 @@ export class BearerAuthManager {
     return this.password.length > 0;
   }
 
-  checkRateLimit(clientKey: string): { allowed: boolean; retryAfterSec: number } {
+  hasStaticAccessToken(): boolean {
+    return this.staticAccessToken.length > 0;
+  }
+
+  private userHasEffectivePassword(user: StoredUserRow): boolean {
+    return Boolean(user.passwordHash) || (user.id === DEFAULT_USER_ID && this.password.length > 0);
+  }
+
+  private userCanUsePersonalToken(user: StoredUserRow): boolean {
+    return (
+      this.userHasEffectivePassword(user) ||
+      (user.id === DEFAULT_USER_ID && this.staticAccessToken.length > 0)
+    );
+  }
+
+  private pruneRateLimitMap(
+    map: Map<string, { count: number; resetAt: number }>,
+    now: number,
+  ): void {
+    for (const [k, entry] of map.entries()) {
+      if (entry.resetAt <= now) {
+        map.delete(k);
+      }
+    }
+    while (map.size >= MAX_RATE_LIMIT_ENTRIES) {
+      const oldest = map.keys().next().value;
+      if (oldest === undefined) break;
+      map.delete(oldest);
+    }
+  }
+
+  private checkBucket(
+    map: Map<string, { count: number; resetAt: number }>,
+    clientKey: string,
+    maxAttempts: number,
+  ): { allowed: boolean; retryAfterSec: number } {
     const now = Date.now();
-    const entry = this.loginAttempts.get(clientKey);
-    if (!entry || entry.resetAt <= now) {
+    const entry = map.get(clientKey);
+    if (!entry) {
       return { allowed: true, retryAfterSec: 0 };
     }
-    if (entry.count >= 10) {
+    if (entry.resetAt <= now) {
+      map.delete(clientKey);
+      return { allowed: true, retryAfterSec: 0 };
+    }
+    if (entry.count >= maxAttempts) {
       return { allowed: false, retryAfterSec: Math.ceil((entry.resetAt - now) / 1000) };
     }
     return { allowed: true, retryAfterSec: 0 };
   }
 
-  recordFailedAttempt(clientKey: string): void {
+  private recordBucketFailure(
+    map: Map<string, { count: number; resetAt: number }>,
+    clientKey: string,
+  ): void {
     const now = Date.now();
-    const entry = this.loginAttempts.get(clientKey);
+    const entry = map.get(clientKey);
     if (!entry || entry.resetAt <= now) {
-      this.loginAttempts.set(clientKey, { count: 1, resetAt: now + 15 * 60 * 1000 });
+      if (map.size >= MAX_RATE_LIMIT_ENTRIES) {
+        this.pruneRateLimitMap(map, now);
+      }
+      map.set(clientKey, { count: 1, resetAt: now + 15 * 60 * 1000 });
     } else {
       entry.count += 1;
     }
+  }
+
+  checkRateLimit(clientKey: string): { allowed: boolean; retryAfterSec: number } {
+    return this.checkBucket(this.loginAttempts, clientKey, 10);
+  }
+
+  recordFailedAttempt(clientKey: string): void {
+    this.recordBucketFailure(this.loginAttempts, clientKey);
   }
 
   clearAttempts(clientKey: string): void {
     this.loginAttempts.delete(clientKey);
   }
 
-  verifyPassword(candidate: string): boolean {
-    return this.authenticateUser(undefined, candidate) !== null;
+  /**
+   * Separate rate-limit bucket for invalid Bearer tokens on `/api/*` so parallel
+   * requests with a stale/expired token never lock users out of `POST /api/auth/login`.
+   */
+  checkBearerRateLimit(clientKey: string): { allowed: boolean; retryAfterSec: number } {
+    return this.checkBucket(this.bearerAttempts, clientKey, 30);
   }
 
-  verifyCurrentPasswordForUser(user: StoredUserRow, candidate: string): boolean {
+  recordFailedBearerAttempt(clientKey: string): void {
+    this.recordBucketFailure(this.bearerAttempts, clientKey);
+  }
+
+  clearBearerAttempts(clientKey: string): void {
+    this.bearerAttempts.delete(clientKey);
+  }
+
+  async verifyCurrentPasswordForUserAsync(user: StoredUserRow, candidate: string): Promise<boolean> {
     if (user.passwordHash) {
-      return verifyPasswordHash(candidate, user.passwordHash);
+      return verifyPasswordHashAsync(candidate, user.passwordHash);
     }
     if (user.id === DEFAULT_USER_ID && this.password) {
       return safeEqual(candidate, this.password);
     }
-    return true;
+    return false;
   }
 
-  authenticateUser(username: string | undefined, password: string): StoredUserRow | null {
+  async authenticateUserAsync(
+    username: string | undefined,
+    password: string,
+  ): Promise<StoredUserRow | null> {
+    if (password.length > MAX_PASSWORD_LENGTH) {
+      return null;
+    }
     const fallbackAdmin: StoredUserRow = {
       id: DEFAULT_USER_ID,
       username: 'admin',
@@ -123,24 +197,48 @@ export class BearerAuthManager {
       const user =
         this.db?.getUserByUsername(trimmedUser) ??
         (trimmedUser.toLowerCase() === 'admin' && !this.db ? fallbackAdmin : null);
-      if (!user) return null;
+      if (!user) {
+        await dummyPasswordVerifyAsync(password);
+        return null;
+      }
       if (user.passwordHash) {
-        return verifyPasswordHash(password, user.passwordHash) ? user : null;
+        return (await verifyPasswordHashAsync(password, user.passwordHash)) ? user : null;
       }
       if (user.id === DEFAULT_USER_ID && this.password) {
-        return safeEqual(password, this.password) ? user : null;
+        if (safeEqual(password, this.password)) return user;
+        await dummyPasswordVerifyAsync(password);
+        return null;
       }
+      await dummyPasswordVerifyAsync(password);
       return null;
     }
 
-    const def = this.db?.getUserById(DEFAULT_USER_ID) ?? fallbackAdmin;
+    const def = this.db ? this.db.getUserById(DEFAULT_USER_ID) : fallbackAdmin;
+    if (!def) {
+      await dummyPasswordVerifyAsync(password);
+      return null;
+    }
     if (def.passwordHash) {
-      return verifyPasswordHash(password, def.passwordHash) ? def : null;
+      return (await verifyPasswordHashAsync(password, def.passwordHash)) ? def : null;
     }
     if (this.password && safeEqual(password, this.password)) {
       return def;
     }
+    await dummyPasswordVerifyAsync(password);
     return null;
+  }
+
+  private effectivePasswordRevision(uid: string, passwordHash: string | null | undefined): string {
+    const material =
+      passwordHash ?? (uid === DEFAULT_USER_ID && this.password ? `env:${this.password}` : null);
+    if (!material) return 'none';
+    // Key the revision fingerprint with the 256-bit signingKey so a decoded session token
+    // payload never exposes an unsalted offline-crackable hash of API_AUTH_PASSWORD.
+    return crypto
+      .createHmac('sha256', this.signingKey)
+      .update(material)
+      .digest('hex')
+      .slice(0, 16);
   }
 
   issueSessionToken(
@@ -153,7 +251,7 @@ export class BearerAuthManager {
     const exp = nowSec + this.sessionTtlSec;
     const uid = user?.id ?? DEFAULT_USER_ID;
     const role: UserRole = user?.role ?? 'admin';
-    const pr = passwordRevision(user?.passwordHash ?? null);
+    const pr = this.effectivePasswordRevision(uid, user?.passwordHash ?? null);
     const payload = Buffer.from(
       JSON.stringify({
         v: 2,
@@ -209,16 +307,27 @@ export class BearerAuthManager {
             exp?: number;
           };
           if (typeof parsed.exp !== 'number' || parsed.exp <= nowSec) return null;
+          // Reject legacy v1 tokens that lack password revision tracking
+          if (parsed.v !== 2 || typeof parsed.uid !== 'string') return null;
 
-          const targetUid =
-            parsed.v === 2 && typeof parsed.uid === 'string' ? parsed.uid : DEFAULT_USER_ID;
+          const targetUid = parsed.uid;
           if (this.db) {
             const user = this.db.getUserById(targetUid);
             if (!user) return null;
-            if (parsed.v === 2 && parsed.pr !== passwordRevision(user.passwordHash)) {
+            // Reject pre-lockdown open-mode session tokens once authentication is enabled.
+            if (this.isAuthRequired() && !this.userHasEffectivePassword(user)) {
+              return null;
+            }
+            if (parsed.pr !== this.effectivePasswordRevision(user.id, user.passwordHash)) {
               return null;
             }
             return { userId: user.id, role: user.role, authMethod: 'session' };
+          }
+          if (this.isAuthRequired() && !(targetUid === DEFAULT_USER_ID && this.password.length > 0)) {
+            return null;
+          }
+          if (parsed.pr !== this.effectivePasswordRevision(targetUid, null)) {
+            return null;
           }
           return {
             userId: targetUid,
@@ -230,19 +339,26 @@ export class BearerAuthManager {
         }
       }
 
-      // 3. Per-user personal API token (e.g., iOS Shortcuts HRV export)
-      if (this.db) {
+      // 3. Per-user personal API token (strictly scoped to /api/export/* by middleware)
+      if (this.db && trimmed.startsWith('mpk_')) {
         const personalUid = this.db.findUserIdByPersonalApiToken(trimmed);
         if (personalUid) {
           const user = this.db.getUserById(personalUid);
           if (user) {
+            if (this.isAuthRequired() && !this.userCanUsePersonalToken(user)) {
+              return null;
+            }
             return { userId: user.id, role: user.role, authMethod: 'personal_token' };
           }
         }
       }
+
+      // Any explicitly supplied unrecognized token (including rotated/revoked mpk_* or mp_*)
+      // must be rejected with 401 rather than falling back to Admin in Open Mode.
+      return null;
     }
 
-    if (!this.isAuthRequired() && (!trimmed || !trimmed.startsWith('mp_'))) {
+    if (!this.isAuthRequired()) {
       return { userId: DEFAULT_USER_ID, role: 'admin', authMethod: 'open' };
     }
 

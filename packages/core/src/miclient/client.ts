@@ -15,8 +15,45 @@ export class MiAuthExpiredError extends Error {
   }
 }
 
+const MAX_CONCURRENT_REQUESTS = 6;
+const TRANSIENT_HTTP_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
+
+export function isRetryableNetworkError(err: unknown): boolean {
+  if (err instanceof MiAuthExpiredError) return false;
+  if (!(err instanceof Error)) return false;
+  return /\[timeout\]|\[network\]|timeout|timed out|abort|network|fetch|econnreset|econnrefused|ehostunreach|enetunreach|etimedout|socket|unknownhost|connectexception|eofexception|streamreset|unable to resolve host|connection (reset|lost|closed|aborted)|cannot connect|offline|empty response|http (408|429|500|502|503|504)/i.test(
+    err.message,
+  );
+}
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function parseOptionalNum(val: unknown): number | undefined {
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  if (typeof val === 'string' && val.trim() !== '') {
+    const n = Number(val);
+    if (Number.isFinite(n)) return n;
+  }
+  return undefined;
+}
+
+function checkMiApiCode(parsed: Record<string, unknown>): void {
+  const code = typeof parsed.code === 'number' ? parsed.code : Number(parsed.code ?? 0);
+  if (code !== 0) {
+    const msg = String(parsed.message ?? parsed.msg ?? `Mi error ${code}`);
+    if (code === 401 || code === 403 || code === -1 || /auth|token|login|expired/i.test(msg)) {
+      throw new MiAuthExpiredError(msg);
+    }
+    throw new Error(`Mi API error (${code}): ${msg}`);
+  }
+}
+
 export class MiDataClient {
   readonly healthHost: string;
+  private activeRequests = 0;
+  private readonly requestQueue: Array<() => void> = [];
 
   constructor(
     private readonly credentials: MiCredentials,
@@ -24,6 +61,22 @@ export class MiDataClient {
     private readonly timeoutMs = 30_000,
   ) {
     this.healthHost = miHealthHost(credentials.region);
+  }
+
+  private async runWithSlot<T>(fn: () => Promise<T>): Promise<T> {
+    while (this.activeRequests >= MAX_CONCURRENT_REQUESTS) {
+      await new Promise<void>((resolve) => {
+        this.requestQueue.push(resolve);
+      });
+    }
+    this.activeRequests += 1;
+    try {
+      return await fn();
+    } finally {
+      this.activeRequests -= 1;
+      const next = this.requestQueue.shift();
+      if (next) next();
+    }
   }
 
   private buildCookieHeader(): string {
@@ -40,6 +93,35 @@ export class MiDataClient {
   }
 
   async encryptedPost<T = Record<string, unknown>>(
+    path: string,
+    payload: Record<string, unknown>,
+    signPath = path,
+  ): Promise<T> {
+    // Skip retry delays on short discovery probes (timeoutMs <= 5s)
+    const maxAttempts = this.timeoutMs > 5_000 ? 3 : 1;
+    let lastError: unknown;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        return await this.runWithSlot(() => this.encryptedPostOnce<T>(path, payload, signPath));
+      } catch (err) {
+        lastError = err;
+        if (attempt >= maxAttempts || !isRetryableNetworkError(err)) {
+          throw err;
+        }
+        const retryAfterMs = (err as { retryAfterMs?: number })?.retryAfterMs;
+        const baseDelay =
+          typeof retryAfterMs === 'number' && Number.isFinite(retryAfterMs) && retryAfterMs > 0
+            ? Math.min(10_000, retryAfterMs)
+            : 300 * 2 ** (attempt - 1);
+        const jitter = Math.floor(Math.random() * 200);
+        await sleepMs(baseDelay + jitter);
+      }
+    }
+    throw lastError;
+  }
+
+  private async encryptedPostOnce<T = Record<string, unknown>>(
     path: string,
     payload: Record<string, unknown>,
     signPath = path,
@@ -73,7 +155,46 @@ export class MiDataClient {
       throw new MiAuthExpiredError(`Mi cloud rejected session (HTTP ${res.status})`);
     }
     if (!res.ok) {
-      throw new Error(`Mi cloud HTTP ${res.status}: ${bodyText.slice(0, 160)}`);
+      const prefix = TRANSIENT_HTTP_STATUSES.has(res.status) ? 'Transient ' : '';
+      const err = new Error(`${prefix}Mi cloud HTTP ${res.status}: ${bodyText.slice(0, 160)}`) as Error & {
+        retryAfterMs?: number;
+      };
+      if (res.status === 429) {
+        const raRaw = res.headers['retry-after'] ?? res.headers['Retry-After'];
+        const raStr = Array.isArray(raRaw) ? raRaw[0] : raRaw;
+        if (raStr) {
+          const secs = Number(raStr.trim());
+          if (Number.isFinite(secs) && secs > 0) {
+            err.retryAfterMs = Math.round(secs * 1000);
+          } else {
+            const dateMs = Date.parse(raStr);
+            if (Number.isFinite(dateMs) && dateMs > Date.now()) {
+              err.retryAfterMs = dateMs - Date.now();
+            }
+          }
+        }
+      }
+      throw err;
+    }
+
+    if (!bodyText) {
+      throw new Error('Transient Mi cloud empty response (HTTP 200)');
+    }
+
+    // Some Mi Cloud errors return unencrypted JSON directly on HTTP 200 (e.g. invalid serviceToken).
+    if (bodyText.startsWith('{')) {
+      try {
+        const plainObj = JSON.parse(bodyText) as Record<string, unknown>;
+        if (plainObj && typeof plainObj === 'object' && !Array.isArray(plainObj) && 'code' in plainObj) {
+          checkMiApiCode(plainObj);
+          return plainObj as T;
+        }
+      } catch (err) {
+        if (err instanceof MiAuthExpiredError || (err instanceof Error && err.message.startsWith('Mi API error'))) {
+          throw err;
+        }
+        // Not valid plain JSON; fall through to decrypt attempt
+      }
     }
 
     let decrypted: string;
@@ -86,16 +207,17 @@ export class MiDataClient {
       throw new Error(`Failed to decrypt Mi response: ${(err as Error).message}`);
     }
 
-    const parsed = JSON.parse(decrypted) as Record<string, unknown>;
-    const code = typeof parsed.code === 'number' ? parsed.code : Number(parsed.code ?? 0);
-    if (code !== 0) {
-      const msg = String(parsed.message ?? parsed.msg ?? `Mi error ${code}`);
-      if (code === 401 || code === 403 || code === -1 || /auth|token|login|expired/i.test(msg)) {
-        throw new MiAuthExpiredError(msg);
-      }
-      throw new Error(`Mi API error (${code}): ${msg}`);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(decrypted);
+    } catch {
+      throw new MiAuthExpiredError('Mi cloud decrypted response is not valid JSON; session expired.');
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new MiAuthExpiredError('Mi cloud decrypted response is not a JSON object; session expired.');
     }
 
+    checkMiApiCode(parsed as Record<string, unknown>);
     return parsed as T;
   }
 
@@ -119,7 +241,13 @@ export class MiDataClient {
 
       const res = await this.encryptedPost<{
         result?: {
-          data_list?: Array<{ key?: string; time?: number; value?: string; sid?: string }>;
+          data_list?: Array<{
+            key?: string;
+            time?: number;
+            value?: string;
+            sid?: string;
+            zone_offset?: number;
+          }>;
           has_more?: boolean;
           next_key?: string;
         };
@@ -133,6 +261,7 @@ export class MiDataClient {
             time: Number(item.time ?? 0),
             value: typeof item.value === 'string' ? item.value : JSON.stringify(item.value),
             sid: item.sid,
+            zoneOffset: parseOptionalNum(item.zone_offset),
           });
         }
       }
@@ -156,9 +285,10 @@ export class MiDataClient {
     key: string,
     startSec: number,
     endSec: number,
-    options: { chunkSec?: number; concurrency?: number } = {},
+    options: { chunkSec?: number; concurrency?: number; overlapSec?: number } = {},
   ): Promise<RawFitnessEntry[]> {
     const chunkSec = Math.max(3600, Math.floor(options.chunkSec ?? 86_400));
+    const overlapSec = Math.max(0, Math.min(Math.floor(chunkSec / 2), Math.floor(options.overlapSec ?? 0)));
     const concurrency = Math.max(1, Math.min(6, Math.floor(options.concurrency ?? 4)));
     const s = Math.floor(startSec);
     const e = Math.floor(endSec);
@@ -168,7 +298,8 @@ export class MiDataClient {
 
     const chunks: Array<[number, number]> = [];
     for (let cursor = e; cursor > s; cursor -= chunkSec) {
-      chunks.push([Math.max(s, cursor - chunkSec), cursor]);
+      const chunkStart = Math.max(s, cursor - chunkSec - overlapSec);
+      chunks.push([chunkStart, cursor]);
     }
 
     const buckets: RawFitnessEntry[][] = new Array(chunks.length);
@@ -183,12 +314,8 @@ export class MiDataClient {
           try {
             buckets[i] = await this.fetchAllByTime(key, cs, ce);
           } catch (err) {
-            if (err instanceof MiAuthExpiredError) {
-              firstError = err;
-              throw err;
-            }
-            // Non-auth chunk failure: keep partial results from other chunks
-            buckets[i] = [];
+            firstError = firstError ?? err;
+            throw err;
           }
         }
       }),
@@ -205,7 +332,14 @@ export class MiDataClient {
       time?: number;
       value?: string;
       sid?: string;
-      data_list?: Array<{ key?: string; time?: number; value?: string; sid?: string }>;
+      zone_offset?: number;
+      data_list?: Array<{
+        key?: string;
+        time?: number;
+        value?: string;
+        sid?: string;
+        zone_offset?: number;
+      }>;
     };
     const res = await this.encryptedPost<{
       result?: { data_list?: LatestEntry[] } | LatestEntry[];
@@ -221,11 +355,13 @@ export class MiDataClient {
       if (Array.isArray(item.data_list)) {
         for (const sub of item.data_list) {
           if (sub.value != null) {
+            const zOff = parseOptionalNum(sub.zone_offset) ?? parseOptionalNum(item.zone_offset);
             out.push({
               key: sub.key ?? item.key,
               time: Number(sub.time ?? 0),
               value: typeof sub.value === 'string' ? sub.value : JSON.stringify(sub.value),
               sid: sub.sid ?? item.sid,
+              zoneOffset: zOff,
             });
           }
         }
@@ -235,6 +371,7 @@ export class MiDataClient {
           time: Number(item.time ?? 0),
           value: typeof item.value === 'string' ? item.value : JSON.stringify(item.value),
           sid: item.sid,
+          zoneOffset: parseOptionalNum(item.zone_offset),
         });
       }
     }
@@ -281,7 +418,7 @@ export class MiDataClient {
             time: Number(item.time ?? 0),
             value: typeof item.value === 'string' ? item.value : JSON.stringify(item.value),
             sid: item.sid,
-            zoneOffset: typeof item.zone_offset === 'number' ? item.zone_offset : undefined,
+            zoneOffset: parseOptionalNum(item.zone_offset),
           });
         }
       }

@@ -9,14 +9,30 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootPkg = JSON.parse(
   fs.readFileSync(path.resolve(__dirname, '../../package.json'), 'utf8'),
 ) as { version?: string };
-const appVersion = (process.env.VITE_APP_VERSION || rootPkg.version || '0.1.2').replace(/^v/i, '');
+const appVersion = (process.env.VITE_APP_VERSION || rootPkg.version || '0.0.0').replace(/^v/i, '');
 
 export default defineConfig({
   base: './',
   publicDir: path.resolve(__dirname, '../web/public'),
-  plugins: [react(), tailwindcss()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    {
+      name: 'strip-web-only-pwa-files',
+      closeBundle() {
+        const distDir = path.resolve(__dirname, 'dist');
+        for (const file of ['sw.js', 'manifest.webmanifest']) {
+          const target = path.join(distDir, file);
+          if (fs.existsSync(target)) {
+            fs.rmSync(target, { force: true });
+          }
+        }
+      },
+    },
+  ],
   define: {
     'import.meta.env.VITE_APP_VERSION': JSON.stringify(appVersion),
+    'import.meta.env.VITE_MOBILE_BUILD': JSON.stringify('true'),
   },
   resolve: {
     alias: {
@@ -31,5 +47,29 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: true,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/react-dom') || id.includes('node_modules/react/')) {
+            return 'vendor-react';
+          }
+          if (id.includes('node_modules/lucide-react')) {
+            return 'vendor-icons';
+          }
+          if (
+            id.includes('node_modules/@capacitor') ||
+            id.includes('node_modules/@capawesome') ||
+            id.includes('node_modules/@aparajita') ||
+            id.includes('node_modules/capacitor-')
+          ) {
+            return 'vendor-capacitor';
+          }
+          if (id.includes('/packages/core/src/analytics/') || id.includes('/packages/core/dist/analytics/')) {
+            return 'core-analytics';
+          }
+          return undefined;
+        },
+      },
+    },
   },
 });

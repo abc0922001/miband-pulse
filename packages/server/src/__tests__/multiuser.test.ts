@@ -289,6 +289,29 @@ describe('Multi-user support, v1->v2 migration & RBAC', () => {
     expect(momExport.samples).toHaveLength(1);
     expect(momExport.samples[0].hrvMs).toBe(39);
 
+    // Personal API token (mpk_*) must be strictly restricted to /api/export/*
+    const mpkDashboardBlocked = await app.request('/api/dashboard/today', {
+      headers: { Authorization: `Bearer ${momAcc.personalApiToken}` },
+    });
+    expect(mpkDashboardBlocked.status).toBe(403);
+    const mpkAccountBlocked = await app.request('/api/account', {
+      headers: { Authorization: `Bearer ${momAcc.personalApiToken}` },
+    });
+    expect(mpkAccountBlocked.status).toBe(403);
+    const mpkLoginBlocked = await app.request('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: momAcc.personalApiToken }),
+    });
+    expect(mpkLoginBlocked.status).toBe(401);
+    const mpkPing = await app.request('/api/auth/ping', {
+      headers: { Authorization: `Bearer ${momAcc.personalApiToken}` },
+    });
+    expect(mpkPing.status).toBe(200);
+    const mpkPingJson = (await mpkPing.json()) as { authenticated: boolean; user: unknown };
+    expect(mpkPingJson.authenticated).toBe(false);
+    expect(mpkPingJson.user).toBeNull();
+
     await app.request('/api/account/token/rotate', {
       method: 'POST',
       headers: { Authorization: `Bearer ${momToken}` },
@@ -385,6 +408,36 @@ describe('Multi-user support, v1->v2 migration & RBAC', () => {
     });
     expect(blockedCreate.status).toBe(400);
 
+    // 1b. Switching to a non-admin member in open mode must NOT allow setting a member password
+    // via PUT /api/account before Admin has a password (would permanently lock out Admin).
+    const tempMember = db.createUser({
+      username: 'sibling',
+      displayName: 'Sibling',
+      passwordHash: null,
+      role: 'member',
+    });
+    const siblingSwitch = await app.request('/api/auth/switch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId: tempMember.id }),
+    });
+    const siblingToken = ((await siblingSwitch.json()) as { token: string }).token;
+    const blockedMemberAccPass = await app.request('/api/account', {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${siblingToken}`,
+      },
+      body: JSON.stringify({ newPassword: 'sibling-password' }),
+    });
+    expect(blockedMemberAccPass.status).toBe(400);
+
+    // 1c. Invalid/rotated mpk_* token in open mode must return 401, never fall back to Admin
+    const invalidMpkInOpen = await app.request('/api/export/hrv?days=7', {
+      headers: { Authorization: 'Bearer mpk_deadbeef000000000000000000000000' },
+    });
+    expect(invalidMpkInOpen.status).toBe(401);
+
     // 2. Admin sets own password via /api/account and receives a valid session token
     const setAdminPass = await app.request('/api/account', {
       method: 'PUT',
@@ -394,6 +447,32 @@ describe('Multi-user support, v1->v2 migration & RBAC', () => {
     expect(setAdminPass.status).toBe(200);
     const adminAcc = (await setAdminPass.json()) as { token: string };
     expect(adminAcc.token).toBeTruthy();
+
+    // 2b. Pre-lockdown open-mode mp_* token for passwordless member must be immediately rejected
+    const staleSiblingAfterLockdown = await app.request('/api/dashboard/today', {
+      headers: { Authorization: `Bearer ${siblingToken}` },
+    });
+    expect(staleSiblingAfterLockdown.status).toBe(401);
+
+    // 2c. Cannot delete primary default admin even if a second admin exists,
+    // and cannot demote sole passworded admin if second admin has no password.
+    const secondaryAdmin = db.createUser({
+      username: 'backup_admin',
+      displayName: 'Backup Admin',
+      passwordHash: null,
+      role: 'admin',
+    });
+    expect(() => db.deleteUser(DEFAULT_USER_ID)).toThrow(/default admin/i);
+    const demoteSoleCredAdmin = await app.request(`/api/users/${DEFAULT_USER_ID}`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminAcc.token}`,
+      },
+      body: JSON.stringify({ role: 'member' }),
+    });
+    expect(demoteSoleCredAdmin.status).toBe(400);
+    db.deleteUser(secondaryAdmin.id);
 
     // 3. Now Admin can safely create a password-protected member
     const allowedCreate = await app.request('/api/users', {
@@ -410,14 +489,27 @@ describe('Multi-user support, v1->v2 migration & RBAC', () => {
     });
     expect(allowedCreate.status).toBe(201);
 
-    // 4. Updating own password via PUT /api/users/default returns a fresh token and revokes the old one
-    const selfEdit = await app.request(`/api/users/${DEFAULT_USER_ID}`, {
+    // 4. Updating own password via PUT /api/users/default requires currentPassword
+    const selfEditNoCurrent = await app.request(`/api/users/${DEFAULT_USER_ID}`, {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${adminAcc.token}`,
       },
       body: JSON.stringify({ password: 'admin-second-pass' }),
+    });
+    expect(selfEditNoCurrent.status).toBe(403);
+
+    const selfEdit = await app.request(`/api/users/${DEFAULT_USER_ID}`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminAcc.token}`,
+      },
+      body: JSON.stringify({
+        currentPassword: 'admin-first-pass',
+        password: 'admin-second-pass',
+      }),
     });
     expect(selfEdit.status).toBe(200);
     const selfJson = (await selfEdit.json()) as { token: string };

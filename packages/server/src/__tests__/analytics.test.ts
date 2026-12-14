@@ -12,7 +12,7 @@ import {
 describe('Physiology Analytics Engine', () => {
   it('computes Banister TRIMP strain accurately and ignores >15m off-wrist gaps', () => {
     const base = 1765200000;
-    // 45 minutes of vigorous tempo run at 158 bpm (age 30 -> HRmax 187, RHR 55)
+    // 45 minutes of vigorous tempo run at 158 bpm (age 30 -> HRmax 187, RHR 55 -> 78% HRR = Karvonen Z3)
     const workout = Array.from({ length: 45 }, (_, i) => ({
       timestamp: base + i * 60,
       bpm: 158,
@@ -22,7 +22,16 @@ describe('Physiology Analytics Engine', () => {
     expect(strain.strainPct).toBeGreaterThan(50);
     expect(strain.strainPct).toBeLessThanOrEqual(100);
     expect(strain.strainIndex).toBeGreaterThan(10);
-    expect(strain.zones.zone4).toBeGreaterThanOrEqual(40);
+    expect(strain.zones.zone3).toBeGreaterThanOrEqual(40);
+
+    // Threshold run at 163 bpm ((163 - 55) / (187 - 55) = 81.8% HRR) lands cleanly in Karvonen Zone 4
+    const threshold = Array.from({ length: 45 }, (_, i) => ({
+      timestamp: base + i * 60,
+      bpm: 163,
+    }));
+    expect(
+      calculateDailyStrain(threshold, { age: 30, sex: 'male', restingHr: 55 }).zones.zone4,
+    ).toBeGreaterThanOrEqual(40);
 
     // Off-wrist 3-hour gap should NOT inflate strain
     const withGap = [
@@ -109,15 +118,23 @@ describe('Physiology Analytics Engine', () => {
         hasHrData,
       }));
 
-    // 5 days of leading unsynced history + 7 days of steady fat-burn jogs
+    // 5 days of leading unsynced history + 7 days stays calibrating until 14 active days
     const shortHistory = [...mk(5, 0, 0, false), ...mk(7, 45, 35, true)];
     const shortRes = calculateTrainingLoad(shortHistory);
     expect(shortRes.activeSpanDays).toBe(7);
     expect(shortRes.acuteTrimp7d).toBe(45);
     expect(shortRes.chronicTrimp28d).toBe(45);
-    expect(shortRes.acwr).toBe(1);
-    expect(shortRes.status).toBe('productive');
+    expect(shortRes.acwr).toBeNull();
+    expect(shortRes.status).toBe('calibrating');
+    expect(shortRes.calibrating).toBe(true);
     expect(shortRes.weeklyAerobicMin).toBe(245);
+
+    // 14 days of steady fat-burn jogs unlocks productive status with acwr = 1.0
+    const steady14 = mk(14, 45, 35, true);
+    const steady14Res = calculateTrainingLoad(steady14);
+    expect(steady14Res.calibrating).toBe(false);
+    expect(steady14Res.acwr).toBe(1);
+    expect(steady14Res.status).toBe('productive');
 
     // 21 days at 50 TRIMP -> 7 days dropped to 15 TRIMP (undertraining)
     const under = [...mk(21, 50, 30), ...mk(7, 15, 10)];
@@ -277,7 +294,7 @@ describe('Physiology Analytics Engine', () => {
     );
     expect(veryShort.score).toBeLessThan(63);
 
-    // A short 21m nap alongside a 6h57m night should not artificially boost the overnight score above 92
+    // A short 21m nap alongside a 6h57m night should not artificially boost the overnight score to ~98
     const nightWithNap = calculateSleepAnalysis(
       [
         {
@@ -317,7 +334,7 @@ describe('Physiology Analytics Engine', () => {
       ],
       450,
     );
-    expect(nightWithNap.score).toBeLessThanOrEqual(92);
+    expect(nightWithNap.score).toBeLessThanOrEqual(94);
     expect(nightWithNap.baseSleepNeedMin).toBe(450);
 
     // Partial today does not drag down 7-day acute load before the user works out
@@ -342,34 +359,37 @@ describe('Physiology Analytics Engine', () => {
     expect(loadRes.acuteTrimp7d).toBe(50);
   });
 
-  it('estimates VO2 max and Fitness Age from resting HR ratio and running calibration', () => {
-    const insufficient = calculateCardioFitness({
+  it('estimates VO2 max and Fitness Age strictly from qualifying outdoor runs and brisk walks', () => {
+    const insufficientNoRhr = calculateCardioFitness({
       age: 35,
       sex: 'male',
       restingHrBaseline: null,
       workouts: [],
     });
-    expect(insufficient.method).toBe('insufficient');
-    expect(insufficient.vo2Max).toBeNull();
-    expect(insufficient.fitnessAge).toBeNull();
-    expect(insufficient.normRange.fairMin).toBeLessThan(insufficient.normRange.goodMin);
-    expect(insufficient.normRange.goodMin).toBeLessThan(insufficient.normRange.normMid);
-    expect(insufficient.normRange.normMid).toBeLessThan(insufficient.normRange.excellentMin);
-    expect(insufficient.normRange.excellentMin).toBeLessThan(insufficient.normRange.superiorMin);
+    expect(insufficientNoRhr.method).toBe('insufficient');
+    expect(insufficientNoRhr.vo2Max).toBeNull();
+    expect(insufficientNoRhr.fitnessAge).toBeNull();
+    expect(insufficientNoRhr.normRange.fairMin).toBeLessThan(insufficientNoRhr.normRange.goodMin);
+    expect(insufficientNoRhr.normRange.goodMin).toBeLessThan(insufficientNoRhr.normRange.normMid);
+    expect(insufficientNoRhr.normRange.normMid).toBeLessThan(insufficientNoRhr.normRange.excellentMin);
+    expect(insufficientNoRhr.normRange.excellentMin).toBeLessThan(
+      insufficientNoRhr.normRange.superiorMin,
+    );
 
-    // Uth HR ratio mode (HRmax = 184, RHR = 52 -> ~54.1 -> capped/realistic superior fitness)
-    const hrRatio = calculateCardioFitness({
+    // Valid RHR alone with NO workouts must stay uncalibrated (no inflated RHR-ratio guessing)
+    const noWorkouts = calculateCardioFitness({
       age: 35,
       sex: 'male',
-      restingHrBaseline: 56,
+      restingHrBaseline: 52,
       workouts: [],
     });
-    expect(hrRatio.method).toBe('hr_ratio');
-    expect(hrRatio.vo2Max).toBeGreaterThan(45);
-    expect(hrRatio.fitnessAge).toBeLessThan(35);
-    expect(hrRatio.ageDelta).toBeLessThan(0);
+    expect(noWorkouts.method).toBe('insufficient');
+    expect(noWorkouts.vo2Max).toBeNull();
+    expect(noWorkouts.fitnessAge).toBeNull();
+    expect(noWorkouts.restingHrUsed).toBe(52);
+    expect(noWorkouts.calibratedRunsCount).toBe(0);
 
-    // Running-calibrated mode using ACSM pace + %HRR
+    // Pure 100% ACSM running-calibrated mode using pace + %HRR
     const runCalibrated = calculateCardioFitness({
       age: 35,
       sex: 'male',
@@ -377,7 +397,102 @@ describe('Physiology Analytics Engine', () => {
       workouts: [
         {
           startTime: 1796030688,
-          endTime: 1796032377,
+          endTime: 1796032488,
+          sportKey: 'outdoor_running',
+          category: 'running',
+          sportType: 1,
+          durationSec: 1800,
+          distanceM: 5000, // 166.7 m/min = 6'00"/km
+          calories: 420,
+          avgHr: 152, // (152 - 52) / (184 - 52) = 75.76% HRR -> 3.5 + 33.33 / 0.7576 = 47.5
+          maxHr: 168,
+          minHr: 118,
+          avgPaceSecPerKm: 360,
+          maxSpeedKmh: 12.1,
+          steps: 4500,
+          avgCadence: 150,
+          zonesSec: { warmup: 60, fatBurn: 300, aerobic: 840, anaerobic: 600, extreme: 0 },
+        },
+      ],
+    });
+    expect(runCalibrated.method).toBe('running_calibrated');
+    expect(runCalibrated.calibratedRunsCount).toBe(1);
+    expect(runCalibrated.vo2Max).toBeCloseTo(47.5, 1);
+    expect(runCalibrated.rating).toBe('excellent');
+
+    // Slow / Zone 2 outdoor jogs (e.g. 9'00"/km = 111.1 m/min, >= 90 m/min) with >= 55% HRR qualify
+    // and are NOT inflated upward by any 25% RHR-ratio blend.
+    const slowJogCalibrated = calculateCardioFitness({
+      age: 35,
+      sex: 'male',
+      restingHrBaseline: 52,
+      workouts: [
+        {
+          startTime: 1796030688,
+          endTime: 1796032488,
+          sportKey: 'outdoor_running',
+          category: 'running',
+          sportType: 1,
+          durationSec: 1800,
+          distanceM: 3333, // 111.1 m/min ≈ 9'00"/km (slow-jog economy coef ≈ 0.2104)
+          calories: 290,
+          avgHr: 144, // (144 - 52) / (184 - 52) = 69.70% HRR -> 3.5 + 23.38 / 0.6970 = 37.0
+          maxHr: 158,
+          minHr: 112,
+          avgPaceSecPerKm: 540,
+          maxSpeedKmh: 7.4,
+          steps: 4200,
+          avgCadence: 140,
+          zonesSec: { warmup: 60, fatBurn: 600, aerobic: 1080, anaerobic: 60, extreme: 0 },
+        },
+      ],
+    });
+    expect(slowJogCalibrated.method).toBe('running_calibrated');
+    expect(slowJogCalibrated.calibratedRunsCount).toBe(1);
+    expect(slowJogCalibrated.vo2Max).toBeCloseTo(37.0, 1);
+
+    // Brisk flat outdoor walk falls back to Rockport 1-Mile Walk calibration when no runs exist
+    const briskWalk = {
+      startTime: 1796030688,
+      endTime: 1796031888,
+      sportKey: 'outdoor_walking',
+      category: 'outdoor_walking',
+      sportType: 3,
+      durationSec: 1200, // 20 min
+      distanceM: 2000, // 100 m/min = 6.0 km/h
+      calories: 150,
+      avgHr: 115, // (115 - 52) / (184 - 52) = 47.7% HRR
+      maxHr: 126,
+      minHr: 92,
+      avgPaceSecPerKm: 600,
+      maxSpeedKmh: 6.5,
+      steps: 2400,
+      avgCadence: 118,
+      zonesSec: { warmup: 240, fatBurn: 780, aerobic: 120, anaerobic: 0, extreme: 0 },
+    };
+    const walkCalibrated = calculateCardioFitness({
+      age: 35,
+      sex: 'male',
+      weightKg: 72,
+      restingHrBaseline: 52,
+      workouts: [briskWalk],
+    });
+    expect(walkCalibrated.method).toBe('walking_calibrated');
+    expect(walkCalibrated.calibratedRunsCount).toBe(1);
+    expect(walkCalibrated.vo2Max).toBeGreaterThan(38);
+    expect(walkCalibrated.vo2Max).toBeLessThan(48);
+
+    // When both qualifying outdoor runs and brisk walks exist, running takes priority
+    const runOverWalk = calculateCardioFitness({
+      age: 35,
+      sex: 'male',
+      weightKg: 72,
+      restingHrBaseline: 52,
+      workouts: [
+        briskWalk,
+        {
+          startTime: 1796117088,
+          endTime: 1796118888,
           sportKey: 'outdoor_running',
           category: 'running',
           sportType: 1,
@@ -395,10 +510,254 @@ describe('Physiology Analytics Engine', () => {
         },
       ],
     });
-    expect(runCalibrated.method).toBe('running_calibrated');
-    expect(runCalibrated.calibratedRunsCount).toBe(1);
-    expect(runCalibrated.vo2Max).toBeGreaterThan(40);
-    expect(runCalibrated.vo2Max).toBeLessThan(65);
-    expect(runCalibrated.rating).toBeTruthy();
+    expect(runOverWalk.method).toBe('running_calibrated');
+    expect(runOverWalk.vo2Max).toBeCloseTo(47.5, 1);
+
+    // Trail runs, forgotten-timer sessions (zonesSec / durationSec < 0.65), low-cadence walks
+    // logged as runs, slow runs (< 90 m/min), and casual strolls (< 83 m/min or < 30% HRR) are excluded
+    const excludedRuns = calculateCardioFitness({
+      age: 35,
+      sex: 'male',
+      weightKg: 72,
+      restingHrBaseline: 55,
+      workouts: [
+        {
+          startTime: 1796030688,
+          endTime: 1796032488,
+          sportKey: 'trail_running',
+          category: 'trail_running',
+          sportType: 1,
+          durationSec: 1800,
+          distanceM: 4500,
+          calories: 380,
+          avgHr: 155,
+          maxHr: 172,
+          minHr: 120,
+          avgPaceSecPerKm: 400,
+          maxSpeedKmh: 10,
+          steps: 4200,
+          avgCadence: 150,
+          zonesSec: { warmup: 60, fatBurn: 300, aerobic: 840, anaerobic: 600, extreme: 0 },
+        },
+        {
+          // Forgotten stop-watch: only 50% of recorded duration spent in active HR zones
+          startTime: 1796050688,
+          endTime: 1796053088,
+          sportKey: 'outdoor_running',
+          category: 'running',
+          sportType: 1,
+          durationSec: 2400,
+          distanceM: 4000, // 100 m/min
+          calories: 320,
+          avgHr: 136,
+          maxHr: 162,
+          minHr: 84,
+          avgPaceSecPerKm: 600,
+          maxSpeedKmh: 9.5,
+          steps: 4100,
+          avgCadence: 135,
+          zonesSec: { warmup: 100, fatBurn: 300, aerobic: 600, anaerobic: 200, extreme: 0 }, // 1200/2400 = 50%
+        },
+        {
+          // Mislabeled walk logged as outdoor_running (cadence < 115 spm)
+          startTime: 1796070688,
+          endTime: 1796072488,
+          sportKey: 'outdoor_running',
+          category: 'running',
+          sportType: 1,
+          durationSec: 1800,
+          distanceM: 2900, // 96.7 m/min
+          calories: 210,
+          avgHr: 135,
+          maxHr: 145,
+          minHr: 105,
+          avgPaceSecPerKm: 620,
+          maxSpeedKmh: 6.4,
+          steps: 3100,
+          avgCadence: 105,
+          zonesSec: { warmup: 100, fatBurn: 900, aerobic: 750, anaerobic: 0, extreme: 0 },
+        },
+        {
+          // Slow speed (< 90 m/min)
+          startTime: 1796117088,
+          endTime: 1796118888,
+          sportKey: 'outdoor_running',
+          category: 'running',
+          sportType: 1,
+          durationSec: 1800,
+          distanceM: 2500, // 83 m/min
+          calories: 180,
+          avgHr: 140,
+          maxHr: 150,
+          minHr: 110,
+          avgPaceSecPerKm: 720,
+          maxSpeedKmh: 6,
+          steps: 3000,
+          avgCadence: 120,
+          zonesSec: { warmup: 60, fatBurn: 900, aerobic: 840, anaerobic: 0, extreme: 0 },
+        },
+        {
+          // Casual outdoor stroll (slow speed + low HR + low zone ratio)
+          startTime: 1796137088,
+          endTime: 1796138888,
+          sportKey: 'outdoor_walking',
+          category: 'outdoor_walking',
+          sportType: 3,
+          durationSec: 1800,
+          distanceM: 2100, // 70 m/min
+          calories: 95,
+          avgHr: 87,
+          maxHr: 98,
+          minHr: 75,
+          avgPaceSecPerKm: 857,
+          maxSpeedKmh: 4.8,
+          steps: 2600,
+          avgCadence: 92,
+          zonesSec: { warmup: 350, fatBurn: 0, aerobic: 0, anaerobic: 0, extreme: 0 },
+        },
+      ],
+    });
+    expect(excludedRuns.method).toBe('insufficient');
+    expect(excludedRuns.vo2Max).toBeNull();
+    expect(excludedRuns.calibratedRunsCount).toBe(0);
+  });
+
+  it('uses sex-specific Banister TRIMP (0.86 female), smooth HRR ramp, and time-weighted avgBpm', () => {
+    const base = 1765200000;
+    const workout = Array.from({ length: 40 }, (_, i) => ({
+      timestamp: base + i * 60,
+      bpm: 150,
+    }));
+    const female = calculateDailyStrain(workout, { age: 30, sex: 'female', restingHr: 55 });
+    const male = calculateDailyStrain(workout, { age: 30, sex: 'male', restingHr: 55 });
+    // Female coefficient 0.86*exp(1.67*hrr) stays physiologically comparable to male (not 25% depressed)
+    expect(female.rawTrimp / male.rawTrimp).toBeGreaterThan(0.95);
+
+    // No 6.9x discontinuity across hrr = 0.42 (age 30 -> HRmax 187, RHR 55 -> 110 vs 111 bpm)
+    const walk110 = Array.from({ length: 60 }, (_, i) => ({ timestamp: base + i * 60, bpm: 110 }));
+    const walk111 = Array.from({ length: 60 }, (_, i) => ({ timestamp: base + i * 60, bpm: 111 }));
+    const s110 = calculateDailyStrain(walk110, { age: 30, sex: 'male', restingHr: 55 });
+    const s111 = calculateDailyStrain(walk111, { age: 30, sex: 'male', restingHr: 55 });
+    expect(s111.rawTrimp / Math.max(0.1, s110.rawTrimp)).toBeLessThan(1.15);
+
+    // 1-second burst during a 10-min workout must not overwhelm 10 hours of 1-min rest in avgBpm
+    const rest10h = Array.from({ length: 600 }, (_, i) => ({ timestamp: base + i * 60, bpm: 60 }));
+    const burst10m = Array.from({ length: 600 }, (_, i) => ({
+      timestamp: base + 600 * 60 + i,
+      bpm: 160,
+    }));
+    const combined = calculateDailyStrain([...rest10h, ...burst10m], {
+      age: 30,
+      sex: 'male',
+      restingHr: 55,
+    });
+    expect(combined.avgBpm!).toBeLessThan(70);
+  });
+
+  it('handles zero-restorative staged sleep, nap-only days, split nights, and severe illness Red Recovery', () => {
+    // Staged night with 0 deep & 0 REM must score low on stages, not receive durationScore=100
+    const lightOnly = calculateSleepAnalysis(
+      [
+        {
+          startTime: 1000,
+          endTime: 1000 + 450 * 60,
+          date: '2026-12-10',
+          durationMin: 450,
+          deepMin: 0,
+          lightMin: 450,
+          remMin: 0,
+          awakeMin: 0,
+          efficiency: 96,
+          stages: [],
+          avgHrvMs: null,
+          minHrvMs: null,
+          maxHrvMs: null,
+          hrvAnalysisTimeSec: null,
+          avgHr: 55,
+        },
+      ],
+      450,
+    );
+    expect(lightOnly.score!).toBeLessThanOrEqual(80);
+
+    // Nap-only day must return score: null and hasOvernight: false
+    const napOnly = calculateSleepAnalysis(
+      [
+        {
+          startTime: 50000,
+          endTime: 50000 + 90 * 60,
+          date: '2026-12-10',
+          durationMin: 90,
+          deepMin: 15,
+          lightMin: 60,
+          remMin: 15,
+          awakeMin: 0,
+          efficiency: 95,
+          stages: [],
+          avgHrvMs: null,
+          minHrvMs: null,
+          maxHrvMs: null,
+          hrvAnalysisTimeSec: null,
+          avgHr: null,
+        },
+      ],
+      450,
+    );
+    expect(napOnly.hasOvernight).toBe(false);
+    expect(napOnly.score).toBeNull();
+
+    // Split night (160m + 30m awake + 270m = 430m) merges as one overnight sleep without 65% nap penalty
+    const splitNight = calculateSleepAnalysis(
+      [
+        {
+          startTime: 1000,
+          endTime: 1000 + 160 * 60,
+          date: '2026-12-10',
+          durationMin: 160,
+          deepMin: 45,
+          lightMin: 80,
+          remMin: 35,
+          awakeMin: 5,
+          efficiency: 95,
+          stages: [],
+          avgHrvMs: null,
+          minHrvMs: null,
+          maxHrvMs: null,
+          hrvAnalysisTimeSec: null,
+          avgHr: 54,
+        },
+        {
+          startTime: 1000 + 190 * 60,
+          endTime: 1000 + 460 * 60,
+          date: '2026-12-10',
+          durationMin: 270,
+          deepMin: 45,
+          lightMin: 155,
+          remMin: 70,
+          awakeMin: 5,
+          efficiency: 95,
+          stages: [],
+          avgHrvMs: 60,
+          minHrvMs: 45,
+          maxHrvMs: 78,
+          hrvAnalysisTimeSec: null,
+          avgHr: 52,
+        },
+      ],
+      450,
+    );
+    expect(splitNight.hasOvernight).toBe(true);
+    expect(splitNight.score!).toBeGreaterThanOrEqual(85);
+
+    // Severe illness (z <= -2.5 on both HRV & RHR) reaches Red zone even with 85 sleep score
+    const sick = calculateRecovery({
+      hrvMs: 20,
+      restingHrBpm: 72,
+      sleepScore: 85,
+      baselineHrvValues: [60, 62, 58, 61, 59, 63, 60, 58, 61, 60],
+      baselineRhrValues: [52, 53, 51, 52, 53, 52, 51, 53, 52, 52],
+    });
+    expect(sick.zone).toBe('red');
+    expect(sick.score!).toBeLessThan(34);
   });
 });

@@ -1,6 +1,6 @@
 {
   "name": "@miband-pulse/server",
-  "version": "0.1.7",
+  "version": "0.2.6",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,10 +10,10 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@hono/node-server": "^1.14.1",
+    "@hono/node-server": "^2.1.11",
     "@miband-pulse/core": "*",
     "dotenv": "^16.4.7",
-    "hono": "^4.7.5"
+    "hono": "^4.13.26"
   },
   "devDependencies": {
     "@types/node": "^22.13.10",

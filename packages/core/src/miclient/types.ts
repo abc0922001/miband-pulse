@@ -1,3 +1,17 @@
+export type {
+  CaloriesRecord,
+  HeartRateSample,
+  RestingHrSample,
+  SleepSession,
+  SleepStage,
+  SpO2Sample,
+  StepsRecord,
+  StressSample,
+  TimeInterval,
+  WorkoutHrZonesSec,
+  WorkoutRecord,
+} from '../domain/types.js';
+
 export interface MiCredentials {
   userId: string;
   ssecurity: string;
@@ -13,60 +27,7 @@ export interface RawFitnessEntry {
   time: number;
   value: string;
   sid?: string;
-}
-
-export interface HeartRateSample {
-  timestamp: number;
-  bpm: number;
-  source?: string;
-}
-
-export interface RestingHrSample {
-  timestamp: number;
-  date: string;
-  bpm: number;
-}
-
-export interface SleepStage {
-  startTime: number;
-  endTime: number;
-  /** 2 = light, 3 = deep, 4 = REM, 5 = awake */
-  stage: number;
-}
-
-export interface SleepSession {
-  startTime: number;
-  endTime: number;
-  inBedStart: number;
-  inBedEnd: number;
-  durationMin: number;
-  deepMin: number;
-  lightMin: number;
-  remMin: number;
-  awakeMin: number;
-  efficiency: number;
-  stages: SleepStage[];
-  avgHrvMs: number | null;
-  minHrvMs: number | null;
-  maxHrvMs: number | null;
-  hrvAnalysisTimeSec: number | null;
-  avgHr: number | null;
-  tzIn15Min: number | null;
-}
-
-export interface SpO2Sample {
-  timestamp: number;
-  value: number;
-}
-
-export interface StepsRecord {
-  timestamp: number;
-  steps: number;
-}
-
-export interface CaloriesRecord {
-  timestamp: number;
-  calories: number;
+  zoneOffset?: number;
 }
 
 export interface RawSportRecord {
@@ -76,33 +37,6 @@ export interface RawSportRecord {
   value: string;
   sid?: string;
   zoneOffset?: number;
-}
-
-export interface WorkoutHrZonesSec {
-  warmup: number;
-  fatBurn: number;
-  aerobic: number;
-  anaerobic: number;
-  extreme: number;
-}
-
-export interface WorkoutRecord {
-  startTime: number;
-  endTime: number;
-  sportKey: string;
-  category: string;
-  sportType: number | null;
-  durationSec: number;
-  distanceM: number | null;
-  calories: number | null;
-  avgHr: number | null;
-  maxHr: number | null;
-  minHr: number | null;
-  avgPaceSecPerKm: number | null;
-  maxSpeedKmh: number | null;
-  steps: number | null;
-  avgCadence: number | null;
-  zonesSec: WorkoutHrZonesSec;
 }
 
 export type MiRegionCode = 'cn' | 'sg' | 'us' | 'de' | 'ru' | 'i2';
@@ -148,11 +82,25 @@ export function normalizeMiRegion(code?: string | null): MiRegionCode {
     it: 'de',
     nl: 'de',
     pl: 'de',
+    at: 'de',
+    be: 'de',
+    ch: 'de',
+    cz: 'de',
+    dk: 'de',
+    fi: 'de',
+    gr: 'de',
+    hu: 'de',
+    ie: 'de',
+    no: 'de',
+    pt: 'de',
+    ro: 'de',
+    se: 'de',
+    sk: 'de',
     ru: 'ru',
     in: 'i2',
     i2: 'i2',
   };
-  return countryMap[c] ?? 'sg';
+  return Object.prototype.hasOwnProperty.call(countryMap, c) ? countryMap[c] : 'sg';
 }
 
 export function miHealthHost(region: string): string {

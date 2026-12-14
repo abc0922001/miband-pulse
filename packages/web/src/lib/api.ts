@@ -1,4 +1,5 @@
-import { IS_DEMO_MODE, demoApiRequest, demoLoginToServer, demoPingServer } from './demoData';
+import type { PingResult } from '@miband-pulse/core/contracts';
+import { IS_DEMO_MODE } from './demoMode';
 import { getLocalApiAdapter } from './localAdapter';
 import {
   AccountInfoResponse,
@@ -11,22 +12,13 @@ import {
   UserRole,
 } from './types';
 
+export type { PingResult };
+
 export class ApiAuthError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'ApiAuthError';
   }
-}
-
-export interface PingResult {
-  ok: boolean;
-  service: string;
-  authRequired: boolean;
-  hasPasswordAuth: boolean;
-  authenticated: boolean;
-  multiUser: boolean;
-  userCount: number;
-  user: AuthUser | null;
 }
 
 export async function pingServer(token = ''): Promise<PingResult> {
@@ -35,16 +27,38 @@ export async function pingServer(token = ''): Promise<PingResult> {
     return local.ping();
   }
   if (IS_DEMO_MODE) {
+    const { demoPingServer } = await import('./demoData');
     return demoPingServer();
   }
   const headers: Record<string, string> = {};
   if (token) headers.Authorization = `Bearer ${token}`;
 
-  const res = await fetch('/api/auth/ping', { headers });
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), 10_000) : null;
+  let res: Response;
+  try {
+    res = await fetch('/api/auth/ping', {
+      headers,
+      signal: controller?.signal,
+    });
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new Error('Server connection timed out.');
+    }
+    throw err;
+  } finally {
+    if (timeoutId !== null) clearTimeout(timeoutId);
+  }
+
   if (!res.ok) {
     throw new Error(`Server responded with HTTP ${res.status}`);
   }
-  const data = (await res.json()) as PingResult;
+  let data: PingResult;
+  try {
+    data = (await res.json()) as PingResult;
+  } catch {
+    throw new Error('Unexpected non-JSON response from MiBand Pulse backend.');
+  }
   if (data.service !== 'miband-pulse') {
     throw new Error('Unexpected response from MiBand Pulse backend.');
   }
@@ -61,6 +75,7 @@ export async function loginToServer(credentials: {
     return { token: '', expiresAt: null, user: null };
   }
   if (IS_DEMO_MODE) {
+    const { demoLoginToServer } = await import('./demoData');
     return demoLoginToServer();
   }
   const res = await fetch('/api/auth/login', {
@@ -98,6 +113,7 @@ export class PulseApiClient {
       return local.request<T>(path, init);
     }
     if (IS_DEMO_MODE) {
+      const { demoApiRequest } = await import('./demoData');
       return demoApiRequest<T>(path, init);
     }
     const headers = new Headers(init.headers);
@@ -111,27 +127,43 @@ export class PulseApiClient {
     if (res.status === 401) {
       throw new ApiAuthError('Session expired or unauthorized.');
     }
-    const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+    if (res.status === 204) {
+      return {} as T;
+    }
+
+    const contentType = res.headers.get('content-type') ?? '';
+    let data: (T & { error?: string }) | null = null;
+    try {
+      data = (await res.json()) as T & { error?: string };
+    } catch {
+      data = null;
+    }
+
     if (!res.ok && res.status !== 202) {
-      throw new Error(data.error || `Request failed (HTTP ${res.status})`);
+      throw new Error(data?.error || `Request failed (HTTP ${res.status})`);
+    }
+    if (data === null) {
+      throw new Error(
+        `Unexpected non-JSON response from server (HTTP ${res.status}${contentType ? `, ${contentType.split(';')[0]}` : ''}).`,
+      );
     }
     return data;
   }
 
-  getToday(): Promise<DailyOverview> {
-    return this.request('/api/dashboard/today');
+  getToday(signal?: AbortSignal): Promise<DailyOverview> {
+    return this.request('/api/dashboard/today', signal ? { signal } : {});
   }
 
-  getDay(date: string): Promise<DailyOverview> {
-    return this.request(`/api/dashboard/day/${date}`);
+  getDay(date: string, signal?: AbortSignal): Promise<DailyOverview> {
+    return this.request(`/api/dashboard/day/${date}`, signal ? { signal } : {});
   }
 
-  getTrends(days = 30): Promise<TrendsResponse> {
-    return this.request(`/api/dashboard/trends?days=${days}`);
+  getTrends(days = 30, signal?: AbortSignal): Promise<TrendsResponse> {
+    return this.request(`/api/dashboard/trends?days=${days}`, signal ? { signal } : {});
   }
 
-  getMiStatus(): Promise<MiStatusResponse> {
-    return this.request('/api/mi/status');
+  getMiStatus(signal?: AbortSignal): Promise<MiStatusResponse> {
+    return this.request('/api/mi/status', signal ? { signal } : {});
   }
 
   updateMiRegion(region: string): Promise<{ ok: boolean; region: string; healthHost: string }> {
@@ -154,9 +186,12 @@ export class PulseApiClient {
       type: 'otp' | 'captcha';
       challengeId: string;
       message: string;
+      channel?: 'email' | 'phone';
+      availableChannels?: Array<'email' | 'phone'>;
       maskedTarget?: string;
       notificationUrl?: string;
       captchaImageBase64?: string;
+      otpSendNeedsCaptcha?: boolean;
     };
   }> {
     return this.request('/api/mi/login/password', {
@@ -175,10 +210,26 @@ export class PulseApiClient {
     });
   }
 
-  resendMiOtp(challengeId: string): Promise<{ ok: boolean; maskedTarget: string }> {
+  resendMiOtp(
+    challengeId: string,
+    options?: { channel?: 'email' | 'phone'; captchaCode?: string },
+  ): Promise<{
+    ok: boolean;
+    sent?: boolean;
+    channel?: 'email' | 'phone';
+    availableChannels?: Array<'email' | 'phone'>;
+    maskedTarget: string;
+    captchaImageBase64?: string;
+    otpSendNeedsCaptcha?: boolean;
+    message?: string;
+  }> {
     return this.request('/api/mi/login/otp/resend', {
       method: 'POST',
-      body: JSON.stringify({ challengeId }),
+      body: JSON.stringify({
+        challengeId,
+        ...(options?.channel ? { channel: options.channel } : {}),
+        ...(options?.captchaCode ? { captchaCode: options.captchaCode } : {}),
+      }),
     });
   }
 

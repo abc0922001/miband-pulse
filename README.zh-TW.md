@@ -4,11 +4,11 @@
 
 # MiBand Pulse
 
-**補足小米手環原廠 App 的進階分析缺口——支援「獨立手機 App（Android APK / iOS IPA，零伺服器免自架）」與「自架伺服器（Docker / Node.js + PWA）」雙模式，公開透明計算恢復度、運動負荷、睡眠與體能年齡，免訂閱、資料完全自主。**
+**補足小米手環原廠 App 的進階分析缺口——零伺服器、裝了就能用的 Android / iOS 獨立手機 App（亦支援選配 Docker 自架），公開透明計算恢復度、異常雷達、全天壓力、運動負荷、睡眠深度與體能年齡，免訂閱、資料完全自主。**
 
 [English](README.md) · [繁體中文](README.zh-TW.md)
 
-**[專案官網](https://cmwang.dev/miband-pulse/)** · **[線上試玩 Demo](https://cmwang.dev/miband-pulse/demo/)** · **[下載 APK / IPA](https://github.com/chiehmin/miband-pulse/releases/latest)** · **[iOS 側載指南](docs/ios-sideload.md#繁體中文指南)**
+**[專案官網](https://cmwang.dev/miband-pulse/)** · **[線上試玩 Demo](https://cmwang.dev/miband-pulse/demo/)** · **[下載 APK / IPA](https://github.com/chiehmin/miband-pulse/releases/latest)** · **[指標演算法 Wiki](https://github.com/chiehmin/miband-pulse/wiki/Metrics-and-Algorithms-zh-TW)** · **[iOS 側載指南](docs/ios-sideload.md#繁體中文指南)**
 
 [![Latest Release](https://img.shields.io/github/v/release/chiehmin/miband-pulse?style=flat&label=Release&color=10b981)](https://github.com/chiehmin/miband-pulse/releases/latest)
 [![CI & Docker](https://img.shields.io/github/actions/workflow/status/chiehmin/miband-pulse/ci.yml?style=flat&label=CI%20%26%20Docker)](https://github.com/chiehmin/miband-pulse/actions)
@@ -22,341 +22,138 @@
 ## 畫面預覽
 
 <p align="center">
-  <img src="docs/screenshots/readme-hero.png" alt="MiBand Pulse 桌面與手機今日總覽（深色主題）" width="100%" />
+  <img src="docs/screenshots/zh-TW/readme-hero.png" alt="MiBand Pulse 桌面與手機今日總覽（深色主題）" width="100%" />
   <br />
-  <sub><b>今日總覽（深色主題）</b> · Recovery／Strain／Sleep 圓環、夜間 HRV、靜息心率、血氧 SpO₂、每日活動目標與睡眠分期（桌面與手機同步呈現）</sub>
+  <sub><b>今日總覽（深色主題）</b> · 恢復度／負荷／睡眠圓環、夜間 HRV、靜息心率、血氧 SpO₂、身體異常雷達、睡眠深度與心率＋步數曲線</sub>
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/readme-mobile.png" alt="MiBand Pulse 手機 App 畫面預覽（今日、趨勢、設定）" width="100%" />
+  <img src="docs/screenshots/zh-TW/readme-mobile.png" alt="MiBand Pulse 手機 App 四大分頁畫面預覽（今日、趨勢、活動、設定）" width="100%" />
   <br />
-  <sub><b>獨立手機 App &amp; PWA（Android / iOS）</b> · 今日總覽（深色）、30 天趨勢與體能年齡（淺色）、小米雲端同步與設定（深色）</sub>
+  <sub><b>獨立手機 App（4 大分頁 · Android / iOS）</b> · 今日總覽（深色）、趨勢與 7/30 天對比（淺色）、活動與體能年齡（深色）、小米雲端與設定（深色）</sub>
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/readme-trends.png" alt="MiBand Pulse 桌面版 30 天個人基準線趨勢（淺色主題）" width="100%" />
+  <img src="docs/screenshots/zh-TW/readme-trends.png" alt="MiBand Pulse 桌面版 30 天個人基準線趨勢與多期對比（淺色主題）" width="100%" />
   <br />
-  <sub><b>長期個人基準線趨勢（淺色主題）</b> · 每週負荷平衡（ACWR）、最大攝氧量與體能年齡，以及 30 天恢復度／負荷對照</sub>
+  <sub><b>長期個人基準線趨勢（淺色主題）</b> · 今日 vs. 7 天 vs. 30 天多期對照表、30 天恢復度／負荷、夜間 HRV、靜息心率與壓力×HRV 關聯</sub>
 </p>
 
 ---
 
 ## 為什麼要做 MiBand Pulse？
 
-新款小米穿戴裝置（例如 **小米手環 11**、**小米手環 10 Pro** 與小米手錶）硬體本身已經具備非常完整的生理量測能力，包含連續心率、靜息心率、睡眠分期、血氧 SpO₂、運動軌跡與夜間 **HRV**，但原廠軟體生態仍有兩大缺口：
+新款小米穿戴裝置（例如 **小米手環 11**、**小米手環 10 Pro** 與小米手錶）硬體本身已經能完整量測連續心率、靜息心率、日間壓力、睡眠分期、血氧 SpO₂、運動軌跡與夜間 **HRV**，但原廠軟體生態仍有兩大缺口：
 
-1. **原廠 App 缺少長週期生理趨勢與訓練負荷評估**：官方 Mi Fitness 偏重單日步數與簡單睡眠摘要，缺少以個人 30–60 天基準線計算的 HRV 恢復度、Banister TRIMP 心血管負荷、ACWR 每週負荷平衡，以及 VO₂ max／體能年齡推估。
-2. **無法完整接入 iOS Apple Health**：官方 Mi Fitness 並未將夜間 HRV 與完整恢復指標同步至 Apple Health，導致 iPhone 使用者難以直接搭配第三方健康分析 App 使用這些手環數據。
+1. **原廠 App 缺少長週期生理趨勢與訓練負荷評估**：官方 Mi Fitness 偏重單日步數與睡眠摘要，缺少個人 30–60 天基準線 HRV 恢復度、身體異常雷達、壓力×隔夜 HRV 關聯、Banister TRIMP 負荷、今日 vs. 7/30 天多期對照、ACWR 訓練平衡與海拔校正 VO₂ max／體能年齡。
+2. **無法完整接入 iOS Apple Health**：官方 Mi Fitness 並未將夜間 HRV 與完整恢復指標同步至 Apple Health，導致 iPhone 使用者難以直接把這些手環數據交給第三方健康分析 App 使用。
 
-**MiBand Pulse** 採用共用開源生理核心（`@miband-pulse/core`），提供 **「獨立手機 App」與「自架伺服器」雙模式**，依你的使用習慣自由選擇：
+### 支援的核心健康指標
 
-| 模式 | 最適合對象 | 資料存放位置 | 特色亮點 |
-|---|---|---|---|
-| 📱 **[獨立手機 App（零伺服器）](#方式一獨立手機-appandroid--ios--零伺服器免自架)** | 沒有 NAS／主機的 Android 與 iOS 個人使用者 | 手機本機 **SQLite** + **Android Keystore / iOS Keychain** | [簽章 Android APK 與未簽章 iOS IPA](https://github.com/chiehmin/miband-pulse/releases/latest)（[iOS 側載指南](docs/ios-sideload.md#繁體中文指南)）、下拉更新同步、今日頁左右滑切日期、內建自動檢查新版更新 |
-| 🐳 **[自架伺服器（Docker / Node.js）](#方式二自架伺服器使用-docker--docker-compose)** | NAS／樹莓派／家用主機、**iPhone PWA** 與 **全家人共用** | 自架主機 **SQLite**（`AES-256-GCM` 憑證加密） | 24 小時背景自動同步、家庭多帳號獨立隔離、選配密碼鎖、iOS 捷徑寫入 Apple Health HRV |
+所有演算法皆在 [`packages/core/src/analytics/`](packages/core/src/analytics) 以無黑箱純函式實作，手機端與自架端運算結果完全一致，並清楚整理於 **4 大分頁**（`今日`、`趨勢`、`活動`、`設定`）：
 
----
+| 指標 | 計算內容說明 |
+|---|---|
+| **Recovery 恢復度與 7 日 HRV 狀態** | 夜間 `ln(HRV)`（45%）、靜息心率（30%）、睡眠表現（25%）與低血氧懲罰對照個人 60 天基準線，並以 7 日 HRV 平衡狀態區分短期波動與真實趨勢 |
+| **身體異常雷達（Health Monitor）** | 持續監測 4 項夜間指標（靜息心率、`ln(HRV)`、夜間血氧中位數與呼吸頻率）對照 MAD 抗干擾 60 天基準；分級預警（`留意變化` / `建議減量休息`）、警示日自動將建議負荷鎖定在 `0–25%`，並內建跨時區防誤報 |
+| **Strain 心血管負荷與心率步數** | 分性別 Banister 指數 TRIMP、輕量活動二次漸進曲線、15 分鐘離腕保護、Zone 1–5 心率區間與每小時步數疊加曲線 |
+| **睡眠分數、深度指標與跨時區保護** | 參考 Borbély Process S 動態需求，加上入睡耗時、夜間醒來、作息規律（週末時差）、呼吸速率品質與跨時區飛行防呆保護 |
+| **全天壓力與 HRV 關聯分析** | 視覺化全天壓力曲線、恢復平衡分數與高壓時段占比，並自動對照高壓日與隔夜 HRV 變化 |
+| **今日 vs. 7 天 vs. 30 天多期對比** | 排除當日（無自我稀釋）的 `[D-7..D-1]` 與 `[D-30..D-1]` 9 項生理／活動指標分組對照表 |
+| **海拔校正 VO₂ max 與體能年齡** | 嚴格依近 60 天平地戶外跑（ACSM）或快走（Rockport）推估，自動排除起伏地形與忘記停錶，並對照 FRIEND 同齡分級常模 |
+| **訓練負荷（ACWR）、運動紀錄與熱量** | 7/28 天負荷平衡與每週 Z2+ 有氧目標、可依運動類型篩選並展開心率區間／配速／海拔／血氧的運動清單，以及全天 Flex-HR 熱量估算 |
 
-## 這些指標是怎麼算出來的？（完整公式透明公開）
+### 亮點功能：身體異常雷達（Health Monitor）
 
-所有分析邏輯都在 [`packages/core/src/analytics/`](packages/core/src/analytics) 中以無副作用純函式實作，沒有任何商業黑箱。
+過度疲勞、熬夜發炎或感冒初期的自律神經偏移，往往比自覺不適早 **1–2 天**出現。[`calculateHealthMonitor`](packages/core/src/analytics/healthMonitor.ts) 每天自動以近 60 天 **MAD 抗離群值個人基準**（需滿 `≥ 7` 天才啟用 Z-score，避免首週誤報）掃描四項夜間生理指標：
 
-### 1. Recovery 恢復度（`0–100%`）
+- **四維夜間監測**：靜息心率（`z ≥ +1.5 / +2.0` 且 `+3 / +4 bpm`）、夜間 `ln(HRV)`（`z ≤ -1.0 / -1.5`）、夜間主睡眠血氧中位數（`< 95% / < 94%` 或較個人基準掉 `≥ 2.5%`）與夜間呼吸頻率（`≥ 20 / ≥ 21 次/分` 或顯著升高）。
+- **分級預警 × 自動調降負荷**：依偏離程度分為 `正常` → `留意身體變化（Watch）` → `建議減量休息（Alert）`；一旦進入 `Alert`，系統會自動將當日 **建議負荷目標鎖定在 `0–25%`（`0.0–5.3`）**，提醒優先休息補水。
+- **跨時區飛行保護**：偵測到跨越 `≥ 3 小時` 時區飛行後的生理適應期間，會自動過濾單純 RHR/HRV 的邊界 `Watch` 雜訊，同時完整保留所有 `Alert` 與低血氧／呼吸異常預警。
+- 👉 **[一鍵試看線上 Demo 異常警示日](https://cmwang.dev/miband-pulse/demo/?lang=zh-TW&preview=alert)** · 📖 **[完整雷達判定公式與門檻（Wiki）](https://github.com/chiehmin/miband-pulse/wiki/Metrics-and-Algorithms-zh-TW#8-%E8%BA%AB%E9%AB%94%E7%95%B0%E5%B8%B8%E9%9B%B7%E9%81%94health-monitor)**
 
-依據運動科學界的 **HRV 導向訓練（HRV-Guided Training）** 研究（*Plews, Laursen, Buchheit 等人*）：比起跟別人的絕對數值比較，**比對夜間 $`\ln(\text{RMSSD})`$ 與靜息心率（RHR）相對於「自己過去 30–60 天基準線」的偏離程度（Z-score）**，更能準確反映自律神經疲勞與恢復狀態。
+> 📖 **完整數學公式、門檻參數與系統架構**：請見 **[GitHub Wiki — 健康指標與演算法詳解](https://github.com/chiehmin/miband-pulse/wiki/Metrics-and-Algorithms-zh-TW)** 與 **[系統架構與自架部署指南](https://github.com/chiehmin/miband-pulse/wiki/Architecture-and-Self-Hosting-zh-TW)**。
 
-每天計算時，系統會取目標日前最多 **60 天**的個人歷史（累積滿 7 天後結束校準標示）：
-
-**1. 夜間 HRV（權重 `45%`）** — 依照運動科學慣例先取自然對數 $`\ln(\text{HRV})`$ 消除右偏分佈，再算 Z-score：
-
-```math
-z_{\text{HRV}} = \frac{\ln(\text{HRV}_{\text{today}}) - \mu_{\ln(\text{HRV})}}{\max(\sigma_{\ln(\text{HRV})},\ 0.12)}
-```
-
-**2. 靜息心率 RHR（權重 `30%`，反向計分）** — 靜息心率越低於個人平常均值，代表心血管恢復越充分：
-
-```math
-z_{\text{RHR}} = \frac{\mu_{\text{RHR}} - \text{RHR}_{\text{today}}}{\max(\sigma_{\text{RHR}},\ 2.5)}
-```
-
-**3. 睡眠表現（權重 `25%`）** — 直接整合當晚的睡眠分數（見下方計算方式）。
-
-**4. 分數映射與防呆機制**
-- 當所有數值剛好落在個人基準線（$`z = 0`$）時，對應為 **`70` 分**（$`z = +1.5 \rightarrow 98`$ 分，$`z = -1.5 \rightarrow 42`$ 分）。
-- 若夜間平均血氧 SpO₂ 低於 `94%`，會依幅度扣減最多 `15` 分作為生理壓力提醒。
-- 若某晚沒有獨立 HRV 數值（例如配戴過鬆或不支援的舊款手環），權重會自動按比例重新分配給 RHR 與睡眠，並在介面清楚標示。
-
-| 燈號 | 分數區間 | 訓練與作息建議 |
-|---|---|---|
-| 🟢 **綠燈** | `67–100%` | **狀態極佳** · 自律神經恢復高於或處於基準線之上，適合安排高強度間歇或突破訓練。 |
-| 🟡 **黃燈** | `34–66%` | **狀態平穩** · 身體處於正常維持區間，適合中低強度有氧或既定課表。 |
-| 🔴 **紅燈** | `1–33%` | **恢復偏低** · 與個人基準相比明顯受壓（疲勞、睡不好、生病前兆），建議優先休息。 |
+> **免責聲明：** MiBand Pulse 為開源運動健康與自我追蹤工具，**並非醫療器材**。
 
 ---
 
-### 2. Strain 心血管負荷（`0–100%` 與 `0–21` 負荷指數）
+## 快速開始（獨立手機 App — 零伺服器免自架）
 
-採用運動生理學經典的 **Banister 指數訓練衝量（TRIMP）模型**（*Banister, 1991*）——因為血乳酸與心血管系統負荷並非隨心率線性上升，而是**隨心率呈指數暴增**。
+不需要 NAS、Docker 或後端主機，直接在手機安裝即可使用。手機本機 SQLite 會保存近 120 天高頻心率／血氧與一年份睡眠／運動紀錄，小米登入憑證加密存放於 **Android Keystore（AES-256-GCM）／ iOS 僅限本機 Keychain**。
 
-**1. 儲備心率百分比（$`\%\text{HRR}`$）** — 最大心率預設採用 **Tanaka 公式**（*Tanaka et al., 2001*）：$`\text{HR}_{\max} = 208 - 0.7 \times \text{age}`$（也可在設定頁手動覆蓋）：
+### Android（`.apk`）
+- 👉 **[前往 GitHub Releases 下載最新正式簽章 Android APK](https://github.com/chiehmin/miband-pulse/releases/latest)** · ✨ **[一鍵加入 Obtainium 正式版自動更新](https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fapp%2F%257B%2522id%2522%253A%2522dev.cmwang.mibandpulse%2522%252C%2522url%2522%253A%2522https%253A%252F%252Fgithub.com%252Fchiehmin%252Fmiband-pulse%2522%252C%2522author%2522%253A%2522chiehmin%2522%252C%2522name%2522%253A%2522MiBand%2520Pulse%2522%252C%2522additionalSettings%2522%253A%2522%257B%255C%2522includePrereleases%255C%2522%253Afalse%252C%255C%2522fallbackToOlderReleases%255C%2522%253Atrue%252C%255C%2522apkFilterRegEx%255C%2522%253A%255C%2522miband-pulse-%255B0-9%255D%252B%255C%255C%255C%255C.%255B0-9%255D%252B%255C%255C%255C%255C.%255B0-9%255D%252B-android%255C%255C%255C%255C.apk%2524%255C%2522%257D%2522%257D)**
+- 採用固定簽章金鑰，未來新版會於 App 內自動提醒並直接覆蓋升級，不遺失歷史資料與登入狀態。
 
-```math
-\%\text{HRR} = \text{clamp}\left(\frac{\text{HR} - \text{RHR}}{\text{HR}_{\max} - \text{RHR}},\ 0,\ 1.05\right)
-```
+### iOS（`.ipa` 透過 AltStore 側載）
+- ✨ **[一鍵加入 AltStore 官方軟體源](https://cmwang.dev/miband-pulse/#altstore-source)**（`https://cmwang.dev/miband-pulse/altstore-source.json`）
+- 👉 **[前往 GitHub Releases 下載最新未簽章 iOS IPA](https://github.com/chiehmin/miband-pulse/releases/latest)** · 📖 **[完整 iOS 側載指南](docs/ios-sideload.md#繁體中文指南)**
+- 免付費 Apple Developer 帳號，使用免費 Apple ID 透過 **AltStore** 或 **Sideloadly** 即可安裝（AltStore + AltServer 可於同區網 Wi-Fi 自動續簽與檢查更新）。
 
-**2. 雙層門檻指數積分** — 儲備心率達 $`\%\text{HRR} \ge 0.42`$（快走、跑步或正式運動）給予完整指數權重；$`0.25 < \%\text{HRR} < 0.42`$ 區間僅以 `0.15×` 計入日常活動，避免久坐辦公的心率波動灌水，其中男性 $`k = 1.92`$、女性 $`k = 1.67`$、中性預設 $`k = 1.80`$：
+### 初次連結小米帳號
+1. 開啟底部 **「設定 → 小米運動健康帳號」**，輸入你的小米帳號（Email／手機／ID）與密碼並登入。
+2. 若小米觸發 **二階段驗證（Email／簡訊 OTP）** 或 **圖形驗證碼**，直接在表單內輸入即可完成。
+3. 系統會優先快速探測所屬小米區域節點（如台灣落在 `sg`），幾秒內拉出「今日」數據後，於背景自動補齊 **60 天歷史基準線**。
 
-```math
-\Delta \text{TRIMP} = w \cdot \Delta t_{\min} \cdot \%\text{HRR} \cdot 0.64 \cdot e^{k \cdot \%\text{HRR}} \qquad \bigl(w = 1 \text{ 於 } \%\text{HRR} \ge 0.42,\ w = 0.15 \text{ 於 } 0.25 < \%\text{HRR} < 0.42\bigr)
-```
+<details>
+<summary><b>🧪 Nightly 測試版（搶先體驗／發版前實測）</b> — Obtainium 自動更新 APK、iOS AltStore 軟體源 &amp; 網頁 Nightly Demo</summary>
 
-- **離腕斷層保護：** 相鄰心率樣本間隔超過 `15 分鐘` 時不進行內插（該點僅算 1 分鐘），避免拿下手環充電時誤灌水負荷。
+Nightly 預覽版在通過 CI 與 Android 模擬器開機測試後自動發佈，設定頁會標示 `vX.Y.Z-nightly+<sha>`，完全不影響正式版更新：
+- **網頁版 Nightly Demo** *（即時預覽 `main` 最新介面）*：https://cmwang.dev/miband-pulse/demo/nightly/
+- **Nightly Pre-release 頁面：** https://github.com/chiehmin/miband-pulse/releases/tag/nightly
+- **Android Nightly（Obtainium 一鍵訂閱）：** [一鍵加入 Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fapp%2F%257B%2522id%2522%253A%2522dev.cmwang.mibandpulse%2522%252C%2522url%2522%253A%2522https%253A%252F%252Fgithub.com%252Fchiehmin%252Fmiband-pulse%2522%252C%2522author%2522%253A%2522chiehmin%2522%252C%2522name%2522%253A%2522MiBand%2520Pulse%2520Nightly%2522%252C%2522additionalSettings%2522%253A%2522%257B%255C%2522includePrereleases%255C%2522%253Atrue%252C%255C%2522fallbackToOlderReleases%255C%2522%253Atrue%252C%255C%2522filterReleaseTitlesByRegEx%255C%2522%253A%255C%2522%255ENightly%2520Preview%255C%2522%252C%255C%2522releaseTitleAsVersion%255C%2522%253Atrue%252C%255C%2522versionExtractionRegEx%255C%2522%253A%255C%2522%255B0-9%255D%252B%255C%255C%255C%255C.%255B0-9%255D%252B%255C%255C%255C%255C.%255B0-9%255D%252B-nightly%255C%255C%255C%255C%252B%255B0-9%255D%252B%255C%2522%252C%255C%2522versionDetection%255C%2522%253Atrue%252C%255C%2522refreshBeforeDownload%255C%2522%253Atrue%252C%255C%2522apkFilterRegEx%255C%2522%253A%255C%2522miband-pulse-nightly-android%255C%255C%255C%255C.apk%2524%255C%2522%257D%2522%257D) · 直接下載 APK：[`miband-pulse-nightly-android.apk`](https://github.com/chiehmin/miband-pulse/releases/download/nightly/miband-pulse-nightly-android.apk)
+- **iOS Nightly（AltStore）：** [官網 Nightly 通道一鍵加入](https://cmwang.dev/miband-pulse/#nightly-channel) · 直接下載 IPA：[`miband-pulse-nightly-ios-unsigned.ipa`](https://github.com/chiehmin/miband-pulse/releases/download/nightly/miband-pulse-nightly-ios-unsigned.ipa)
+- **iOS Nightly AltStore 軟體源網址** *（於 AltStore → 軟體源 → `+` 貼上即可）*：
+  ```text
+  https://cmwang.dev/miband-pulse/altstore-nightly-source.json
+  ```
 
-**3. 對數曲線映射** — 符合實際心血管疲勞累積特性：前期累積較快，越接近極限負荷越難繼續推高：
-
-```math
-\text{Strain}_{\%} = \min\left(100,\ \text{round}\left(\frac{\ln(1 + \text{TRIMP}/14)}{\ln(1 + 240/14)} \times 100\right)\right), \qquad \text{Strain}_{21} = \frac{\text{Strain}_{\%}}{100} \times 21
-```
-
-| 單日 TRIMP | Strain（`0–100%`） | 負荷指數（`0–21`） | 體感參考 |
-|---:|---:|---:|---|
-| `5–10` | `10–19%` | `2.1–4.0` | 休息日／辦公室日常 |
-| `35` | `~43%` | `~9.0` | 散步快走或輕度 30 分鐘有氧 |
-| `60–100` | `58–73%` | `12.2–15.3` | 35–60 分鐘跑步或重訓課表 |
-| `160+` | `~87%+` | `~18.3+` | 長距離耐力運動或高強度比賽 |
-
-系統同時會把當日心率拆成 **Zone 1–5 訓練區間分鐘數**（分別對應最大心率的 `50–60%`、`60–70%`、`70–80%`、`80–90%`、`90%+`）。
-
----
-
-### 3. Sleep 睡眠分數與動態睡眠需求
-
-參考睡眠醫學 **Borbély 兩過程模型（Process S 睡眠恆定壓力）**：
-
-**動態睡眠需求（Dynamic Sleep Need）** *（昨日 Strain 超過 `40%` 後會按比例增加最多 45 分鐘修復睡眠時間）*：
-
-```math
-\text{Sleep Need} = \text{Base Target} + \min(90\text{m},\ 0.4 \times \text{Prior Sleep Debt}) + \text{Strain Bonus}_{\le 45\text{m}}
-```
-
-**睡眠分數（`0–100%`）：**
-- `65%` **總睡眠時長達成率** — 採 $`(\text{實際睡眠} / \text{動態需求})^{1.35}`$ 微懲罰曲線，睡不足扣分更貼近體感
-- `20%` **深睡＋REM 實際修復時長** — 依個人睡眠需求換算深睡（約 `18%`）與 REM（約 `22%`）分鐘數目標
-- `15%` **睡眠效率**（讀取手環 `sleep_efficiency`，嚴格映射 `75%–98%` 區間）
+</details>
 
 ---
 
-### 4. 心肺適能（推估 VO₂ max 與體能年齡）與運動紀錄
+## 選配：自架伺服器（Docker / Node.js）
 
-- **運動紀錄整合同步**：直接擷取小米雲端每次運動明細（`/app/v1/data/get_sport_records_by_time`），完整呈現時長、距離、配速／均速、消耗熱量、平均與最高心率、5 大心率區間分佈，以及該時段血氧 SpO₂。
-- **每日熱量消耗**：活動消耗以全天心率估算（Flex-HR 法，Spurr 1988；搭配 Keytel 2005 心率熱量公式，依體重、年齡、性別計算），心率高於「靜息心率 + 25% 心率儲備」的每一分鐘都會計入，沒運動的日子也能反映日常走動；再加上 Mifflin–St Jeor 基礎代謝（身高體重），即為全日估計總消耗。
-- **最大攝氧量 $`\text{VO}_2\max`$ 推估**：當有 15 分鐘以上（滿 `1.5 km`）戶外跑步紀錄時，使用 **ACSM 跑步耗氧公式**（$`0.2 \times \text{配速}_{\text{m/min}} + 3.5`$）搭配儲備心率比例 $`\%\text{HRR}`$ 校正；無跑步紀錄時則採用 **Uth 心率比公式**（$`15.3 \times \text{HR}_{\max} / \text{RHR}`$）。
-- **體能年齡（Fitness Age）**：將推估得到的 $`\text{VO}_2\max`$ 對照 **FRIEND Registry** 分性別與年齡常模，估算目前心肺機能對應的生理年齡。
+如果你需要 **24 小時定時背景同步**、**家庭多帳號隔離共用**、**iPhone Safari PWA（永久免每 7 天續簽）**，或想用 **iOS 捷徑將夜間 HRV 寫入 Apple Health**，也可以在 Linux、macOS、Synology NAS 或樹莓派上以 Docker / Node.js 自架後端（支援 `linux/amd64` & `linux/arm64`）。
 
-> **免責聲明：** MiBand Pulse 為運動健康與自我追蹤工具，**並非醫療器材**。手腕光學感測器（PPG）在夜間睡眠與穩定有氧時準確度佳，但劇烈晃動或睡眠分期判斷仍具穿戴裝置固有誤差，請搭配自身體感參考。
-
----
-
-## 系統架構
-
-```mermaid
-flowchart LR
-    Band["小米手環\n(如小米手環 11)"] -->|藍牙| MiApp["官方 Mi Fitness App"]
-    MiApp -->|上傳| MiCloud["小米健康雲端\n(*.hlth.io.mi.com)"]
-
-    subgraph Mobile["模式一：獨立手機 App（零伺服器）"]
-        CapApp["Android APK / iOS IPA\n@miband-pulse/core + 本機 SQLite\nKeystore / Keychain 憑證加密"]
-    end
-
-    subgraph Server["模式二：自架伺服器（Docker / Node.js）"]
-        Backend["Hono API + 背景自動排程\n@miband-pulse/core + SQLite (AES-256-GCM)\n內建靜態 PWA (:3000)"]
-    end
-
-    CapApp <-->|"原生 HTTPS 直連"| MiCloud
-    Backend <-->|"HTTPS"| MiCloud
-    PWA["瀏覽器 / iPhone PWA\n+ 家庭多帳號"] <-->|"HTTP / HTTPS"| Backend
-    Shortcuts["選配：iOS 捷徑\nApple Health HRV"] -.->|"GET /api/export/hrv"| Backend
-```
-
----
-
-## 快速開始
-
-想在手機上**免主機一裝即用**，選 **方式一：獨立手機 App**；想跑 **24 小時排程、全家多帳號、iPhone PWA 或 Apple Health 捷徑**，選 **方式二／三：自架伺服器**。
-
-### 方式一：獨立手機 App（Android / iOS — 零伺服器免自架）
-
-沒有 NAS、家用主機或 Docker 環境？`packages/mobile` 以 **Capacitor 8** 封裝共用介面與 `@miband-pulse/core` 生理運算核心，直接於手機本機 SQLite 保存近 60 天健康與運動資料，並將小米登入憑證加密存放於 **Android Keystore / iOS Keychain**，零後端伺服器即可運作。
-
-- **Android（`.apk`）— 直接下載安裝：**
-  - 👉 **[前往 GitHub Releases 下載最新正式簽章 Android APK](https://github.com/chiehmin/miband-pulse/releases/latest)**
-  - 採用固定正式簽章金鑰，未來新版可直接覆蓋安裝不掉資料與登入狀態，並內建**自動檢查更新**提示。
-  - 或於本機編譯：
-    ```bash
-    npm install
-    npm run build:mobile
-    npm run cap:sync:android -w @miband-pulse/mobile
-    cd packages/mobile/android && ./gradlew assembleRelease
-    ```
-- **iOS（`.ipa`）— 預先編譯的未簽章 IPA ＋ AltStore 官方軟體源：**
-  - ✨ **[一鍵加入 AltStore 官方軟體源](https://cmwang.dev/miband-pulse/#altstore-source)**（自動接收更新：`https://cmwang.dev/miband-pulse/altstore-source.json`）
-  - 👉 **[前往 GitHub Releases 下載最新未簽章 iOS IPA](https://github.com/chiehmin/miband-pulse/releases/latest)**（`miband-pulse-x.y.z-ios-unsigned.ipa`）
-  - 📖 **[完整 iOS Sideload 安裝指南（AltStore / Sideloadly / LiveContainer / TrollStore）](docs/ios-sideload.md#繁體中文指南)**
-  - 不使用任何付費 Apple Developer 專屬權限，直接以免費 Apple ID 透過 **[AltStore](https://altstore.io/)**（推薦，支援官方軟體源自動更新與同區網 Wi-Fi 自動續簽）或 **Sideloadly** 重新簽章即可安裝；未來新版以同一工具與同一個 Apple ID 覆蓋安裝不會遺失本機資料與登入狀態。
-  - 或於 macOS（需安裝 Xcode 與 CocoaPods）從原始碼編譯／上架 TestFlight：
-    ```bash
-    npm install
-    npm run build:mobile
-    npm run cap:sync:ios -w @miband-pulse/mobile
-    open packages/mobile/ios/App/App.xcworkspace
-    ```
-  > **iOS 說明：** 免費 Apple ID 側載每 7 天需續簽一次（搭配 AltStore + AltServer 可於同區網 Wi-Fi 自動續簽）；若想在 iPhone 上完全免續簽，「方式二：自架伺服器 + Safari PWA」仍是零維護的最佳選擇。
-- **手機操作體驗：** 支援下拉更新同步、今日頁左右滑動切換日期、固定頂部列、前景／背景自動同步，以及自動檢查 GitHub Releases 新版更新（Android 直接下載 APK、iOS 直接下載 IPA）。
-
----
-
-### 方式二：自架伺服器（使用 Docker / Docker Compose）
-
-適合需要 **24 小時定時同步**、**全家人多帳號**、**iPhone Safari PWA** 或 **iOS 捷徑寫入 Apple Health** 的使用者。直接使用多架構映像（支援 `linux/amd64` 與 `linux/arm64`，適用 Linux、Mac、Synology NAS、QNAP、Raspberry Pi）：
+<details>
+<summary><b>🐳 快速 Docker Compose 範例</b> — 完整步驟請參考 Wiki 自架指南</summary>
 
 ```yaml
 services:
   miband-pulse:
     image: ghcr.io/chiehmin/miband-pulse:latest
     pull_policy: always
-    container_name: miband-pulse
     restart: unless-stopped
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     environment:
       - TZ=Asia/Taipei
-      - PORT=3000
-      - DATA_DIR=/app/data
-      # 若有對外網開放連線，建議設定強密碼
       - API_AUTH_PASSWORD=
-      - SYNC_INTERVAL_MINUTES=60
     volumes:
       - ./data:/app/data
 ```
 
-一鍵啟動：
+執行 `docker compose up -d` 後瀏覽 `http://localhost:3000`。
 
-```bash
-docker compose up -d
-```
+</details>
 
-打開瀏覽器前往 **`http://localhost:3000`**（或 `http://<你的主機IP>:3000`），接著看下方 [初次連結小米帳號](#初次連結小米帳號)。
-
-> **Synology NAS（Container Manager）使用者：** 在 `docker/` 下建立 `miband-pulse/data` 資料夾，用上方內容新增「專案」啟動後，可直接走 **Tailscale** 連線，或到 **控制台 → 登入入口網站 → 進階 → 反向代理伺服器** 設定 HTTPS 從外網連回。
-
----
-
-### 方式三：自架伺服器（本機直接以 Node.js 執行，免 Docker）
-
-需要 **Node.js `22.13+` 或 `24 LTS`**（macOS / Linux / Windows 皆可）：
-
-```bash
-git clone https://github.com/chiehmin/miband-pulse.git
-cd miband-pulse
-cp .env.example .env
-npm install
-npm run build
-npm start
-```
-
-打開瀏覽器前往 **`http://localhost:3000`**。
-
----
-
-### 在 iPhone 將自架版安裝為 PWA App
-
-1. 若要在外面也能連回家，建議把 port `3000` 透過 **HTTPS** 開放（Tailscale Serve、Cloudflare Tunnel、Caddy、Nginx 或 Synology 反向代理），並於 `.env` / Compose 設定 `API_AUTH_PASSWORD`。
-2. 用 **iPhone Safari** 打開你自己的伺服器網址。
-3. 點底部 **分享按鈕 → 加入主畫面**（`MiBand Pulse`）。
-4. 若有設定密碼，打開圖示後輸入密碼解鎖即可；內網 / Tailscale 未設密碼時會直接進入儀表板。
-
----
-
-## 初次連結小米帳號
-
-1. 切換到底部 **「設定」** 分頁。
-2. 在 **小米運動健康（Mi Fitness）帳號** 區塊輸入你的 **小米帳號（Email / 手機 / ID）** 與 **密碼**，點擊 **「登入小米帳號」**。
-   - 若觸發**二階段驗證**，系統會自動觸發寄出 **6 位數 Email 驗證碼**，直接填進黃色輸入框按 **「驗證並完成登入」** 即可。
-   - 若出現**圖形驗證碼**，依圖片輸入即可繼續。
-3. 系統會**優先快速探測登入對應的小米區域節點**（如台灣帳號落在 `sg.hlth.io.mi.com`），無資料時才探測其餘節點（`cn` / `us` / `de` / `ru` / `i2`），登入後也能隨時手動切換區域。
-4. 登入成功後會先快速同步近期資料讓 **「今日」** 總覽幾秒內立刻呈現，隨後於背景自動補齊 **60 天歷史基準線**；之後依設定的自動同步間隔維持更新並自動續期 `passToken`。
-
-### 選配：用 iOS 內建「捷徑」將 HRV 寫入 Apple Health
-
-如果你使用自架伺服器模式，想同時把小米手環夜間測量到的 HRV 寫進 iPhone 的 Apple Health：
-1. 到 **「設定 → iOS Shortcuts → Apple Health」** 複製你的 **個人 Shortcuts Bearer Token**（或於 `.env` 設定預設管理員用的 `API_ACCESS_TOKEN`）。
-2. 在 iPhone 內建「**捷徑**」建立自動化：每天早上呼叫 `GET https://你的伺服器/api/export/hrv?days=3`（Header 帶 `Authorization: Bearer <你的 TOKEN>`）。
-3. 用迴圈把回傳的 `hrvMs`（單位 `ms`）與 `isoTime` 接進蘋果原生的「**記錄健康樣本 → 心率變異性**」即可。
-
----
-
-## 多使用者／家庭成員支援
-
-只需要跑一台伺服器或一個 Docker 容器，全家人都能在同一個網址使用，每個人的小米帳號、生理基準線、運動紀錄、同步排程與捷徑匯出 Token 都完全獨立隔離：
-
-1. 用管理員帳號進入 **「設定 → 家庭成員與多帳號」**，點擊 **「新增成員」** 填入顯示名稱、登入帳號（英文/數字）、密碼與角色。
-2. 家人只需在手機瀏覽器打開同一個網址、輸入各自的帳號與密碼登入（帳號欄留白預設登入 `admin`），即可連結自己的小米運動健康帳號與手環。
-3. 若伺服器未啟用密碼鎖，頂部右上角會出現成員切換選單，可直接在介面切換不同家人檢視。
-4. 既有的單人版 SQLite 資料庫會在啟動時**自動無痛升級**，所有歷史數據與小米登入憑證完整保留在預設 `admin` 帳號底下。
-
----
-
-## 環境變數一覽
-
-| 變數名稱 | 預設值 | 說明 |
-|---|---|---|
-| `PORT` | `3000` | HTTP 服務監聽埠號 |
-| `HOST` | `0.0.0.0` | 綁定網路介面 |
-| `DATA_DIR` | `./data` | 資料庫（`miband-pulse.db`）與金鑰檔（`.secret`）儲存目錄 |
-| `TZ` | `Asia/Taipei` | 統計每日睡眠、靜息心率與步數使用的 IANA 時區 |
-| `API_AUTH_PASSWORD` | *（空）* | 設定後即啟用密碼鎖，前端解鎖會換發 30 天 HMAC Bearer Token |
-| `API_ACCESS_TOKEN` | *（空）* | 選配的固定長效 Bearer Token（適合給 iOS 捷徑或直接貼入解鎖） |
-| `APP_SECRET` | *（自動產生）* | 32-byte 加密與簽章金鑰（留空時自動產生並寫入 `${DATA_DIR}/.secret`） |
-| `SYNC_INTERVAL_MINUTES` | `60` | 背景自動同步間隔分鐘數（設 `0` 關閉） |
+👉 **[系統架構、Docker、Node.js、多使用者家庭帳號、Apple Health 與環境變數完整教學（Wiki）](https://github.com/chiehmin/miband-pulse/wiki/Architecture-and-Self-Hosting-zh-TW)**
 
 ---
 
 ## 隱私與安全設計
 
-- **健康資料零中繼伺服器：** 你的小米憑證與所有健康／運動數據僅直接連線至小米官方伺服器（`account.xiaomi.com`、`sts-hlth.io.mi.com`、`*.hlth.io.mi.com`），絕不經由任何開發者後端。
-- **靜態加密儲存：** 小米登入後的 `serviceToken`、`ssecurity`、`passToken` 以 **AES-256-GCM** 加密存入 SQLite（獨立手機 App 則存於 **Android Keystore / iOS Keychain**）；你的小米登入密碼不會寫入硬碟。
-- **可關閉的匿名使用統計：** 為了統計實際活躍的安裝數，App 會向 [Umami](https://umami.is/) 傳送匿名心跳：首次安裝送一次 `install`，待小米帳號設定與同步完成後，每天最多一次 `daily_active`、每月最多一次 `monthly_active`，並附上**在本機隨機產生的安裝 ID**（自架伺服器則由所有瀏覽器共用同一組隨機 instance ID）。`daily_active` 內容包含平台、版本、介面語系／主題、小米區域、經白名單過濾的公開手環型號代碼（如 `miwear.watch.*`，絕不含序號／MAC／自訂名稱）、近 7 天運動次數、是否有夜間 HRV，以及安裝天數區間；小米登入／同步失敗與手動切換區域僅回報粗略類型。不使用 Cookie，絕不含任何小米帳號、Email、裝置序號或個人健康數值；App 也會自動檢查 GitHub Releases 新版。你可隨時於 **「設定」** 中一鍵關閉匿名統計。
-- **防暴力破解：** `/api/auth/login` 採用常數時間比對（`crypto.timingSafeEqual`）與單一 IP 速率限制（每 15 分鐘最多嘗試 10 次）。
+- **健康資料零中繼伺服器：** 你的小米憑證與所有健康／運動數據僅直接連線至小米官方伺服器（`account.xiaomi.com`、`sts-hlth.io.mi.com`、`hlth.io.mi.com`、`*.hlth.io.mi.com`）。手機版 `MiHttpPlugin` 亦強制 HTTPS 與小米域名白名單，跨主機重新導向會自動剝離認證標頭。
+- **靜態加密儲存：** 小米登入後的 Session 憑證在手機端存於 **Android Keystore（AES-256-GCM）／ iOS 僅限本機 Keychain**（排除雲端備份），自架版則以 **AES-256-GCM** 加密存入 SQLite；小米登入密碼絕不寫入硬碟。
+- **可關閉的匿名使用統計：** 為了統計實際活躍的安裝與升級數，App 會向 [Umami](https://umami.is/) 傳送匿名心跳：首次安裝送一次 `install`、跨版本升級時送一次 `app_updated`（含 `from_version` → `version`），待小米帳號設定與同步完成後，每天最多一次 `daily_active`、每月最多一次 `monthly_active`，並附上**在本機隨機產生的安裝 ID**（自架伺服器則由所有瀏覽器共用同一組隨機 instance ID）。`daily_active` 內容包含平台、正規化版號（如 `0.2.3` 或 `0.2.3-nightly`）、介面語系／主題、螢幕解析度、小米區域、經白名單解析的手環市售型號名稱（如 `Xiaomi Smart Band 11 NFC`，未收錄時退回公開型號代碼 `miwear.watch.*`，絕不含序號／MAC／自訂名稱）、近 7 天運動次數、是否有夜間 HRV，以及安裝天數區間；單次事件包含小米登入步驟結果（成功／驗證／錯誤分類）、去重後的同步錯誤分類與手動切換區域。請求預設直連 Umami Cloud，僅在網路受阻時自動改經作者維護的 Cloudflare Workers 中繼（`mp-edge.chiehmin18.workers.dev`）轉發完全相同的匿名內容。不使用 Cookie，絕不含任何小米帳號、Email、裝置序號或個人健康數值；App 也會自動檢查 GitHub Releases 新版。你可隨時於 **「設定」** 中一鍵關閉匿名統計。
 
 ---
 
-## 開發指令
+## 支持專案、致謝與授權
 
-```bash
-npm run dev          # 同時啟動後端 API (:3000) 與 Vite 前端 (:5173) 熱重載
-npm run dev:mobile   # 於瀏覽器預覽獨立手機版介面 (:5174)
-npm test             # 執行 Vitest 單元與整合測試（core / server / mobile）
-npm run typecheck    # 全工作區 TypeScript 型別檢查（core / server / web / mobile）
-npm run build        # 編譯正式版 core、PWA 靜態檔與後端程式
-npm run build:mobile # 編譯 core 與 Capacitor 手機版前端資源
-npm run cap:sync     # 編譯手機版並同步至 Android / iOS 原生專案
-```
-
-## 支持專案
-
-MiBand Pulse 完全免費開源、無廣告。如果你喜歡這個專案，歡迎請作者喝杯咖啡支持持續開發與維護：
-
-- ☕ **[透過 PayPal 請我喝杯咖啡](https://www.paypal.com/ncp/payment/9DTDTDPS7HE38)** *（建議金額：S \$3 · M \$5 · L \$10 · XL \$20 USD，可自由輸入）*
-
-## 致謝
-
-小米 Passport 加密協議（`SkippedRC4`、`MiCloudSigner`、STS `clientSign` 與 Mi Fitness 欄位解析規格）參考了開源專案 [better-mi-fitness-sync](https://github.com/ilyasaftr/better-mi-fitness-sync)。
-
-## 授權條款
-
-Copyright © 2026 **Chieh-Min Wang (chiehmin)**。
-
-本專案採用 **[CC BY-NC-SA 4.0](LICENSE)**（姓名標示－非商業性－相同方式分享 4.0 國際）授權：
-- **姓名標示（BY）：** 使用或改作時必須明確標註原作者 Chieh-Min Wang（`chiehmin`）與本專案出處。
-- **非商業性（NC）：** 禁止將本專案或其衍生作品用於任何商業用途。
-- **相同方式分享（SA）：** 若修改、延伸或基於本專案開發衍生作品，必須同樣以 **CC BY-NC-SA 4.0** 條款開源釋出。
+- ☕ **[透過 PayPal 請我喝杯咖啡](https://www.paypal.com/ncp/payment/9DTDTDPS7HE38)** *（選配贊助 — MiBand Pulse 完全免費開源、無廣告）*
+- **致謝：** 小米 Passport 加密協議（`SkippedRC4`、`MiCloudSigner`、STS `clientSign` 與欄位規格）參考自開源專案 [better-mi-fitness-sync](https://github.com/ilyasaftr/better-mi-fitness-sync)。
+- **開發與本機編譯：** 可執行 `npm test`、`npm run typecheck`、`npm run build`、`npm run build:mobile` — 完整本機與行動端編譯步驟請見 [Wiki](https://github.com/chiehmin/miband-pulse/wiki/Architecture-and-Self-Hosting-zh-TW#本機開發與行動端編譯指令)。
+- **授權條款：** Copyright © 2026 **Chieh-Min Wang (chiehmin)** — 採用 **[CC BY-NC-SA 4.0](LICENSE)**（姓名標示－非商業性－相同方式分享 4.0 國際）授權。

@@ -164,5 +164,71 @@ describe('MiFitnessParsers', () => {
       { time: 3600, sid: 'xiaomiwear_app', value: JSON.stringify({ time: 3600, steps: 88 }) },
     ]);
     expect(phoneOnly).toEqual([{ timestamp: 3600, steps: 88 }]);
+
+    // Keeps phone steps in hours without wearable data while deduplicating wearable hours
+    const mixedHours = parseStepsRecords([
+      { time: 3600, sid: 'xiaomiwear_app', value: JSON.stringify({ time: 3600, steps: 120 }) },
+      { time: 7200, sid: bandSid, value: JSON.stringify({ time: 7200, steps: 200 }) },
+      { time: 7200, sid: 'mihlth.xiaomi.fitness.phone', value: JSON.stringify({ time: 7200, steps: 240 }) },
+    ]);
+    expect(mixedHours).toEqual([
+      { timestamp: 3600, steps: 120 },
+      { timestamp: 7200, steps: 200 },
+    ]);
+
+    // Half-hour timezone (Asia/Kolkata UTC+5:30): 2026-06-15T18:45:00Z is 2026-06-16 00:15 IST
+    const istMidnightPlus15 = Math.floor(Date.parse('2026-06-15T18:45:00Z') / 1000);
+    const istMidnight = Math.floor(Date.parse('2026-06-15T18:30:00Z') / 1000);
+    const istSteps = parseStepsRecords(
+      [{ time: istMidnightPlus15, sid: bandSid, value: JSON.stringify({ time: istMidnightPlus15, steps: 320 }) }],
+      'Asia/Kolkata',
+    );
+    expect(istSteps).toEqual([{ timestamp: istMidnight, steps: 320 }]);
+  });
+
+  it('merges overlapping sleep streams without wiping overnight HRV and rejects zero sentinel fields', () => {
+    const bedtime = 1765209600;
+    const wake = bedtime + 7 * 3600;
+    const withHrv = {
+      key: 'sleep',
+      time: wake,
+      sid: 'xiaomi.watch.miband11',
+      value: JSON.stringify({
+        bedtime,
+        wake_up_time: wake,
+        bed_timestamp: 0,
+        out_bed_timestamp: wake,
+        duration: 417,
+        sleep_deep_duration: 80,
+        sleep_light_duration: 230,
+        sleep_rem_duration: 107,
+        avg_hr: 0,
+        avg_hrv: 55,
+        min_hrv: 0,
+        max_hrv: 0,
+      }),
+    };
+    const overlappingLongerNoHrv = {
+      key: 'watch_night_sleep',
+      time: wake + 30,
+      sid: 'xiaomi.watch.miband11',
+      value: JSON.stringify({
+        bedtime: bedtime + 20,
+        wake_up_time: wake + 30,
+        duration: 422,
+        sleep_deep_duration: 82,
+        sleep_light_duration: 233,
+        sleep_rem_duration: 107,
+        avg_hr: 54,
+      }),
+    };
+
+    const sessions = parseSleepSessions([withHrv, overlappingLongerNoHrv]);
+    expect(sessions).toHaveLength(1);
+    expect(sessions[0].avgHrvMs).toBe(55);
+    expect(sessions[0].avgHr).toBe(54); // coalesced from overlapping stream
+    expect(sessions[0].minHrvMs).toBeNull();
+    expect(sessions[0].maxHrvMs).toBeNull();
+    expect(sessions[0].efficiency).toBeGreaterThan(90); // bed_timestamp: 0 ignored
   });
 });

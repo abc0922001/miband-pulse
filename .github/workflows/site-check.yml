@@ -1,0 +1,40 @@
+name: Site & Docs Contracts
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "site/**"
+      - "docs/screenshots/**"
+      - "README.md"
+      - "README.zh-TW.md"
+      - "scripts/obtainium-links.test.mjs"
+      - "scripts/generate-altstore-source.test.mjs"
+      - "scripts/site-i18n.test.mjs"
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - "docs/screenshots/**"
+      - "README.md"
+      - "README.zh-TW.md"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-check-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify-site-contracts:
+    name: Verify Site i18n, Obtainium & AltStore Links
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: "npm"
+      - run: npm ci
+      - run: npx vitest run scripts/obtainium-links.test.mjs scripts/generate-altstore-source.test.mjs scripts/site-i18n.test.mjs

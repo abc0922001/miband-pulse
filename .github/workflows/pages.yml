@@ -12,37 +12,81 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    permissions:
+      contents: read
+      pages: read
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       ((github.event.workflow_run.event == 'push' &&
+         (startsWith(github.event.workflow_run.head_branch, 'v') ||
+          github.event.workflow_run.head_branch == 'main')) ||
+        (github.event.workflow_run.event == 'workflow_dispatch' &&
+         github.event.workflow_run.head_branch == 'main')))
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: main
-      - uses: actions/setup-node@v4
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: "npm"
       - run: npm ci
-      - name: Build landing page, AltStore source + demo
+      - name: Verify landing-page & distribution link contracts
+        run: npx vitest run scripts/obtainium-links.test.mjs scripts/generate-altstore-source.test.mjs scripts/site-i18n.test.mjs
+      - name: Build @miband-pulse/core
+        run: npm run build -w @miband-pulse/core
+      - name: Build Nightly Web Demo (from main)
+        run: |
+          BASE_VER="$(node -p "require('./package.json').version")"
+          SHORT_SHA="$(git rev-parse --short=7 HEAD)"
+          VITE_APP_VERSION="${BASE_VER}-nightly+${SHORT_SHA}" npm run build:demo:nightly -w @miband-pulse/web
+      - name: Build Stable Web Demo (from latest v* release tag, fallback to main)
+        run: |
+          LATEST_TAG="$(git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)"
+          BUILT_STABLE=0
+          if [ -n "${LATEST_TAG}" ]; then
+            echo "Building stable /demo/ from release tag ${LATEST_TAG}..."
+            STABLE_DIR="${RUNNER_TEMP}/stable-demo-worktree"
+            rm -rf "${STABLE_DIR}"
+            if git worktree add --detach "${STABLE_DIR}" "${LATEST_TAG}"; then
+              if (cd "${STABLE_DIR}" && npm ci && npm run build -w @miband-pulse/core && VITE_APP_VERSION="${LATEST_TAG#v}" npm run build:demo -w @miband-pulse/web); then
+                rm -rf packages/web/dist
+                cp -R "${STABLE_DIR}/packages/web/dist" packages/web/dist
+                BUILT_STABLE=1
+              else
+                echo "::warning::Stable tag ${LATEST_TAG} demo build failed; falling back to main."
+              fi
+              git worktree remove --force "${STABLE_DIR}" || rm -rf "${STABLE_DIR}"
+            fi
+          fi
+          if [ "${BUILT_STABLE}" -ne 1 ]; then
+            echo "Building /demo/ from main..."
+            npm run build:demo -w @miband-pulse/web
+          fi
+      - name: Assemble landing page, AltStore source, stable & nightly demos
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: npm run build:pages
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+        run: node scripts/build-site.mjs
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: _site
 
   deploy:
     needs: build
+    permissions:
+      pages: write
+      id-token: write
     runs-on: ubuntu-latest
     environment:
       name: github-pages
@@ -50,4 +94,4 @@ jobs:
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

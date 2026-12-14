@@ -4,29 +4,50 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "site/**"
+      - "LICENSE"
   pull_request:
     branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "site/**"
+      - "LICENSE"
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: mobile-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   android:
     name: Build Android APK
     runs-on: ubuntu-latest
+    outputs:
+      signing_mode: ${{ steps.sign.outputs.signing_mode }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: "npm"
 
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@v6
         with:
           distribution: "temurin"
           java-version: "21"
+
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-home-cache-cleanup: true
 
       - name: Accept Android SDK licenses & ensure SDK 36
         run: |
@@ -35,7 +56,7 @@ jobs:
             SDKMANAGER="$(command -v sdkmanager)"
           fi
           yes | "$SDKMANAGER" --licenses >/dev/null || true
-          "$SDKMANAGER" "platform-tools" "platforms;android-36" "build-tools;35.0.0"
+          "$SDKMANAGER" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
 
       - name: Install dependencies
         run: npm ci
@@ -44,13 +65,39 @@ jobs:
         id: meta
         run: |
           BASE_VERSION="$(node -p "require('./package.json').version")"
-          if [[ "${GITHUB_REF_NAME}" == v* ]]; then
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            if [[ ! "${GITHUB_REF_NAME}" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)(-[0-9A-Za-z.-]+)?$ ]]; then
+              echo "::error::Release tag '${GITHUB_REF_NAME}' must match SemVer format vMAJOR.MINOR.PATCH[-prerelease]."
+              exit 1
+            fi
+            V_MAJ="${BASH_REMATCH[1]}"
+            V_MIN="${BASH_REMATCH[2]}"
+            V_PAT="${BASH_REMATCH[3]}"
             VERSION_NAME="${GITHUB_REF_NAME#v}"
+            ANDROID_VERSION_NAME="${VERSION_NAME}"
           else
-            VERSION_NAME="${BASE_VERSION}-dev.${GITHUB_RUN_NUMBER}"
+            if [[ ! "${BASE_VERSION}" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+              echo "::error::package.json version '${BASE_VERSION}' must match MAJOR.MINOR.PATCH."
+              exit 1
+            fi
+            V_MAJ="${BASH_REMATCH[1]}"
+            V_MIN="${BASH_REMATCH[2]}"
+            V_PAT="${BASH_REMATCH[3]}"
+            # Keep Android's OS versionName strictly numeric after '+' (`X.Y.Z-nightly+<run>`)
+            # so Obtainium's standard version detection matches it 1:1 without pseudo-version mode,
+            # while embedding the commit SHA in VITE_APP_VERSION for Settings display.
+            VERSION_NAME="${BASE_VERSION}-nightly+${GITHUB_RUN_NUMBER}.${SHORT_SHA}"
+            ANDROID_VERSION_NAME="${BASE_VERSION}-nightly+${GITHUB_RUN_NUMBER}"
           fi
+          ARTIFACT_VERSION="${VERSION_NAME/+/.}"
+          # Compute monotonic SemVer-based versionCode (major*10000000 + minor*100000 + patch*1000 + run)
+          # using explicit base-10 arithmetic (10#) so workflow renames or leading zeros never miscompute.
+          VERSION_CODE=$(( 10#${V_MAJ} * 10000000 + 10#${V_MIN} * 100000 + 10#${V_PAT} * 1000 + 10#${GITHUB_RUN_NUMBER} ))
           echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
-          echo "version_code=${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+          echo "android_version_name=${ANDROID_VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "artifact_version=${ARTIFACT_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
 
       - name: Build standalone mobile bundle & sync Android
         env:
@@ -62,13 +109,18 @@ jobs:
       - name: Prepare Android release signing keystore
         id: sign
         env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          # Only inject release signing secrets on non-PR builds targeting main or v* release tags
+          ANDROID_KEYSTORE_BASE64: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+          ANDROID_KEY_ALIAS: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && secrets.ANDROID_KEY_ALIAS || '' }}
+          ANDROID_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && secrets.ANDROID_KEY_PASSWORD || '' }}
         run: |
           KEYSTORE_FILE="${RUNNER_TEMP}/miband-pulse-release.jks"
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+          IS_TRUSTED_REF=0
+          if [ "${GITHUB_EVENT_NAME}" != "pull_request" ] && { [ "${GITHUB_REF}" = "refs/heads/main" ] || [[ "${GITHUB_REF}" == refs/tags/v* ]]; }; then
+            IS_TRUSTED_REF=1
+          fi
+          if [ "${IS_TRUSTED_REF}" -eq 1 ] && [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
             if [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEY_PASSWORD" ]; then
               echo "::error::ANDROID_KEYSTORE_BASE64 is set, but one or more of ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, or ANDROID_KEY_PASSWORD is missing."
               exit 1
@@ -80,7 +132,11 @@ jobs:
             echo "::error::Release tag ${GITHUB_REF_NAME} requires ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD repository secrets so users can upgrade APKs across releases."
             exit 1
           else
-            echo "::notice::ANDROID_KEYSTORE_BASE64 secret not set; generating ephemeral CI keystore so APK remains installable."
+            if [ "${IS_TRUSTED_REF}" -ne 1 ]; then
+              echo "::notice::Non-release ref (${GITHUB_EVENT_NAME} on ${GITHUB_REF}): generating ephemeral CI keystore instead of using release signing secrets."
+            else
+              echo "::notice::ANDROID_KEYSTORE_BASE64 secret not set; generating ephemeral CI keystore so APK remains installable."
+            fi
             keytool -genkeypair -v \
               -keystore "$KEYSTORE_FILE" \
               -storepass "mibandpulse-ci" \
@@ -98,34 +154,94 @@ jobs:
         working-directory: packages/mobile/android
         env:
           ANDROID_KEYSTORE_PATH: ${{ steps.sign.outputs.keystore_path }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ steps.sign.outputs.signing_mode == 'release-secret' && secrets.ANDROID_KEYSTORE_PASSWORD || 'mibandpulse-ci' }}
-          ANDROID_KEY_ALIAS: ${{ steps.sign.outputs.signing_mode == 'release-secret' && secrets.ANDROID_KEY_ALIAS || 'mibandpulse' }}
-          ANDROID_KEY_PASSWORD: ${{ steps.sign.outputs.signing_mode == 'release-secret' && secrets.ANDROID_KEY_PASSWORD || 'mibandpulse-ci' }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && steps.sign.outputs.signing_mode == 'release-secret' && secrets.ANDROID_KEYSTORE_PASSWORD || 'mibandpulse-ci' }}
+          ANDROID_KEY_ALIAS: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && steps.sign.outputs.signing_mode == 'release-secret' && secrets.ANDROID_KEY_ALIAS || 'mibandpulse' }}
+          ANDROID_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && steps.sign.outputs.signing_mode == 'release-secret' && secrets.ANDROID_KEY_PASSWORD || 'mibandpulse-ci' }}
+          APP_VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          APP_VERSION_NAME: ${{ steps.meta.outputs.android_version_name }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleRelease \
-            -PversionCode=${{ steps.meta.outputs.version_code }} \
-            -PversionName=${{ steps.meta.outputs.version_name }}
+          for attempt in 1 2; do
+            if ./gradlew assembleRelease \
+              "-PversionCode=${APP_VERSION_CODE}" \
+              "-PversionName=${APP_VERSION_NAME}"; then
+              break
+            fi
+            if [ "$attempt" -eq 2 ]; then
+              exit 1
+            fi
+            echo "::warning::Gradle build failed on attempt ${attempt} (possible Maven Central 429/transient error); retrying in 15s..."
+            sleep 15
+          done
 
       - name: Stage APK artifact
+        env:
+          ARTIFACT_VERSION: ${{ steps.meta.outputs.artifact_version }}
         run: |
           mkdir -p artifacts
           cp packages/mobile/android/app/build/outputs/apk/release/app-release.apk \
-            "artifacts/miband-pulse-${{ steps.meta.outputs.version_name }}-android.apk"
+            "artifacts/miband-pulse-${ARTIFACT_VERSION}-android.apk"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: miband-pulse-android-apk
           path: artifacts/*.apk
           retention-days: 30
 
+  android-smoke:
+    name: Android Emulator Smoke Test
+    needs: [android]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download built Android APK
+        uses: actions/download-artifact@v8
+        with:
+          name: miband-pulse-android-apk
+          path: release-apk
+
+      - name: Enable KVM for Android Emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Boot Android Emulator & smoke-test APK startup + SQLite init
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: default
+          arch: x86_64
+          ram-size: 2048M
+          disk-size: 4096M
+          disable-animations: true
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash scripts/android-smoke-test.sh
+
+      - name: Upload smoke-test diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-smoke-diagnostics
+          path: |
+            logcat.txt
+            ui.xml
+          if-no-files-found: ignore
+          retention-days: 7
+
   ios:
     name: Build iOS IPA (Unsigned)
     runs-on: macos-latest
+    outputs:
+      ios_marketing_version: ${{ steps.meta.outputs.ios_marketing_version }}
+      version_code: ${{ steps.meta.outputs.version_code }}
+      version_name: ${{ steps.meta.outputs.version_name }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: "npm"
@@ -137,24 +253,36 @@ jobs:
         id: meta
         run: |
           BASE_VERSION="$(node -p "require('./package.json').version")"
-          if [[ "${GITHUB_REF_NAME}" == v* ]]; then
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            if [[ ! "${GITHUB_REF_NAME}" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)(-[0-9A-Za-z.-]+)?$ ]]; then
+              echo "::error::Release tag '${GITHUB_REF_NAME}' must match SemVer format vMAJOR.MINOR.PATCH[-prerelease]."
+              exit 1
+            fi
             VERSION_NAME="${GITHUB_REF_NAME#v}"
           else
-            VERSION_NAME="${BASE_VERSION}-dev.${GITHUB_RUN_NUMBER}"
+            VERSION_NAME="${BASE_VERSION}-nightly+${GITHUB_RUN_NUMBER}.${SHORT_SHA}"
           fi
+          ARTIFACT_VERSION="${VERSION_NAME/+/.}"
           echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
-          echo "ios_marketing_version=${VERSION_NAME%%-*}" >> "$GITHUB_OUTPUT"
+          echo "artifact_version=${ARTIFACT_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "ios_marketing_version=${VERSION_NAME%%[-+]*}" >> "$GITHUB_OUTPUT"
           echo "version_code=${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
 
       - name: Build standalone mobile bundle & sync iOS (CocoaPods)
         env:
           VITE_APP_VERSION: ${{ steps.meta.outputs.version_name }}
+          IOS_MARKETING_VERSION: ${{ steps.meta.outputs.ios_marketing_version }}
+          APP_VERSION_CODE: ${{ steps.meta.outputs.version_code }}
         run: |
           npm run build:mobile
-          node scripts/sync-version.mjs --ios-only "${{ steps.meta.outputs.version_name }}" --build-number "${{ steps.meta.outputs.version_code }}"
+          node scripts/sync-version.mjs --ios-only "${IOS_MARKETING_VERSION}" --build-number "${APP_VERSION_CODE}"
           npm run cap:sync:ios -w @miband-pulse/mobile
 
       - name: Compile iOS App (unsigned ARM64 device build)
+        env:
+          IOS_MARKETING_VERSION: ${{ steps.meta.outputs.ios_marketing_version }}
+          APP_VERSION_CODE: ${{ steps.meta.outputs.version_code }}
         run: |
           xcodebuild \
             -workspace packages/mobile/ios/App/App.xcworkspace \
@@ -163,8 +291,8 @@ jobs:
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
             -derivedDataPath packages/mobile/ios/build \
-            MARKETING_VERSION="${{ steps.meta.outputs.ios_marketing_version }}" \
-            CURRENT_PROJECT_VERSION="${{ steps.meta.outputs.version_code }}" \
+            MARKETING_VERSION="${IOS_MARKETING_VERSION}" \
+            CURRENT_PROJECT_VERSION="${APP_VERSION_CODE}" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
@@ -173,6 +301,8 @@ jobs:
             build
 
       - name: Package unsigned IPA for sideloading
+        env:
+          ARTIFACT_VERSION: ${{ steps.meta.outputs.artifact_version }}
         run: |
           APP_PATH="packages/mobile/ios/build/Build/Products/Release-iphoneos/App.app"
           if [ ! -d "$APP_PATH" ]; then
@@ -199,11 +329,11 @@ jobs:
             ls -la "$STAGE_DIR/Payload/App.app/Frameworks"
           fi
 
-          IPA_PATH="${GITHUB_WORKSPACE}/artifacts/miband-pulse-${{ steps.meta.outputs.version_name }}-ios-unsigned.ipa"
+          IPA_PATH="${GITHUB_WORKSPACE}/artifacts/miband-pulse-${ARTIFACT_VERSION}-ios-unsigned.ipa"
           (cd "$STAGE_DIR" && zip -r -y -9 "$IPA_PATH" Payload >/dev/null)
           ls -lh "$IPA_PATH"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: miband-pulse-ios-ipa
           path: artifacts/*.ipa
@@ -211,18 +341,20 @@ jobs:
 
   release:
     name: Publish Mobile Artifacts to GitHub Release
-    needs: [android, ios]
+    needs: [android, android-smoke, ios]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Download Android APK artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: miband-pulse-android-apk
           path: release-assets
 
       - name: Download iOS IPA artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: miband-pulse-ios-ipa
           path: release-assets
@@ -231,7 +363,116 @@ jobs:
         run: ls -lh release-assets
 
       - name: Publish APK & IPA to GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: release-assets/*
           generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          make_latest: ${{ !contains(github.ref_name, '-') }}
+
+  publish-nightly:
+    name: Publish Nightly Preview (APK & IPA)
+    needs: [android, android-smoke, ios]
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      needs.android.outputs.signing_mode == 'release-secret'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+
+      - name: Download Android APK artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: miband-pulse-android-apk
+          path: nightly-raw
+
+      - name: Download iOS IPA artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: miband-pulse-ios-ipa
+          path: nightly-raw
+
+      - name: Stage stable nightly asset filenames & Nightly AltStore source
+        env:
+          IOS_MARKETING_VERSION: ${{ needs.ios.outputs.ios_marketing_version }}
+          APP_VERSION_CODE: ${{ needs.ios.outputs.version_code }}
+          SHA: ${{ github.sha }}
+          REF_NAME: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          mkdir -p nightly-assets
+          APK_SRC="$(ls nightly-raw/*.apk | head -n 1)"
+          IPA_SRC="$(ls nightly-raw/*.ipa | head -n 1)"
+          cp "${APK_SRC}" "nightly-assets/miband-pulse-nightly-android.apk"
+          cp "${IPA_SRC}" "nightly-assets/miband-pulse-nightly-ios-unsigned.ipa"
+          IPA_SIZE="$(wc -c < nightly-assets/miband-pulse-nightly-ios-unsigned.ipa | tr -d ' ')"
+          node scripts/generate-altstore-source.mjs --nightly \
+            nightly-assets/altstore-nightly-source.json \
+            --version "${IOS_MARKETING_VERSION}" \
+            --build-version "${APP_VERSION_CODE}" \
+            --ipa-size "${IPA_SIZE}" \
+            --sha "${SHA}" \
+            --ref "${REF_NAME}" \
+            --repo "${REPO}"
+          ls -lh nightly-assets
+
+      - name: Update rolling nightly tag & pre-release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          REF_NAME: ${{ github.ref_name }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch || 'main' }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_NUMBER: ${{ github.run_number }}
+          IOS_MARKETING_VERSION: ${{ needs.ios.outputs.ios_marketing_version }}
+          NIGHTLY_VERSION: ${{ needs.ios.outputs.version_name }}
+        run: |
+          SHORT_SHA="${SHA:0:7}"
+          NIGHTLY_OS_VERSION="${IOS_MARKETING_VERSION}-nightly+${RUN_NUMBER}"
+          RELEASE_TITLE="Nightly Preview (v${NIGHTLY_OS_VERSION} · ${SHORT_SHA})"
+          NOTES=$(cat <<EOF
+          Rolling **Nightly Preview** (\`v${NIGHTLY_VERSION}\`, built from \`${REF_NAME}\` @ \`${SHORT_SHA}\`, run #${RUN_NUMBER}) after passing Android Emulator Smoke Test.
+
+          - **Android APK:** \`miband-pulse-nightly-android.apk\` (signed with the release keystore — installs directly over existing releases, or track via Obtainium)
+          - **iOS IPA (Unsigned):** \`miband-pulse-nightly-ios-unsigned.ipa\` (sideload via AltStore)
+          - **iOS Nightly AltStore Source:** \`https://cmwang.dev/miband-pulse/altstore-nightly-source.json\` (add once in AltStore → Sources → \`+\` to pull-to-refresh Nightly updates)
+          - **Web Demo Nightly:** https://cmwang.dev/miband-pulse/demo/nightly/
+          - **Workflow Run:** https://github.com/${REPO}/actions/runs/${RUN_ID}
+
+          > Pre-release for on-device verification before tagging a stable \`vX.Y.Z\` release. Stable downloads and \`altstore-source.json\` are unaffected.
+          EOF
+          )
+          if gh release view nightly --repo "${REPO}" >/dev/null 2>&1; then
+            # Best-effort tag pointer update (GitHub forbids GITHUB_TOKEN from moving refs onto commits
+            # that modify .github/workflows/*, which does not affect release metadata or asset uploads).
+            gh api --method PATCH "repos/${REPO}/git/refs/tags/nightly" -f sha="${SHA}" -F force=true >/dev/null 2>&1 || true
+            # Upload binaries BEFORE editing release title/notes so release-edited Pages deploys
+            # always read matching new IPA size/timestamps alongside the updated version title.
+            gh release upload nightly --repo "${REPO}" --clobber \
+              nightly-assets/miband-pulse-nightly-android.apk \
+              nightly-assets/miband-pulse-nightly-ios-unsigned.ipa \
+              nightly-assets/altstore-nightly-source.json
+            gh release edit nightly --repo "${REPO}" \
+              --title "${RELEASE_TITLE}" \
+              --notes "${NOTES}" \
+              --prerelease
+          else
+            # Target default branch on initial creation so GITHUB_TOKEN never hits workflow-file ref guards.
+            gh release create nightly --repo "${REPO}" \
+              --target "${DEFAULT_BRANCH}" \
+              --title "${RELEASE_TITLE}" \
+              --notes "${NOTES}" \
+              --prerelease \
+              nightly-assets/miband-pulse-nightly-android.apk \
+              nightly-assets/miband-pulse-nightly-ios-unsigned.ipa \
+              nightly-assets/altstore-nightly-source.json
+            gh api --method PATCH "repos/${REPO}/git/refs/tags/nightly" -f sha="${SHA}" -F force=true >/dev/null 2>&1 || true
+          fi

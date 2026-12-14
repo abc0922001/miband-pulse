@@ -4,56 +4,156 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "site/**"
+      - "LICENSE"
   pull_request:
     branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "site/**"
+      - "LICENSE"
 
 permissions:
   contents: read
-  packages: write
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test-and-build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: "npm"
       - run: npm ci
       - run: npm run version:check
+      - run: npm run lint:arch
       - run: npm run typecheck
       - run: npm test
       - name: Verify Umami telemetry contract (and live endpoint when UMAMI_TEST_WEBSITE_ID is configured)
         env:
           UMAMI_TEST_WEBSITE_ID: ${{ secrets.UMAMI_TEST_WEBSITE_ID }}
-        run: node scripts/verify-umami.mjs ${{ secrets.UMAMI_TEST_WEBSITE_ID == '' && '--skip-cors' || '' }}
+        run: node scripts/verify-umami.mjs
       - run: npm run build
 
-  docker:
-    needs: test-and-build
+  umami-e2e:
+    name: Umami E2E (Docker)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: "npm"
+      - run: npm ci
+      - run: npm run build -w @miband-pulse/core
+      - name: Start ephemeral PostgreSQL + official Umami server
+        run: |
+          cat <<'EOF' > /tmp/umami-e2e-compose.yml
+          services:
+            db:
+              image: postgres:16-alpine
+              environment:
+                POSTGRES_DB: umami
+                POSTGRES_USER: umami
+                POSTGRES_PASSWORD: umami-ci-password
+              healthcheck:
+                test: ["CMD-SHELL", "pg_isready -U umami -d umami"]
+                interval: 2s
+                timeout: 3s
+                retries: 20
+            umami:
+              image: ghcr.io/umami-software/umami:postgresql-latest
+              depends_on:
+                db:
+                  condition: service_healthy
+              ports:
+                - "127.0.0.1:3001:3000"
+              environment:
+                DATABASE_URL: postgresql://umami:umami-ci-password@db:5432/umami
+                DATABASE_TYPE: postgresql
+                APP_SECRET: miband-pulse-ci-ephemeral-secret
+          EOF
+          docker compose -f /tmp/umami-e2e-compose.yml up -d
+          for i in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:3001/api/heartbeat >/dev/null 2>&1; then
+              echo "Umami server ready after ${i}s"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::Umami container did not become ready within 90s"
+          docker compose -f /tmp/umami-e2e-compose.yml logs --tail=80
+          exit 1
+      - name: Run real Umami end-to-end telemetry verification
+        env:
+          UMAMI_E2E_BASE_URL: http://127.0.0.1:3001
+        run: npx vitest run packages/web/src/__tests__/umami-e2e.test.ts
+      - name: Dump Umami logs on failure
+        if: failure()
+        run: docker compose -f /tmp/umami-e2e-compose.yml logs --tail=120
+      - name: Tear down ephemeral Umami stack
+        if: always()
+        run: docker compose -f /tmp/umami-e2e-compose.yml down -v
+
+  docker:
+    needs: [test-and-build, umami-e2e]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
       - name: Log in to GHCR
         if: github.event_name == 'push'
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Extract Docker metadata (tags & labels)
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/miband-pulse
+          flavor: |
+            latest=auto
+          tags: |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=semver,pattern={{version}},enable=${{ !contains(github.ref_name, '-') }}
+            type=semver,pattern=v{{version}},enable=${{ !contains(github.ref_name, '-') }}
+            type=raw,value=${{ github.ref_name }},enable=${{ startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-') }}
+      - name: Resolve Docker app version
+        id: appver
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          else
+            BASE_VER="$(node -p "require('./package.json').version")"
+            SHORT_SHA="${GITHUB_SHA:0:7}"
+            echo "version=${BASE_VER}-nightly+${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          fi
       - name: Build and push multi-arch Docker image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           platforms: ${{ github.event_name == 'push' && 'linux/amd64,linux/arm64' || 'linux/amd64' }}
           push: ${{ github.event_name == 'push' }}
           build-args: |
-            APP_VERSION=${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
-          tags: |
-            ghcr.io/${{ github.repository_owner }}/miband-pulse:latest
-            ghcr.io/${{ github.repository_owner }}/miband-pulse:${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref_name }}
+            APP_VERSION=${{ steps.appver.outputs.version }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max' || '' }}

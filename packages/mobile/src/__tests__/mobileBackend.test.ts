@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   base64ToBytes,
   bytesToBase64,
@@ -128,6 +128,14 @@ function createMockMiTransport(nowSec: number): MiHttpTransport {
                     avg_hrm: 152,
                     max_hrm: 171,
                     avg_pace: 387,
+                    rise_height: 42.5,
+                    fall_height: 41.0,
+                    train_effect: 3.5,
+                    anaerobic_effect: 1.1,
+                    recover_time: 20,
+                    avg_stride: 1.07,
+                    avg_ground_contact_time: 245,
+                    timezone: 32,
                   }),
                 },
               ],
@@ -140,9 +148,12 @@ function createMockMiTransport(nowSec: number): MiHttpTransport {
                   key: 'sleep',
                   time: wakeTime,
                   sid: 'xiaomi.watch.miband11',
+                  zone_offset: 28800,
                   value: JSON.stringify({
                     bedtime,
                     wake_up_time: wakeTime,
+                    bed_timestamp: bedtime - 12 * 60,
+                    out_bed_timestamp: wakeTime + 5 * 60,
                     duration: 460,
                     sleep_deep_duration: 100,
                     sleep_light_duration: 250,
@@ -153,6 +164,9 @@ function createMockMiTransport(nowSec: number): MiHttpTransport {
                     min_hrv: 49,
                     max_hrv: 85,
                     avg_hr: 51,
+                    avg_breath_rate: 15.1,
+                    breath_quality: 91,
+                    timezone: 32,
                   }),
                 },
               ],
@@ -192,6 +206,24 @@ function createMockMiTransport(nowSec: number): MiHttpTransport {
               ],
               has_more: false,
             };
+          } else if (payload.key === 'stress') {
+            resultObj = {
+              data_list: [
+                {
+                  key: 'stress',
+                  time: nowSec - 1500,
+                  sid: 'xiaomi.watch.miband11',
+                  value: JSON.stringify({ stress: 32, time: nowSec - 1500 }),
+                },
+                {
+                  key: 'stress',
+                  time: nowSec - 1200,
+                  sid: 'xiaomi.watch.miband11',
+                  value: JSON.stringify({ stress: 58, time: nowSec - 1200 }),
+                },
+              ],
+              has_more: false,
+            };
           }
         }
 
@@ -212,6 +244,14 @@ function createMockMiTransport(nowSec: number): MiHttpTransport {
 }
 
 describe('Standalone Mobile Backend Adapter (Zero-Server E2E)', () => {
+  beforeEach(() => {
+    // Pin wall clock to 14:00 Asia/Taipei so `nowSec - 3600` stays on today's local date regardless of CI time.
+    vi.useFakeTimers({ now: Date.parse('2026-12-10T06:00:00Z'), shouldAdvanceTime: true });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('signs into Xiaomi, persists tokens securely, syncs metrics locally, and computes Today & Trends', async () => {
     const nowSec = Math.floor(Date.now() / 1000);
     const tz = 'Asia/Taipei';
@@ -263,6 +303,7 @@ describe('Standalone Mobile Backend Adapter (Zero-Server E2E)', () => {
     expect(syncRes.result.heartRate).toBe(30);
     expect(syncRes.result.sleep).toBe(1);
     expect(syncRes.result.hrvSessionsFound).toBe(1);
+    expect(syncRes.result.stress).toBe(2);
     expect(syncRes.result.workouts).toBe(1);
 
     // 5. Update physiology profile (height/weight for TDEE + sync interval)
@@ -288,14 +329,33 @@ describe('Standalone Mobile Backend Adapter (Zero-Server E2E)', () => {
     expect(today.bmrCalories).toBeGreaterThan(1500);
     expect(today.totalCalories).toBe((today.bmrCalories ?? 0) + 480);
     expect(today.workouts).toHaveLength(1);
+    expect(today.workouts[0].elevationGainM).toBe(42.5);
+    expect(today.workouts[0].elevationLossM).toBe(41);
+    expect(today.workouts[0].aerobicEffect).toBe(3.5);
+    expect(today.workouts[0].anaerobicEffect).toBe(1.1);
+    expect(today.workouts[0].recoveryTimeHours).toBe(20);
+    expect(today.workouts[0].avgStrideCm).toBe(107);
+    expect(today.workouts[0].avgGroundContactMs).toBe(245);
+    expect(today.workouts[0].tzOffsetMin).toBe(480);
+    expect(today.workouts[0].vo2ExcludedByElevation).toBe(false);
+    expect(today.workouts[0].vo2MaxEstimate).toBeGreaterThan(30);
+    expect(today.travelStatus.active).toBe(false);
     expect(today.recovery.score).toBeGreaterThan(0);
     expect(today.strain.strainPct).toBeGreaterThan(0);
+    expect(today.sleep.sleepLatencyMin).toBe(12);
+    expect(today.sleep.breathRate).toBe(15.1);
+    expect(today.sleep.breathQuality).toBe(91);
+    expect(today.healthMonitor.status).toBe('normal');
+    expect(today.stress.sampleCount).toBe(2);
+    expect(today.stress.avg).toBe(45);
+    expect(today.stressSeries).toHaveLength(2);
 
     // 7. Query Trends directly from on-device store
     const trends = await adapter.request<TrendsResponse>('/api/dashboard/trends?days=14');
     expect(trends.days).toBe(14);
     expect(trends.points).toHaveLength(14);
     expect(trends.workouts).toHaveLength(1);
+    expect(trends.avgStress).toBe(45);
 
     // 8. Auto-sync should be throttled immediately after a successful sync
     expect(await syncManager.isSyncDue(nowSec)).toBe(false);
@@ -537,5 +597,367 @@ describe('Standalone Mobile Backend Adapter (Zero-Server E2E)', () => {
         Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: prevStorage });
       }
     }
+  });
+
+  it('resets incremental cursor on region switch, rejects empty captcha, and clears metrics when switching Mi accounts', async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const store = new InMemoryHealthStore();
+    const credentials = new InMemoryCredentialStore();
+    const transport = createMockMiTransport(nowSec);
+    const { adapter, syncManager } = createMobileBackendAdapter({
+      store,
+      credentials,
+      transport,
+      getTimeZone: () => 'Asia/Taipei',
+      platform: 'ios',
+    });
+
+    // Reject empty captcha when challengeId is present
+    await expect(
+      adapter.request('/api/mi/login/password', {
+        method: 'POST',
+        body: JSON.stringify({ challengeId: 'cap_1', captchaCode: '   ' }),
+      }),
+    ).rejects.toThrow(/Captcha code is required/i);
+
+    // Seed account A and complete sync
+    await store.setLastMiUserId('user_A');
+    await store.upsertBatch(
+      {
+        heartRate: [{ timestamp: nowSec - 60, bpm: 72 }],
+        restingHr: [],
+        sleep: [],
+        spo2: [],
+        steps: [{ timestamp: Math.floor(nowSec / 3600) * 3600, steps: 4500 }],
+        calories: [],
+        workouts: [],
+      },
+      'Asia/Taipei',
+    );
+    await credentials.saveCredentials({
+      userId: 'user_A',
+      ssecurity: 'ssec',
+      serviceToken: 'svc',
+      passToken: 'pt',
+      deviceId: 'dev_a',
+      region: 'sg',
+    });
+    await store.saveSyncStatus({
+      lastSyncAt: nowSec - 60,
+      lastSyncStatus: 'ok',
+      lastSyncError: null,
+      lastCounts: null,
+    });
+
+    // Historical day route includes miConnected & syncStatus
+    const todayIso = formatDateInTz(nowSec, 'Asia/Taipei');
+    const histDay = await adapter.request<DailyOverview & { miConnected?: boolean }>(
+      `/api/dashboard/day/${todayIso}`,
+    );
+    expect(histDay.miConnected).toBe(true);
+    expect(histDay.steps).toBe(4500);
+
+    // Region switch resets incremental cursor (lastSyncAt -> null) so next sync pulls full 7d
+    await adapter.request('/api/mi/region', {
+      method: 'PUT',
+      body: JSON.stringify({ region: 'de' }),
+    });
+    expect((await store.getSyncStatus()).lastSyncAt).toBeNull();
+
+    // Signing in as a different Mi user (880011 != user_A) clears user_A's metrics first
+    await adapter.request('/api/mi/login/password', {
+      method: 'POST',
+      body: JSON.stringify({ email: 'other@example.com', password: 'secret' }),
+    });
+    while (syncManager.isInitialSyncing()) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    expect(await store.getLastMiUserId()).toBe('880011');
+    const afterSwitch = await adapter.request<DailyOverview>('/api/dashboard/today');
+    expect(afterSwitch.steps).not.toBe(4500);
+  });
+
+  it('never deadlocks dbWriteChain on cancellation, restores syncStatus on mid-upsert cancel, and clears v0.1.7 upgraded data on account switch', async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const store = new InMemoryHealthStore();
+    const credentials = new InMemoryCredentialStore();
+    const baseTransport = createMockMiTransport(nowSec);
+
+    // 1. Simulate mid-upsert cancellation: ensure dbWriteChain does not deadlock & status resets cleanly
+    let startedUpsert!: () => void;
+    const upsertStarted = new Promise<void>((r) => {
+      startedUpsert = r;
+    });
+    let releaseUpsert!: () => void;
+    const upsertGate = new Promise<void>((r) => {
+      releaseUpsert = r;
+    });
+
+    const origUpsert = store.upsertBatch.bind(store);
+    let interceptOnce = true;
+    store.upsertBatch = async (batch, tz, shouldCancel) => {
+      if (interceptOnce) {
+        interceptOnce = false;
+        startedUpsert();
+        await upsertGate;
+      }
+      return origUpsert(batch, tz, shouldCancel);
+    };
+
+    // Seed v0.1.7 upgraded credentials WITHOUT `last_mi_user_id` persisted in kv_store
+    await credentials.saveCredentials({
+      userId: 'legacy_user_A',
+      ssecurity: bytesToBase64(utf8ToBytes('mobile-test-ssecurity-key-01')),
+      serviceToken: 'svc_a',
+      passToken: 'pt_a',
+      deviceId: 'dev_a',
+      region: 'sg',
+    });
+    await origUpsert(
+      {
+        heartRate: [{ timestamp: nowSec - 60, bpm: 75 }],
+        restingHr: [],
+        sleep: [],
+        spo2: [],
+        steps: [{ timestamp: Math.floor(nowSec / 3600) * 3600, steps: 6200 }],
+        calories: [],
+        workouts: [],
+      },
+      'Asia/Taipei',
+    );
+
+    const { adapter, syncManager } = createMobileBackendAdapter({
+      store,
+      credentials,
+      transport: baseTransport,
+      getTimeZone: () => 'Asia/Taipei',
+      platform: 'android',
+    });
+
+    // Trigger sync that pauses inside enqueueDbOp(upsertBatch), then cancel mid-write
+    const syncPromise = syncManager.syncNow(7, 'manual', { incremental: false });
+    await upsertStarted;
+    syncManager.cancelPending();
+    releaseUpsert();
+    await syncPromise;
+
+    // Status must NOT be stuck on 'syncing', and subsequent enqueueDbOp (resetSyncCursor) must not deadlock!
+    const statusAfterCancel = await store.getSyncStatus();
+    expect(statusAfterCancel.lastSyncStatus).not.toBe('syncing');
+    await expect(
+      Promise.race([
+        syncManager.resetSyncCursor().then(() => 'ok'),
+        new Promise<string>((_, reject) => setTimeout(() => reject(new Error('deadlock')), 500)),
+      ]),
+    ).resolves.toBe('ok');
+
+    // 2. Logout after v0.1.7 upgrade records legacy_user_A into last_mi_user_id,
+    // so logging in as a different user (880011) wipes legacy_user_A's 6200 steps!
+    await store.setLastMiUserId(null);
+    await adapter.request('/api/mi/logout', { method: 'POST' });
+    expect(await store.getLastMiUserId()).toBe('legacy_user_A');
+
+    await adapter.request('/api/mi/login/password', {
+      method: 'POST',
+      body: JSON.stringify({ email: 'newuser@example.com', password: 'secret' }),
+    });
+    while (syncManager.isInitialSyncing()) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    expect(await store.getLastMiUserId()).toBe('880011');
+    const todayAfterNewLogin = await adapter.request<DailyOverview>('/api/dashboard/today');
+    expect(todayAfterNewLogin.steps).not.toBe(6200);
+  });
+
+  it('applies failure backoff on partial stream failures so auto-sync does not storm every 60s', async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const store = new InMemoryHealthStore();
+    const credentials = new InMemoryCredentialStore();
+    const baseTransport = createMockMiTransport(nowSec);
+    // Simulate a non-critical stream (`get_sport_records_by_time`) failing persistently
+    const partialFailTransport: MiHttpTransport = {
+      async request(req) {
+        if (req.url.includes('get_sport_records_by_time')) {
+          return { status: 500, ok: false, headers: {}, setCookies: [], text: 'upstream 500' };
+        }
+        return baseTransport.request(req);
+      },
+    };
+    await credentials.saveCredentials({
+      userId: '880011',
+      ssecurity: bytesToBase64(utf8ToBytes('mobile-test-ssecurity-key-01')),
+      serviceToken: 'mobile_svc_tok',
+      passToken: 'mobile_pass_tok',
+      deviceId: 'dev_1',
+      region: 'sg',
+    });
+
+    const { syncManager } = createMobileBackendAdapter({
+      store,
+      credentials,
+      transport: partialFailTransport,
+      getTimeZone: () => 'Asia/Taipei',
+      platform: 'android',
+    });
+
+    await syncManager.syncNow(7, 'auto', { incremental: false });
+    const status = await store.getSyncStatus();
+    expect(status.lastSyncStatus).toBe('ok');
+    expect(status.lastSyncAt).toBeNull();
+    expect(status.consecutiveFailures).toBe(1);
+
+    // 60 seconds later: must NOT be due (backed off 5 minutes!)
+    expect(await syncManager.isSyncDue(nowSec + 60)).toBe(false);
+    // 5 minutes + 5 seconds later: eligible to retry
+    expect(await syncManager.isSyncDue(nowSec + 5 * 60 + 5)).toBe(true);
+  });
+
+  it('caches dashboard reads by dataVersion and invalidates immediately on settings update', async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const store = new InMemoryHealthStore();
+    const credentials = new InMemoryCredentialStore();
+    const transport = createMockMiTransport(nowSec);
+    const hrSpy = vi.spyOn(store, 'getHeartRateByDateRange');
+
+    const { adapter } = createMobileBackendAdapter({
+      store,
+      credentials,
+      transport,
+      getTimeZone: () => 'Asia/Taipei',
+      platform: 'ios',
+    });
+
+    // First read queries SQLite
+    const first = await adapter.request<DailyOverview>('/api/dashboard/today');
+    const callsAfterFirst = hrSpy.mock.calls.length;
+    expect(callsAfterFirst).toBeGreaterThan(0);
+
+    // Second read hits LRU cache with zero additional SQLite queries
+    const second = await adapter.request<DailyOverview>('/api/dashboard/today');
+    expect(hrSpy.mock.calls.length).toBe(callsAfterFirst);
+    expect(second.date).toBe(first.date);
+
+    // Updating body weight invalidates cache and recalculates real BMR
+    await adapter.request('/api/settings', {
+      method: 'PUT',
+      body: JSON.stringify({ heightCm: 180, weightKg: 80 }),
+    });
+    const afterSettings = await adapter.request<DailyOverview>('/api/dashboard/today');
+    expect(hrSpy.mock.calls.length).toBeGreaterThan(callsAfterFirst);
+    expect(afterSettings.bmrCalories).toBeGreaterThan(1600);
+
+    // Advancing wall clock into the next hour busts the hourBucket cache key (M-MOB-4)
+    const callsBeforeNextHour = hrSpy.mock.calls.length;
+    vi.setSystemTime(Date.now() + 3600 * 1000);
+    await adapter.request<DailyOverview>('/api/dashboard/today');
+    expect(hrSpy.mock.calls.length).toBeGreaterThan(callsBeforeNextHour);
+
+    // Out-of-range days query clamps to [7, 90] matching server parity
+    const clampedLow = await adapter.request<TrendsResponse>('/api/dashboard/trends?days=2');
+    expect(clampedLow.days).toBe(7);
+    const clampedHigh = await adapter.request<TrendsResponse>('/api/dashboard/trends?days=365');
+    expect(clampedHigh.days).toBe(90);
+  });
+
+  it('saves new credentials before clearing local data on account switch and preserves consecutiveFailures/authExpired while syncing', async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const store = new InMemoryHealthStore();
+    const credentials = new InMemoryCredentialStore();
+    const transport = createMockMiTransport(nowSec);
+
+    // Seed account A with local steps
+    await store.setLastMiUserId('user_A');
+    await store.upsertBatch(
+      {
+        heartRate: [{ timestamp: nowSec - 60, bpm: 68 }],
+        restingHr: [],
+        sleep: [],
+        spo2: [],
+        steps: [{ timestamp: Math.floor(nowSec / 3600) * 3600, steps: 5123 }],
+        calories: [],
+        workouts: [],
+      },
+      'Asia/Taipei',
+    );
+    await credentials.saveCredentials({
+      userId: 'user_A',
+      ssecurity: bytesToBase64(utf8ToBytes('mobile-test-ssecurity-key-01')),
+      serviceToken: 'svc_a',
+      passToken: 'pt_a',
+      deviceId: 'dev_a',
+      region: 'sg',
+    });
+
+    // Fail saveCredentials once during account switch to 880011 -> user_A data must NOT be wiped! (M-MOB-3)
+    const origSave = credentials.saveCredentials.bind(credentials);
+    const saveSpy = vi
+      .spyOn(credentials, 'saveCredentials')
+      .mockRejectedValueOnce(new Error('Keystore locked'));
+
+    const { adapter, syncManager } = createMobileBackendAdapter({
+      store,
+      credentials,
+      transport,
+      getTimeZone: () => 'Asia/Taipei',
+      platform: 'android',
+    });
+
+    await expect(
+      adapter.request('/api/mi/login/password', {
+        method: 'POST',
+        body: JSON.stringify({ email: 'other@example.com', password: 'secret' }),
+      }),
+    ).rejects.toThrow(/Keystore locked/);
+
+    const preserved = await adapter.request<DailyOverview>('/api/dashboard/today');
+    expect(preserved.steps).toBe(5123);
+    saveSpy.mockImplementation(origSave);
+
+    // While executeSync is in flight, the persisted 'syncing' status must preserve prior consecutiveFailures & authExpired (M-MOB-2)
+    await store.saveSyncStatus({
+      lastSyncAt: nowSec - 3600,
+      lastSyncStatus: 'error',
+      lastSyncError: 'token expired',
+      lastCounts: null,
+      consecutiveFailures: 3,
+      authExpired: true,
+    });
+    const savedStatuses: Array<{
+      lastSyncStatus: string;
+      consecutiveFailures?: number;
+      authExpired?: boolean;
+    }> = [];
+    const origSaveStatus = store.saveSyncStatus.bind(store);
+    vi.spyOn(store, 'saveSyncStatus').mockImplementation(async (st) => {
+      savedStatuses.push({
+        lastSyncStatus: st.lastSyncStatus,
+        consecutiveFailures: st.consecutiveFailures,
+        authExpired: st.authExpired,
+      });
+      return origSaveStatus(st);
+    });
+
+    await syncManager.syncNow(3, 'manual', { incremental: false });
+    const syncingWrite = savedStatuses.find((s) => s.lastSyncStatus === 'syncing');
+    expect(syncingWrite).toBeDefined();
+    expect(syncingWrite?.consecutiveFailures).toBe(3);
+    expect(syncingWrite?.authExpired).toBe(true);
+
+    // Wave 2.5 (NEW-MOB-1): If account A logged out (existingCreds === null) and clearLocalData fails
+    // while signing into account B, account B's newly saved credentials MUST be cleared on rollback.
+    await adapter.request('/api/mi/logout', { method: 'POST' });
+    await store.setLastMiUserId('user_A');
+    expect(await credentials.loadCredentials()).toBeNull();
+    const clearSpy = vi
+      .spyOn(syncManager, 'clearLocalData')
+      .mockRejectedValueOnce(new Error('SQLite disk I/O error'));
+    await expect(
+      adapter.request('/api/mi/login/password', {
+        method: 'POST',
+        body: JSON.stringify({ email: 'other@example.com', password: 'secret' }),
+      }),
+    ).rejects.toThrow(/SQLite disk I\/O error/);
+    expect(await credentials.loadCredentials()).toBeNull();
+    clearSpy.mockRestore();
   });
 });

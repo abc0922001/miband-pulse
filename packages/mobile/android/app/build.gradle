@@ -2,12 +2,23 @@ import groovy.json.JsonSlurper
 
 apply plugin: 'com.android.application'
 
+def fallbackPackageVersion = "0.2.6"
 def rootPackageFile = file('../../../../package.json')
 def rootPackageVersion = rootPackageFile.exists()
-    ? (new JsonSlurper().parseText(rootPackageFile.text)?.version?.toString() ?: "0.1.2")
-    : "0.1.2"
-def appVersionCode = project.hasProperty('versionCode') ? Integer.parseInt(project.property('versionCode').toString()) : 1
+    ? (new JsonSlurper().parseText(rootPackageFile.text)?.version?.toString() ?: fallbackPackageVersion)
+    : fallbackPackageVersion
+def computeSemverVersionCode = { String ver ->
+    def core = (ver ?: fallbackPackageVersion).replaceFirst(/^[vV]/, '').split('[-+]')[0]
+    def parts = core.split('\\.')
+    int maj = parts.length > 0 && parts[0].isInteger() ? Integer.parseInt(parts[0]) : 0
+    int min = parts.length > 1 && parts[1].isInteger() ? Integer.parseInt(parts[1]) : 0
+    int pat = parts.length > 2 && parts[2].isInteger() ? Integer.parseInt(parts[2]) : 0
+    return maj * 10000000 + min * 100000 + pat * 1000 + 1
+}
 def appVersionName = project.hasProperty('versionName') ? project.property('versionName').toString() : rootPackageVersion
+def appVersionCode = project.hasProperty('versionCode')
+    ? Integer.parseInt(project.property('versionCode').toString())
+    : computeSemverVersionCode(appVersionName)
 
 def releaseKeystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
 def hasReleaseKeystore = releaseKeystorePath != null && !releaseKeystorePath.trim().isEmpty() && file(releaseKeystorePath).exists()
