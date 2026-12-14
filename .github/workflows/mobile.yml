@@ -109,14 +109,18 @@ jobs:
       - name: Prepare Android release signing keystore
         id: sign
         env:
-          # Never inject release signing secrets into untrusted pull_request builds
-          ANDROID_KEYSTORE_BASE64: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
-          ANDROID_KEY_ALIAS: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEY_ALIAS || '' }}
-          ANDROID_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEY_PASSWORD || '' }}
+          # Only inject release signing secrets on non-PR builds targeting main or v* release tags
+          ANDROID_KEYSTORE_BASE64: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+          ANDROID_KEY_ALIAS: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && secrets.ANDROID_KEY_ALIAS || '' }}
+          ANDROID_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && secrets.ANDROID_KEY_PASSWORD || '' }}
         run: |
           KEYSTORE_FILE="${RUNNER_TEMP}/miband-pulse-release.jks"
-          if [ "${GITHUB_EVENT_NAME}" != "pull_request" ] && [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+          IS_TRUSTED_REF=0
+          if [ "${GITHUB_EVENT_NAME}" != "pull_request" ] && { [ "${GITHUB_REF}" = "refs/heads/main" ] || [[ "${GITHUB_REF}" == refs/tags/v* ]]; }; then
+            IS_TRUSTED_REF=1
+          fi
+          if [ "${IS_TRUSTED_REF}" -eq 1 ] && [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
             if [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEY_PASSWORD" ]; then
               echo "::error::ANDROID_KEYSTORE_BASE64 is set, but one or more of ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, or ANDROID_KEY_PASSWORD is missing."
               exit 1
@@ -128,8 +132,8 @@ jobs:
             echo "::error::Release tag ${GITHUB_REF_NAME} requires ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD repository secrets so users can upgrade APKs across releases."
             exit 1
           else
-            if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
-              echo "::notice::Pull request build: generating ephemeral CI keystore instead of using release signing secrets."
+            if [ "${IS_TRUSTED_REF}" -ne 1 ]; then
+              echo "::notice::Non-release ref (${GITHUB_EVENT_NAME} on ${GITHUB_REF}): generating ephemeral CI keystore instead of using release signing secrets."
             else
               echo "::notice::ANDROID_KEYSTORE_BASE64 secret not set; generating ephemeral CI keystore so APK remains installable."
             fi
@@ -150,9 +154,9 @@ jobs:
         working-directory: packages/mobile/android
         env:
           ANDROID_KEYSTORE_PATH: ${{ steps.sign.outputs.keystore_path }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ github.event_name != 'pull_request' && steps.sign.outputs.signing_mode == 'release-secret' && secrets.ANDROID_KEYSTORE_PASSWORD || 'mibandpulse-ci' }}
-          ANDROID_KEY_ALIAS: ${{ github.event_name != 'pull_request' && steps.sign.outputs.signing_mode == 'release-secret' && secrets.ANDROID_KEY_ALIAS || 'mibandpulse' }}
-          ANDROID_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && steps.sign.outputs.signing_mode == 'release-secret' && secrets.ANDROID_KEY_PASSWORD || 'mibandpulse-ci' }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && steps.sign.outputs.signing_mode == 'release-secret' && secrets.ANDROID_KEYSTORE_PASSWORD || 'mibandpulse-ci' }}
+          ANDROID_KEY_ALIAS: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && steps.sign.outputs.signing_mode == 'release-secret' && secrets.ANDROID_KEY_ALIAS || 'mibandpulse' }}
+          ANDROID_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && steps.sign.outputs.signing_mode == 'release-secret' && secrets.ANDROID_KEY_PASSWORD || 'mibandpulse-ci' }}
           APP_VERSION_CODE: ${{ steps.meta.outputs.version_code }}
           APP_VERSION_NAME: ${{ steps.meta.outputs.android_version_name }}
         run: |

@@ -311,4 +311,84 @@ describe('Audit Wave 1 + Wave 2 Server Security & Reliability Regression Suite',
 
     db.close();
   });
+
+  it('Wave 2.5: preserves admin mpk_* in API_ACCESS_TOKEN-only mode, backfills last_mi_user_id on legacy logout, sets Retry-After on /api/auth/ping 429, and hardens 0o700/0o600 files', async () => {
+    const { resolveMasterKey } = await import('../storage/secret.js');
+    const masterKey = deriveMasterKey('wave25-test-secret');
+
+    // 1. Data dir (0700) + SQLite db/wal/shm (0600) permissions after migrations
+    const tmpDir = makeTempDir();
+    const dataDir = path.join(tmpDir, 'data');
+    const key = resolveMasterKey(dataDir);
+    const dbPath = path.join(dataDir, 'pulse.db');
+    const fileDb = new PulseDatabase(dbPath, key);
+    // Migrations already wrote schema_version under WAL mode; check permissions before clean close removes -wal/-shm
+    expect(fs.statSync(dataDir).mode & 0o777).toBe(0o700);
+    expect(fs.statSync(dbPath).mode & 0o777).toBe(0o600);
+    if (fs.existsSync(`${dbPath}-wal`)) {
+      expect(fs.statSync(`${dbPath}-wal`).mode & 0o777).toBe(0o600);
+    }
+    if (fs.existsSync(`${dbPath}-shm`)) {
+      expect(fs.statSync(`${dbPath}-shm`).mode & 0o777).toBe(0o600);
+    }
+    fileDb.kv.setKv('perm_probe', '1');
+    fileDb.close();
+
+    // 2. API_ACCESS_TOKEN-only mode: default admin mpk_* works, passwordless member mpk_* rejected
+    const db = new PulseDatabase(':memory:', masterKey);
+    const member = db.createUser({ username: 'bob', displayName: 'Bob', role: 'member' });
+    const adminToken = db.getOrCreatePersonalApiToken(DEFAULT_USER_ID);
+    const memberToken = db.getOrCreatePersonalApiToken(member.id);
+    const auth = new BearerAuthManager({
+      password: '',
+      staticAccessToken: 'static_secret_token_123',
+      signingKey: masterKey,
+      db,
+    });
+    expect(auth.resolveToken(adminToken)?.userId).toBe(DEFAULT_USER_ID);
+    expect(auth.resolveToken(memberToken)).toBeNull();
+
+    // 3. Upgrade-path logout backfills last_mi_user_id when key was absent before logout
+    db.saveMiCredentials({
+      userId: 'mi_legacy_777',
+      ssecurity: 's',
+      serviceToken: 't',
+      passToken: 'p',
+      deviceId: 'd_old',
+      region: 'sg',
+    });
+    // Simulate pre-61615d3 DB where last_mi_user_id was never written
+    db.kv.deleteUserKv(DEFAULT_USER_ID, 'last_mi_user_id');
+    db.clearMiCredentials(DEFAULT_USER_ID);
+    expect(db.getLastMiUserId(DEFAULT_USER_ID)).toBe('mi_legacy_777');
+
+    // 4. GET /api/auth/ping returns Retry-After on 429
+    const config: AppConfig = {
+      host: '127.0.0.1',
+      port: 0,
+      dataDir: ':memory:',
+      dbPath: ':memory:',
+      timeZone: 'Asia/Taipei',
+      syncIntervalMinutes: 30,
+      apiAuthPassword: '',
+      apiAccessToken: 'static_secret_token_123',
+      corsOrigin: '',
+      trustProxy: false,
+      webDistDir: '/nonexistent-dist',
+    };
+    const scheduler = new SyncScheduler(db, config.timeZone, 0);
+    const app = createApp({ config, db, auth, scheduler, serviceVersion: '0.2.6-test' });
+    for (let i = 0; i < 31; i++) {
+      await app.request('/api/auth/ping', {
+        headers: { Authorization: 'Bearer wrong_tok' },
+      });
+    }
+    const throttled = await app.request('/api/auth/ping', {
+      headers: { Authorization: 'Bearer wrong_tok' },
+    });
+    expect(throttled.status).toBe(429);
+    expect(Number(throttled.headers.get('retry-after'))).toBeGreaterThan(0);
+
+    db.close();
+  });
 });

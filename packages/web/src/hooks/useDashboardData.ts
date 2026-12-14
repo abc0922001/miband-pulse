@@ -165,6 +165,12 @@ export function useDashboardData({
   const loadTrends = useCallback(
     async (daysCount: number, options?: { bypassCache?: boolean }) => {
       if (!api) return;
+      // Always advance reqId and cancel any in-flight request before serving cache so an
+      // abandoned slower uncached range cannot resolve later and overwrite the cached view.
+      const reqId = ++trendsReqIdRef.current;
+      trendsAbortRef.current?.abort();
+      trendsAbortRef.current = null;
+
       const cached = !options?.bypassCache ? trendsCacheRef.current.get(daysCount) : undefined;
       if (cached) {
         trendsRef.current = cached;
@@ -173,8 +179,6 @@ export function useDashboardData({
         return;
       }
 
-      const reqId = ++trendsReqIdRef.current;
-      trendsAbortRef.current?.abort();
       const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
       trendsAbortRef.current = controller;
       setTrendsLoading(true);

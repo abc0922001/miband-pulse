@@ -410,4 +410,97 @@ describe('Audit Wave 1 + Wave 2 Core Regression Suite', () => {
     expect(sess.sessionWarmed).toBe(true);
     expect(listCalls).toBe(2);
   });
+
+  it('Wave 2.5 (M-CORE-3 & M-CORE-6): rejects boundary/30-min single-sample PPG spikes and refuses empty userId in Attempt 0', async () => {
+    const sleepStart = 1700000000;
+    const sleepEnd = sleepStart + 8 * 3600; // 32 bins of 15 min
+
+    // 1. Boundary bin 0 single-sample PPG spike (30 bpm) vs true nadir (49 bpm) around hour 3
+    const boundarySamples = Array.from({ length: 32 }, (_, bin) => {
+      const ts = sleepStart + bin * 900 + 300;
+      if (bin === 0) return { timestamp: ts, bpm: 30 }; // boundary noise
+      if (bin >= 11 && bin <= 14) return { timestamp: ts, bpm: 49 };
+      return { timestamp: ts, bpm: 56 };
+    });
+    const boundaryDip = calculateOvernightHrDip(boundarySamples, sleepStart, sleepEnd);
+    expect(boundaryDip).not.toBeNull();
+    expect(boundaryDip!.nadirBpm).toBe(49);
+
+    // 2. 30-min periodic monitoring (even bins only: 0, 2, ..., 30 — 50% coverage) with stray 30 bpm spike at bin 2
+    const periodic30Samples = Array.from({ length: 16 }, (_, k) => {
+      const bin = k * 2;
+      const ts = sleepStart + bin * 900 + 300;
+      if (bin === 2) return { timestamp: ts, bpm: 30 }; // single 30-min PPG dropout
+      if (bin >= 14 && bin <= 18) return { timestamp: ts, bpm: 48 }; // genuine mid-night nadir
+      return { timestamp: ts, bpm: 56 };
+    });
+    const periodicDip = calculateOvernightHrDip(periodic30Samples, sleepStart, sleepEnd);
+    expect(periodicDip).not.toBeNull();
+    expect(periodicDip!.nadirBpm).toBe(48);
+
+    // 3. verifyEmailOtp Attempt 0 must NOT short-circuit when only cUserId is present without numeric userId
+    const store = new InMemoryAuthChallengeStore();
+    let hitAttempt2OrFallback = false;
+    const transport: MiHttpTransport = {
+      async request(req: MiHttpRequest): Promise<MiHttpResponse> {
+        if (req.url.includes('/identity/auth/verifyEmail')) {
+          return {
+            status: 200,
+            ok: true,
+            headers: {},
+            setCookies: [],
+            text: '&&&START&&&{"code":0,"location":"https://account.xiaomi.com/identity/auth/end?ticket=t1"}',
+          };
+        }
+        if (req.url.includes('/identity/auth/end')) {
+          return {
+            status: 302,
+            ok: false,
+            headers: {
+              location: 'https://sts-hlth.io.mi.com/healthapp/sts',
+              'extension-pragma': JSON.stringify({ ssecurity: 'ssec_only_cuser' }),
+            },
+            setCookies: ['cUserId=c_only_123; Domain=.xiaomi.com; Path=/'],
+            text: '',
+          };
+        }
+        if (req.url.includes('sts-hlth.io.mi.com/healthapp/sts')) {
+          return {
+            status: 200,
+            ok: true,
+            headers: {},
+            setCookies: ['miothealth_serviceToken=svc_tok_cuser; Domain=.hlth.io.mi.com; Path=/'],
+            text: 'ok',
+          };
+        }
+        if (req.url.includes('/pass/serviceLogin?') || req.url.includes('/pass/serviceLoginAuth2')) {
+          hitAttempt2OrFallback = true;
+          return {
+            status: 200,
+            ok: true,
+            headers: {},
+            setCookies: ['userId=998877; Domain=.xiaomi.com; Path=/'],
+            text: '&&&START&&&{"code":0,"userId":"998877","ssecurity":"ssec_real","nonce":12345,"location":"https://sts-hlth.io.mi.com/healthapp/sts?p_idc=Singapore"}',
+          };
+        }
+        throw new Error(`Unexpected URL ${req.url}`);
+      },
+    };
+    const sess: PendingSession = {
+      jar: new SimpleCookieJar(),
+      transport,
+      email: 'u@example.com',
+      passwordHash: 'H',
+      deviceId: 'wb_cuser',
+      meta: { sign: 'sig', qs: '?sid=miothealth', callback: 'https://sts-hlth.io.mi.com/healthapp/sts' },
+      notificationUrl: 'https://account.xiaomi.com/identity/authStart?context=ctx',
+      createdAt: Date.now(),
+      sessionWarmed: true,
+      ticketSent: true,
+    };
+    store.set('c_empty_uid', sess);
+    const creds = await verifyEmailOtp('c_empty_uid', '123456', transport, { store });
+    expect(hitAttempt2OrFallback).toBe(true);
+    expect(creds.userId).toBe('998877');
+  });
 });

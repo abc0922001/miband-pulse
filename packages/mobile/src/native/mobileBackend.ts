@@ -163,6 +163,8 @@ export function createMobileBackendAdapter(options: CreateMobileBackendOptions):
           } catch (clearErr) {
             if (existingCreds) {
               await credentials.saveCredentials(existingCreds).catch(() => undefined);
+            } else {
+              await credentials.clearCredentials().catch(() => undefined);
             }
             throw clearErr;
           }

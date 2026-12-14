@@ -59,7 +59,7 @@ export function registerBaseMiddleware(app: Hono<AppEnv>, deps: RouteDeps): void
         },
         allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
         allowHeaders: ['Content-Type', 'Authorization', 'If-None-Match'],
-        exposeHeaders: ['ETag'],
+        exposeHeaders: ['ETag', 'Retry-After'],
         maxAge: 86400,
       }),
     );

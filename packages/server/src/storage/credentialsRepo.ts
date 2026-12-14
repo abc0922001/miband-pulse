@@ -51,9 +51,17 @@ export class CredentialsRepository {
   }
 
   clearMiCredentials(userId = DEFAULT_USER_ID): void {
-    // Intentionally keep `last_mi_user_id` so re-binding a different Xiaomi account
-    // after logout still clears the prior Xiaomi account's health telemetry.
-    this.kv.deleteUserKv(userId, 'mi_credentials');
+    // Backfill `last_mi_user_id` from existing encrypted credentials (for databases upgraded
+    // from <= v0.2.6) before deleting `mi_credentials`, so re-binding a different Xiaomi
+    // account after logout still clears the prior Xiaomi account's health telemetry.
+    const existingLast = this.kv.getUserKv(userId, 'last_mi_user_id');
+    const existingUid = !existingLast ? this.loadMiCredentials(userId)?.userId : null;
+    this.kv.runInTransaction(() => {
+      if (existingUid) {
+        this.kv.setUserKv(userId, 'last_mi_user_id', existingUid);
+      }
+      this.kv.deleteUserKv(userId, 'mi_credentials');
+    });
     this.onMutate(userId);
   }
 

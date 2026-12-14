@@ -211,6 +211,14 @@ describe('App render smoke check', () => {
       trainingLoad: trends.trainingLoad
         ? { ...trends.trainingLoad, weeklyAerobicGoalMin: 0 }
         : trends.trainingLoad,
+      workouts: trends.workouts.map((w, idx) =>
+        idx === 0
+          ? {
+              ...w,
+              zonesSec: undefined as unknown as typeof w.zonesSec,
+            }
+          : w,
+      ),
       points: trends.points.map((p, idx) =>
         idx === 0
           ? {

@@ -11,7 +11,12 @@ export function resolveMasterKey(dataDir: string, envSecret?: string): Buffer {
     return crypto.createHash('sha256').update(envSecret.trim(), 'utf8').digest();
   }
 
-  fs.mkdirSync(dataDir, { recursive: true });
+  fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  try {
+    fs.chmodSync(dataDir, 0o700);
+  } catch {
+    // ignore on filesystems without POSIX permissions
+  }
   const secretPath = path.join(dataDir, '.secret');
   if (fs.existsSync(secretPath)) {
     const raw = fs.readFileSync(secretPath, 'utf8').trim();

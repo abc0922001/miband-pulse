@@ -35,6 +35,7 @@ export function registerPublicAuthRoutes(app: Hono<AppEnv>, deps: RouteDeps): vo
     if (authRequired && token) {
       const limit = auth.checkBearerRateLimit(clientKey);
       if (!limit.allowed) {
+        c.header('Retry-After', String(limit.retryAfterSec));
         return c.json(
           { error: `Too many failed attempts. Retry in ${limit.retryAfterSec}s.` },
           429,

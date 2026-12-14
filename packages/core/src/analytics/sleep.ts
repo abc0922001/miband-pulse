@@ -475,19 +475,34 @@ export function calculateOvernightHrDip(
 
   let bestBin = binIndices[0];
   let bestBpm = Infinity;
-  for (const idx of binIndices) {
+  for (let i = 0; i < binIndices.length; i++) {
+    const idx = binIndices[i];
     const vals = bins.get(idx)!;
     let smoothed = rawMedians.get(idx)!;
-    // In 10-15 min periodic monitoring modes, a bin can hold a single sample; apply a 3-bin
-    // running median with immediate neighbors so one loose-strap PPG dip cannot win the nadir.
+    // In 10-30 min periodic monitoring modes, a bin can hold a single sample; apply a 3-bin
+    // running median across nearest populated neighbors (within ±2 bins = ±30 min) so one
+    // loose-strap PPG dip on a boundary, gap edge, or 30-min cadence cannot win the nadir.
     if (vals.length < 2) {
       const neighbors: number[] = [smoothed];
-      const prevMed = rawMedians.get(idx - 1);
-      const nextMed = rawMedians.get(idx + 1);
-      if (prevMed != null) neighbors.push(prevMed);
-      if (nextMed != null) neighbors.push(nextMed);
-      if (neighbors.length >= 2) {
+      const prevIdx = i > 0 ? binIndices[i - 1] : null;
+      const nextIdx = i + 1 < binIndices.length ? binIndices[i + 1] : null;
+      const hasPrev = prevIdx !== null && idx - prevIdx <= 2;
+      const hasNext = nextIdx !== null && nextIdx - idx <= 2;
+      if (hasPrev) neighbors.push(rawMedians.get(prevIdx!)!);
+      if (hasNext) neighbors.push(rawMedians.get(nextIdx!)!);
+      if (neighbors.length === 2) {
+        if (hasPrev && i >= 2 && idx - binIndices[i - 2] <= 4) {
+          neighbors.push(rawMedians.get(binIndices[i - 2])!);
+        } else if (hasNext && i + 2 < binIndices.length && binIndices[i + 2] - idx <= 4) {
+          neighbors.push(rawMedians.get(binIndices[i + 2])!);
+        }
+      }
+      if (neighbors.length >= 3) {
         smoothed = medianOf(neighbors);
+      } else if (neighbors.length === 2) {
+        smoothed = Math.max(neighbors[0], neighbors[1]);
+      } else {
+        continue;
       }
     }
     if (smoothed < bestBpm) {
@@ -495,6 +510,7 @@ export function calculateOvernightHrDip(
       bestBin = idx;
     }
   }
+  if (!Number.isFinite(bestBpm)) return null;
 
   const binStart = sleepStartSec + bestBin * BIN_SEC;
   const binEnd = Math.min(sleepEndSec, binStart + BIN_SEC);

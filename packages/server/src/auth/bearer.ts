@@ -78,6 +78,13 @@ export class BearerAuthManager {
     return Boolean(user.passwordHash) || (user.id === DEFAULT_USER_ID && this.password.length > 0);
   }
 
+  private userCanUsePersonalToken(user: StoredUserRow): boolean {
+    return (
+      this.userHasEffectivePassword(user) ||
+      (user.id === DEFAULT_USER_ID && this.staticAccessToken.length > 0)
+    );
+  }
+
   private pruneRateLimitMap(
     map: Map<string, { count: number; resetAt: number }>,
     now: number,
@@ -338,7 +345,7 @@ export class BearerAuthManager {
         if (personalUid) {
           const user = this.db.getUserById(personalUid);
           if (user) {
-            if (this.isAuthRequired() && !this.userHasEffectivePassword(user)) {
+            if (this.isAuthRequired() && !this.userCanUsePersonalToken(user)) {
               return null;
             }
             return { userId: user.id, role: user.role, authMethod: 'personal_token' };

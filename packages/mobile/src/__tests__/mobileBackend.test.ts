@@ -942,5 +942,22 @@ describe('Standalone Mobile Backend Adapter (Zero-Server E2E)', () => {
     expect(syncingWrite).toBeDefined();
     expect(syncingWrite?.consecutiveFailures).toBe(3);
     expect(syncingWrite?.authExpired).toBe(true);
+
+    // Wave 2.5 (NEW-MOB-1): If account A logged out (existingCreds === null) and clearLocalData fails
+    // while signing into account B, account B's newly saved credentials MUST be cleared on rollback.
+    await adapter.request('/api/mi/logout', { method: 'POST' });
+    await store.setLastMiUserId('user_A');
+    expect(await credentials.loadCredentials()).toBeNull();
+    const clearSpy = vi
+      .spyOn(syncManager, 'clearLocalData')
+      .mockRejectedValueOnce(new Error('SQLite disk I/O error'));
+    await expect(
+      adapter.request('/api/mi/login/password', {
+        method: 'POST',
+        body: JSON.stringify({ email: 'other@example.com', password: 'secret' }),
+      }),
+    ).rejects.toThrow(/SQLite disk I\/O error/);
+    expect(await credentials.loadCredentials()).toBeNull();
+    clearSpy.mockRestore();
   });
 });

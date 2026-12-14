@@ -370,6 +370,8 @@ export function App() {
   );
 
   const trendsFetchedForApiRef = useRef<PulseApiClient | null>(null);
+  const tabRef = useRef(tab);
+  tabRef.current = tab;
 
   useEffect(() => {
     setSyncing(false);
@@ -392,13 +394,29 @@ export function App() {
     };
   }, [api, abortInFlight, loadDashboard, loadTrends, refreshFamilyMeta, trendDaysRef]);
 
+  // Reload trends when the user changes `trendDays` (or on direct ?tab=trends / ?tab=activity boot)
+  // without re-triggering or aborting in-flight fetches on unrelated tab switches.
   useEffect(() => {
     if (!api) return;
-    if (initialDashLoadedRef.current || tab === 'trends' || tab === 'activity') {
+    if (
+      initialDashLoadedRef.current ||
+      tabRef.current === 'trends' ||
+      tabRef.current === 'activity'
+    ) {
       trendsFetchedForApiRef.current = api;
       void loadTrends(trendDays);
     }
-  }, [api, loadTrends, tab, trendDays]);
+  }, [api, loadTrends, trendDays]);
+
+  // If the user switches to Trends/Activity while initial Today dashboard is still loading,
+  // kick off the initial trends fetch immediately once.
+  useEffect(() => {
+    if (!api) return;
+    if ((tab === 'trends' || tab === 'activity') && trendsFetchedForApiRef.current !== api) {
+      trendsFetchedForApiRef.current = api;
+      void loadTrends(trendDaysRef.current);
+    }
+  }, [api, loadTrends, tab, trendDaysRef]);
 
   useSyncPolling({
     api,

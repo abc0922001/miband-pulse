@@ -36,10 +36,14 @@ export function registerMiRoutes(app: Hono<AppEnv>, deps: RouteDeps): void {
     scheduler.invalidateUserSync(userId);
     if (switchedMiAccount) {
       db.clearHealthMetrics(userId);
-      db.clearStableDeviceId(userId);
       db.saveSyncStatus({ ...EMPTY_SYNC_STATUS }, userId);
     }
     db.saveMiCredentials(saved, userId);
+    if (switchedMiAccount) {
+      // Clear Account A's stable deviceId AFTER saveMiCredentials so it is not immediately
+      // re-persisted into user_kv for Account B's future logins.
+      db.clearStableDeviceId(userId);
+    }
     scheduler.resetAuthStatus(userId);
     void scheduler.syncInitial(userId).catch((err) => {
       console.error(

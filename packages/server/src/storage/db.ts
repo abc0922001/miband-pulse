@@ -59,7 +59,13 @@ export class PulseDatabase implements PulseDataReader {
 
   constructor(dbPath: string, masterKey: Buffer) {
     if (dbPath !== ':memory:') {
-      fs.mkdirSync(path.dirname(dbPath), { recursive: true, mode: 0o700 });
+      const dir = path.dirname(dbPath);
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+      try {
+        fs.chmodSync(dir, 0o700);
+      } catch {
+        // Best-effort directory permission hardening
+      }
     }
     this.db = new DatabaseSync(dbPath);
     // Set busy_timeout BEFORE journal_mode = WAL so brief startup contention does not fail immediately.
@@ -67,15 +73,6 @@ export class PulseDatabase implements PulseDataReader {
     this.db.exec('PRAGMA journal_mode = WAL;');
     this.db.exec('PRAGMA synchronous = NORMAL;');
     this.db.exec('PRAGMA foreign_keys = ON;');
-    if (dbPath !== ':memory:') {
-      for (const file of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
-        try {
-          if (fs.existsSync(file)) fs.chmodSync(file, 0o600);
-        } catch {
-          // Best-effort permission hardening
-        }
-      }
-    }
 
     const bump = (userId: string) => this.bumpDataVersion(userId);
     const onDeleteUser = (userId: string) => {
@@ -92,6 +89,16 @@ export class PulseDatabase implements PulseDataReader {
       (k) => this.kv.getKv(k),
       (k, v) => this.kv.setKv(k, v),
     );
+
+    if (dbPath !== ':memory:') {
+      for (const file of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
+        try {
+          if (fs.existsSync(file)) fs.chmodSync(file, 0o600);
+        } catch {
+          // Best-effort file permission hardening after WAL/SHM creation
+        }
+      }
+    }
   }
 
   close(): void {

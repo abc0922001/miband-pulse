@@ -285,9 +285,13 @@ export function registerUserRoutes(app: Hono<AppEnv>, deps: RouteDeps): void {
     }
 
     let passwordHash: string | undefined;
+    let expectedPasswordHash: string | null | undefined;
     if (password !== undefined && password !== '') {
       const isSelf = targetId === userId;
       const selfUser = isSelf ? db.getUserById(userId) : null;
+      if (isSelf) {
+        expectedPasswordHash = selfUser?.passwordHash ?? null;
+      }
       const pwRes = await validateAndHashPasswordChange(c, deps, {
         actorUserId: userId,
         targetUser: selfUser,
@@ -329,6 +333,7 @@ export function registerUserRoutes(app: Hono<AppEnv>, deps: RouteDeps): void {
         ...(displayName !== undefined ? { displayName } : {}),
         ...(raw.role !== undefined ? { role: raw.role as UserRole } : {}),
         ...(passwordHash !== undefined ? { passwordHash } : {}),
+        ...(expectedPasswordHash !== undefined ? { expectedPasswordHash } : {}),
       });
       const updatedRow =
         targetId === userId && passwordHash !== undefined ? db.getUserById(targetId) : null;
@@ -339,6 +344,9 @@ export function registerUserRoutes(app: Hono<AppEnv>, deps: RouteDeps): void {
         ...(issued ? { token: issued.token, expiresAt: issued.expiresAt } : {}),
       });
     } catch (err) {
+      if (err instanceof Error && err.name === 'PasswordConflictError') {
+        return c.json({ error: err.message }, 409);
+      }
       const message = (err as Error).message;
       return c.json({ error: message }, message === 'User not found.' ? 404 : 400);
     }

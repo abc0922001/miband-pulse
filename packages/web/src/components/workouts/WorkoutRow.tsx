@@ -128,11 +128,11 @@ export const WorkoutRow = memo(function WorkoutRow({
     totalZoneSec > 0 || detailItems.length > 0 || Boolean(w.vo2ExcludedByElevation);
 
   const zoneRows = [
-    { key: 'warmup', label: t.workoutZoneWarmup, sec: w.zonesSec.warmup, dot: 'bg-zinc-400 dark:bg-zinc-500' },
-    { key: 'fatBurn', label: t.workoutZoneFatBurn, sec: w.zonesSec.fatBurn, dot: 'bg-sky-400' },
-    { key: 'aerobic', label: t.workoutZoneAerobic, sec: w.zonesSec.aerobic, dot: 'bg-emerald-400' },
-    { key: 'anaerobic', label: t.workoutZoneAnaerobic, sec: w.zonesSec.anaerobic, dot: 'bg-amber-400' },
-    { key: 'extreme', label: t.workoutZoneExtreme, sec: w.zonesSec.extreme, dot: 'bg-rose-500' },
+    { key: 'warmup', label: t.workoutZoneWarmup, sec: z?.warmup ?? 0, dot: 'bg-zinc-400 dark:bg-zinc-500' },
+    { key: 'fatBurn', label: t.workoutZoneFatBurn, sec: z?.fatBurn ?? 0, dot: 'bg-sky-400' },
+    { key: 'aerobic', label: t.workoutZoneAerobic, sec: z?.aerobic ?? 0, dot: 'bg-emerald-400' },
+    { key: 'anaerobic', label: t.workoutZoneAnaerobic, sec: z?.anaerobic ?? 0, dot: 'bg-amber-400' },
+    { key: 'extreme', label: t.workoutZoneExtreme, sec: z?.extreme ?? 0, dot: 'bg-rose-500' },
   ];
 
   const renderExpandButton = (extraCls: string) =>

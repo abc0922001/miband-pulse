@@ -585,7 +585,7 @@ export async function verifyEmailOtp(
     const resolvedPassToken =
       finishSts.passToken || validInlinePass || session.jar.find('passToken') || '';
     const resolvedCUserId = finishSts.cUserId || session.jar.find('cUserId') || '';
-    if (resolvedUserId || resolvedCUserId) {
+    if (resolvedUserId) {
       store.delete(challengeId);
       return {
         userId: resolvedUserId,
