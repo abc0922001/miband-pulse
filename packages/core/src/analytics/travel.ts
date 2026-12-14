@@ -1,3 +1,5 @@
+import { isValidTzOffsetMin } from '../time/index.js';
+
 export type TravelDirection = 'eastward' | 'westward';
 
 export interface DailyTimezoneEntry {
@@ -29,10 +31,6 @@ const MIN_SHIFT_MIN = 180; // >= 3 hours (excludes 1h DST & Taipei<->Tokyo 1h ho
 const MAX_STALE_DAYS = 2;
 const ORIGIN_LOOKBACK_DAYS = 30;
 const MIN_ORIGIN_DAYS = 2;
-
-function isValidTzOffsetMin(v: number | null | undefined): v is number {
-  return typeof v === 'number' && Number.isFinite(v) && v >= -720 && v <= 840;
-}
 
 function isoDateToUtcDayNumber(isoDate: string): number | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate);

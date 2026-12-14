@@ -22,7 +22,6 @@
     "@miband-pulse/core": "*",
     "@miband-pulse/web": "*",
     "capacitor-secure-storage-plugin": "^0.14.2",
-    "lucide-react": "^0.483.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },

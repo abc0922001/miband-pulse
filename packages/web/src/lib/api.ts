@@ -1,3 +1,4 @@
+import type { PingResult } from '@miband-pulse/core/contracts';
 import { IS_DEMO_MODE } from './demoMode';
 import { getLocalApiAdapter } from './localAdapter';
 import {
@@ -11,22 +12,13 @@ import {
   UserRole,
 } from './types';
 
+export type { PingResult };
+
 export class ApiAuthError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'ApiAuthError';
   }
-}
-
-export interface PingResult {
-  ok: boolean;
-  service: string;
-  authRequired: boolean;
-  hasPasswordAuth: boolean;
-  authenticated: boolean;
-  multiUser: boolean;
-  userCount: number;
-  user: AuthUser | null;
 }
 
 export async function pingServer(token = ''): Promise<PingResult> {

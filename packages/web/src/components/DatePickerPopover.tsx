@@ -1,6 +1,7 @@
 import { Calendar, ChevronLeft, ChevronRight } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useDismissableOverlay } from '../hooks/useDismissableOverlay';
 import { copy, isChineseLang, Lang } from '../lib/i18n';
 import { RecoveryResult } from '../lib/types';
 
@@ -124,36 +125,11 @@ export function DatePickerPopover({
     };
   }, [open, viewYear, viewMonth]);
 
-  useEffect(() => {
-    if (!open) return;
-
-    const handlePointerDown = (e: PointerEvent) => {
-      const target = e.target as Node;
-      if (triggerRef.current?.contains(target) || panelRef.current?.contains(target)) {
-        return;
-      }
-      setOpen(false);
-    };
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
-    };
-
-    const handleNativeBack = (e: Event) => {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      setOpen(false);
-    };
-
-    document.addEventListener('pointerdown', handlePointerDown);
-    document.addEventListener('keydown', handleKeyDown);
-    window.addEventListener('miband-pulse:back', handleNativeBack, true);
-    return () => {
-      document.removeEventListener('pointerdown', handlePointerDown);
-      document.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('miband-pulse:back', handleNativeBack, true);
-    };
-  }, [open]);
+  useDismissableOverlay({
+    open,
+    onDismiss: () => setOpen(false),
+    refs: [triggerRef, panelRef],
+  });
 
   const todayYM = parseIsoYearMonth(todayDate);
   const effectiveTodayDate =

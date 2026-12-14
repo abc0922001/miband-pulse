@@ -72,8 +72,14 @@ if ! grep -Eq "miband_pulseSQLite\.db" app-logcat.txt; then
 fi
 
 # 4. On AOSP userdebug emulators where adb root is available, directly verify SQLite WAL & schema_version
-EXPECTED_SCHEMA_VER="$(sed -nE 's/^const TARGET_SCHEMA_VERSION = ([0-9]+);/\1/p' packages/mobile/src/native/sqliteStore.ts 2>/dev/null | head -n 1 || true)"
-EXPECTED_SCHEMA_VER="${EXPECTED_SCHEMA_VER:-3}"
+EXPECTED_SCHEMA_VER="$(sed -nE 's/^export const SCHEMA_VERSION = ([0-9]+);/\1/p' packages/core/src/storage/schema.ts 2>/dev/null | head -n 1 || true)"
+if [ -z "${EXPECTED_SCHEMA_VER}" ]; then
+  EXPECTED_SCHEMA_VER="$(sed -nE 's/^const TARGET_SCHEMA_VERSION = ([0-9]+);/\1/p' packages/mobile/src/native/sqliteStore.ts 2>/dev/null | head -n 1 || true)"
+fi
+if [ -z "${EXPECTED_SCHEMA_VER}" ]; then
+  echo "::error::Could not resolve SCHEMA_VERSION from packages/core/src/storage/schema.ts"
+  exit 1
+fi
 if adb root >/dev/null 2>&1; then
   adb wait-for-device
   DB_PATH="/data/user/0/dev.cmwang.mibandpulse/databases/miband_pulseSQLite.db"

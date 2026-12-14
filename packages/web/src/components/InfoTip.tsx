@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Info } from 'lucide-react';
+import { useDismissableOverlay } from '../hooks/useDismissableOverlay';
 
 interface InfoTipProps {
   text: string;
@@ -65,42 +66,18 @@ export function InfoTip({ text, align = 'center' }: InfoTipProps) {
     updatePosition();
   }, [open, updatePosition]);
 
+  useDismissableOverlay({
+    open,
+    onDismiss: () => setOpen(false),
+    refs: [buttonRef, tipRef],
+    dismissOnOutsideScroll: true,
+    scrollableRef: tipRef,
+  });
+
   useEffect(() => {
     if (!open) return;
-    function handlePointerDown(e: PointerEvent) {
-      const target = e.target as Node | null;
-      if (!target) return;
-      if (buttonRef.current?.contains(target) || tipRef.current?.contains(target)) {
-        return;
-      }
-      setOpen(false);
-    }
-    function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape') setOpen(false);
-    }
-    function handleScroll(e: Event) {
-      if (tipRef.current && e.target instanceof Node && tipRef.current.contains(e.target)) {
-        return;
-      }
-      setOpen(false);
-    }
-    function handleNativeBack(e: Event) {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      setOpen(false);
-    }
-    document.addEventListener('pointerdown', handlePointerDown);
-    document.addEventListener('keydown', handleKeyDown);
-    window.addEventListener('scroll', handleScroll, true);
     window.addEventListener('resize', updatePosition);
-    window.addEventListener('miband-pulse:back', handleNativeBack, true);
-    return () => {
-      document.removeEventListener('pointerdown', handlePointerDown);
-      document.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('scroll', handleScroll, true);
-      window.removeEventListener('resize', updatePosition);
-      window.removeEventListener('miband-pulse:back', handleNativeBack, true);
-    };
+    return () => window.removeEventListener('resize', updatePosition);
   }, [open, updatePosition]);
 
   return (

@@ -1,4 +1,4 @@
-import { StressSample } from '../miclient/types.js';
+import type { StressSample } from '../domain/types.js';
 import { SleepInterval } from './energy.js';
 
 export type StressLevel = 'relaxed' | 'normal' | 'moderate' | 'high';

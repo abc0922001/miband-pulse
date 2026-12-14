@@ -1,5 +1,5 @@
-import { dedupeStoredWorkouts } from '../miclient/parsers.js';
-import { WorkoutRecord } from '../miclient/types.js';
+import { dedupeStoredWorkouts } from '../domain/dedupe.js';
+import type { WorkoutRecord } from '../domain/types.js';
 import { estimateMaxHr } from './strain.js';
 
 export type CardioFitnessRating = 'superior' | 'excellent' | 'good' | 'fair' | 'poor';

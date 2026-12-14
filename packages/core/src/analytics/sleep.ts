@@ -1,5 +1,7 @@
-import { HeartRateSample } from '../miclient/types.js';
-import { StoredSleepRow } from '../storage/types.js';
+import { dedupeSleepRecords, mergedIntervalSec } from '../domain/dedupe.js';
+import type { HeartRateSample } from '../domain/types.js';
+import type { StoredSleepRow } from '../storage/types.js';
+import { getLocalMinutesWithOffset } from '../time/index.js';
 import { computeStats } from './recovery.js';
 
 export type BreathStatus = 'normal' | 'elevated' | 'low' | 'watch';
@@ -75,189 +77,13 @@ const SHORT_NAP_MAX_MIN = 90;
 const SHORT_NAP_MERGE_MAX_GAP_SEC = 60 * 60;
 const MAX_SOL_MIN = 240;
 
-function hasSleepStages(row: StoredSleepRow): boolean {
-  return row.deepMin + row.lightMin + row.remMin > 0 || row.stages.length > 0;
-}
-
-function mergedIntervalSec(intervals: Array<{ start: number; end: number }>): number {
-  const valid = intervals
-    .filter((iv) => iv.end > iv.start)
-    .sort((a, b) => a.start - b.start);
-  if (valid.length === 0) return 0;
-  let total = 0;
-  let curStart = valid[0].start;
-  let curEnd = valid[0].end;
-  for (let i = 1; i < valid.length; i++) {
-    if (valid[i].start <= curEnd) {
-      curEnd = Math.max(curEnd, valid[i].end);
-    } else {
-      total += curEnd - curStart;
-      curStart = valid[i].start;
-      curEnd = valid[i].end;
-    }
-  }
-  return total + (curEnd - curStart);
-}
-
 /**
  * Deduplicates overlapping stored sleep rows (e.g. `sleep` vs `watch_night_sleep` synced across
  * separate runs with slightly shifted `start_time` keys) while merging HRV, avg HR, and stages
  * from overlapping donors into the highest-quality row.
  */
 export function dedupeStoredSleepRows(sessions: StoredSleepRow[]): StoredSleepRow[] {
-  if (sessions.length <= 1) return [...sessions];
-  const sorted = [...sessions].sort((a, b) => a.startTime - b.startTime);
-
-  const overlapsRow = (a: StoredSleepRow, b: StoredSleepRow): boolean => {
-    const overlapSec = Math.min(a.endTime, b.endTime) - Math.max(a.startTime, b.startTime);
-    if (overlapSec <= 0) return false;
-    const minSpan = Math.max(1, Math.min(a.endTime - a.startTime, b.endTime - b.startTime));
-    return overlapSec / minSpan >= 0.5 || Math.abs(a.startTime - b.startTime) <= 300;
-  };
-
-  const donateSignals = (target: StoredSleepRow, donor: StoredSleepRow): void => {
-    if (target.avgHrvMs == null && donor.avgHrvMs != null) target.avgHrvMs = donor.avgHrvMs;
-    if (target.minHrvMs == null && donor.minHrvMs != null) target.minHrvMs = donor.minHrvMs;
-    if (target.maxHrvMs == null && donor.maxHrvMs != null) target.maxHrvMs = donor.maxHrvMs;
-    if (target.hrvAnalysisTimeSec == null && donor.hrvAnalysisTimeSec != null) {
-      target.hrvAnalysisTimeSec = donor.hrvAnalysisTimeSec;
-    }
-    if (target.avgHr == null && donor.avgHr != null) target.avgHr = donor.avgHr;
-    if (target.breathRate == null && donor.breathRate != null) target.breathRate = donor.breathRate;
-    if (target.breathQuality == null && donor.breathQuality != null) {
-      target.breathQuality = donor.breathQuality;
-    }
-    if (
-      target.inBedStartTs == null &&
-      donor.inBedStartTs != null &&
-      donor.inBedStartTs <= target.startTime &&
-      Math.abs(donor.startTime - target.startTime) <= 600
-    ) {
-      target.inBedStartTs = donor.inBedStartTs;
-    }
-    if (
-      target.inBedEndTs == null &&
-      donor.inBedEndTs != null &&
-      donor.inBedEndTs >= target.endTime &&
-      Math.abs(donor.endTime - target.endTime) <= 600
-    ) {
-      target.inBedEndTs = donor.inBedEndTs;
-    }
-    if (target.tzOffsetMin == null && donor.tzOffsetMin != null) {
-      target.tzOffsetMin = donor.tzOffsetMin;
-    }
-  };
-
-  // Suppress spanning summaries that bridge >= 2 strictly disjoint shorter segments covering
-  // >= 50% of its span, with comparable combined asleep duration and without sacrificing stages.
-  const spanningIdx = new Set<number>();
-  for (let i = 0; i < sorted.length; i++) {
-    const s = sorted[i];
-    const sSpan = Math.max(1, s.endTime - s.startTime);
-    const covered = sorted.filter(
-      (other, idx) =>
-        idx !== i &&
-        other.endTime - other.startTime < sSpan &&
-        Math.min(s.endTime, other.endTime) - Math.max(s.startTime, other.startTime) > 0,
-    );
-    if (covered.length < 2) continue;
-    const disjoint: StoredSleepRow[] = [];
-    for (const seg of covered) {
-      const hasAnyOverlap = disjoint.some(
-        (d) => Math.min(d.endTime, seg.endTime) > Math.max(d.startTime, seg.startTime),
-      );
-      if (!hasAnyOverlap) {
-        disjoint.push(seg);
-      }
-    }
-    if (disjoint.length < 2) continue;
-    const coveredSec = mergedIntervalSec(
-      disjoint.map((seg) => ({
-        start: Math.max(s.startTime, seg.startTime),
-        end: Math.min(s.endTime, seg.endTime),
-      })),
-    );
-    const combinedDurationMin = disjoint.reduce((sum, seg) => sum + seg.durationMin, 0);
-    const sStaged = hasSleepStages(s);
-    const disjointStaged = disjoint.some((seg) => hasSleepStages(seg));
-    if (
-      coveredSec / sSpan >= 0.5 &&
-      combinedDurationMin >= s.durationMin * 0.8 &&
-      (!sStaged || disjointStaged)
-    ) {
-      spanningIdx.add(i);
-    }
-  }
-
-  const clusters: StoredSleepRow[][] = [];
-  for (let i = 0; i < sorted.length; i++) {
-    if (spanningIdx.has(i)) continue;
-    const row = sorted[i];
-    let matched: StoredSleepRow[] | null = null;
-    for (const cluster of clusters) {
-      if (cluster.some((other) => overlapsRow(row, other))) {
-        matched = cluster;
-        break;
-      }
-    }
-    if (matched) matched.push(row);
-    else clusters.push([row]);
-  }
-
-  const merged = clusters.map((cluster) => {
-    if (cluster.length === 1) return { ...cluster[0] };
-    const ranked = [...cluster].sort((a, b) => {
-      const aHasStages = a.deepMin + a.lightMin + a.remMin > 0 || a.stages.length > 0 ? 1 : 0;
-      const bHasStages = b.deepMin + b.lightMin + b.remMin > 0 || b.stages.length > 0 ? 1 : 0;
-      if (aHasStages !== bHasStages) return bHasStages - aHasStages;
-      const maxDur = Math.max(a.durationMin, b.durationMin, 1);
-      const durDiffRatio = Math.abs(a.durationMin - b.durationMin) / maxDur;
-      if (durDiffRatio > 0.15) return b.durationMin - a.durationMin;
-      const aDetailed = a.stages.length > 0 ? 1 : 0;
-      const bDetailed = b.stages.length > 0 ? 1 : 0;
-      if (aDetailed !== bDetailed) return bDetailed - aDetailed;
-      const aHasHrv = a.avgHrvMs != null ? 1 : 0;
-      const bHasHrv = b.avgHrvMs != null ? 1 : 0;
-      if (aHasHrv !== bHasHrv) return bHasHrv - aHasHrv;
-      return b.durationMin - a.durationMin;
-    });
-    const primary = { ...ranked[0] };
-    for (let i = 1; i < ranked.length; i++) {
-      const donor = ranked[i];
-      donateSignals(primary, donor);
-      if (
-        primary.deepMin + primary.lightMin + primary.remMin === 0 &&
-        donor.deepMin + donor.lightMin + donor.remMin > 0
-      ) {
-        primary.deepMin = donor.deepMin;
-        primary.lightMin = donor.lightMin;
-        primary.remMin = donor.remMin;
-        primary.awakeMin = donor.awakeMin;
-        if (donor.efficiency > 0) primary.efficiency = donor.efficiency;
-        if (donor.durationMin > primary.durationMin) {
-          primary.durationMin = donor.durationMin;
-          primary.startTime = Math.min(primary.startTime, donor.startTime);
-          if (donor.endTime > primary.endTime) {
-            primary.endTime = donor.endTime;
-            primary.date = donor.date;
-          }
-        }
-      }
-      if (primary.stages.length === 0 && donor.stages.length > 0) primary.stages = donor.stages;
-    }
-    return primary;
-  });
-
-  for (const idx of spanningIdx) {
-    const donor = sorted[idx];
-    for (const seg of merged) {
-      if (Math.min(seg.endTime, donor.endTime) - Math.max(seg.startTime, donor.startTime) > 0) {
-        donateSignals(seg, donor);
-      }
-    }
-  }
-
-  return merged.sort((a, b) => a.startTime - b.startTime);
+  return dedupeSleepRecords(sessions);
 }
 
 /**
@@ -475,28 +301,6 @@ export function evaluateBreathStatus(
   return { breathRateBaseline, breathStatus: 'normal' };
 }
 
-const clockFormatterCache = new Map<string, Intl.DateTimeFormat>();
-
-function getLocalMinutesOfDay(epochSec: number, timeZone: string): number {
-  let fmt = clockFormatterCache.get(timeZone);
-  if (!fmt) {
-    if (clockFormatterCache.size >= 64) clockFormatterCache.clear();
-    fmt = new Intl.DateTimeFormat('en-US', {
-      timeZone,
-      hour: '2-digit',
-      minute: '2-digit',
-      hourCycle: 'h23',
-    });
-    clockFormatterCache.set(timeZone, fmt);
-  }
-  const parts = fmt.formatToParts(new Date(epochSec * 1000));
-  const hh = Number(parts.find((p) => p.type === 'hour')?.value ?? 0);
-  const mm = Number(parts.find((p) => p.type === 'minute')?.value ?? 0);
-  const normalizedH = Number.isFinite(hh) ? hh % 24 : 0;
-  const normalizedM = Number.isFinite(mm) ? mm % 60 : 0;
-  return normalizedH * 60 + normalizedM;
-}
-
 function circularMeanMin(minutesList: number[]): number {
   const twoPi = Math.PI * 2;
   let sinSum = 0;
@@ -525,23 +329,6 @@ function circularStdMin(minutesList: number[]): { meanMin: number; stdMin: numbe
   const sqSum = minutesList.reduce((acc, m) => acc + wrappedDiffMin(m, meanMin) ** 2, 0);
   const stdMin = Math.sqrt(sqSum / (minutesList.length - 1));
   return { meanMin: Math.round(meanMin) % 1440, stdMin: Math.round(stdMin) };
-}
-
-function getLocalMinutesWithOffset(
-  epochSec: number,
-  tzOffsetMin: number | null | undefined,
-  timeZone: string,
-): number {
-  if (
-    typeof tzOffsetMin === 'number' &&
-    Number.isFinite(tzOffsetMin) &&
-    tzOffsetMin >= -720 &&
-    tzOffsetMin <= 840
-  ) {
-    const dt = new Date((epochSec + tzOffsetMin * 60) * 1000);
-    return dt.getUTCHours() * 60 + dt.getUTCMinutes();
-  }
-  return getLocalMinutesOfDay(epochSec, timeZone);
 }
 
 /**
@@ -652,8 +439,8 @@ export function calculateOvernightHrDip(
   if (bins.size < 4) return null;
 
   const binIndices = [...bins.keys()].sort((a, b) => a - b);
-  const coveredSpanSec = (binIndices[binIndices.length - 1] - binIndices[0] + 1) * BIN_SEC;
-  if (coveredSpanSec < spanSec * 0.5) return null;
+  const occupiedSec = bins.size * BIN_SEC;
+  if (occupiedSec < spanSec * 0.5) return null;
 
   const medianOf = (vals: number[]): number => {
     const sorted = [...vals].sort((a, b) => a - b);

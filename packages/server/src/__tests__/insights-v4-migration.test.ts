@@ -168,7 +168,7 @@ describe('Server SQLite v3 -> v4 Migration & Stress/Sleep Depth Persistence', ()
       .prepare("SELECT value FROM kv_store WHERE key = 'schema_version'")
       .get() as { value: string } | undefined;
     expect(Number(verRow?.value)).toBeGreaterThanOrEqual(4);
-    expect(verRow?.value).toBe('5');
+    expect(verRow?.value).toBe('6');
     inspect.close();
   });
 });

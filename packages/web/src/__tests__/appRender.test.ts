@@ -163,6 +163,21 @@ describe('App render smoke check', () => {
     }
   });
 
+  it('runs real Core analytics in Demo mode and recalculates BMR live on profile edits', async () => {
+    const before = await demoApiRequest<DailyOverview>('/api/dashboard/today');
+    await demoApiRequest('/api/settings', {
+      method: 'PUT',
+      body: JSON.stringify({ weightKg: 90 }),
+    });
+    const after = await demoApiRequest<DailyOverview>('/api/dashboard/today');
+    expect(after.bmrCalories).toBeGreaterThan(before.bmrCalories ?? 0);
+    // Restore default demo weight
+    await demoApiRequest('/api/settings', {
+      method: 'PUT',
+      body: JSON.stringify({ weightKg: 72 }),
+    });
+  });
+
   it('resolves ?preview=alert and ?preview=travel deep-link presets only in Demo mode', async () => {
     const { parseDemoPreviewParam, getDemoPreviewDate } = await import('../lib/demoMode');
     expect(parseDemoPreviewParam('?preview=alert', false)).toBeNull();

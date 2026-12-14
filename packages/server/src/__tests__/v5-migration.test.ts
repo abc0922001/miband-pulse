@@ -248,12 +248,16 @@ describe('Server SQLite v4 -> v5 Migration, Workout Details & Timezone-Aware Att
 
     db.close();
 
-    // Verify schema_version bumped to '5'
+    // Verify schema_version bumped to latest (>= 5, currently 6) and covering steps index exists
     const inspect = new DatabaseSync(dbPath);
     const verRow = inspect
       .prepare("SELECT value FROM kv_store WHERE key = 'schema_version'")
       .get() as { value: string } | undefined;
-    expect(verRow?.value).toBe('5');
+    expect(Number(verRow?.value)).toBeGreaterThanOrEqual(5);
+    const stepsIdx = inspect
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_steps_user_date_ts_val'")
+      .get() as { name: string } | undefined;
+    expect(stepsIdx?.name).toBe('idx_steps_user_date_ts_val');
     inspect.close();
   });
 });

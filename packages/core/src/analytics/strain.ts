@@ -1,4 +1,4 @@
-import { HeartRateSample } from '../miclient/types.js';
+import type { HeartRateSample } from '../domain/types.js';
 
 export interface HrZonesMinutes {
   zone1: number; // 50-60% HRR (Karvonen Warm-up / Easy)

@@ -1,4 +1,23 @@
 import {
+  clusterAndMergeWorkouts,
+  dedupeSleepRecords,
+  donateSleepSignals,
+  donateSleepStagesIfMissing,
+  donateWorkoutSignals,
+  workoutRichnessScore,
+} from '../domain/dedupe.js';
+import {
+  floorToLocalHourSec,
+  floorToLocalHourWithOffset,
+  formatDateInTz,
+  formatDateWithTzOffset,
+} from '../time/index.js';
+import {
+  parsePrimaryWearableModel,
+  type RawMiSourceEntry,
+  sanitizeDeviceModel,
+} from './deviceModels.js';
+import {
   CaloriesRecord,
   HeartRateSample,
   RawFitnessEntry,
@@ -11,6 +30,16 @@ import {
   StressSample,
   WorkoutRecord,
 } from './types.js';
+
+export {
+  floorToLocalHourSec,
+  floorToLocalHourWithOffset,
+  formatDateInTz,
+  formatDateWithTzOffset,
+  parsePrimaryWearableModel,
+  sanitizeDeviceModel,
+};
+export type { RawMiSourceEntry };
 
 const HRV_MS_MIN = 5;
 const HRV_MS_MAX = 300;
@@ -46,37 +75,6 @@ function isPhoneStream(sid?: string): boolean {
     lower.endsWith('.app') ||
     lower.endsWith('.manually')
   );
-}
-
-const dateFormatterCache = new Map<string, Intl.DateTimeFormat>();
-const minuteFormatterCache = new Map<string, Intl.DateTimeFormat>();
-
-function getDateFormatter(timeZone: string): Intl.DateTimeFormat {
-  let fmt = dateFormatterCache.get(timeZone);
-  if (!fmt) {
-    if (dateFormatterCache.size >= 64) dateFormatterCache.clear();
-    fmt = new Intl.DateTimeFormat('en-CA', {
-      timeZone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    });
-    dateFormatterCache.set(timeZone, fmt);
-  }
-  return fmt;
-}
-
-function getMinuteFormatter(timeZone: string): Intl.DateTimeFormat {
-  let fmt = minuteFormatterCache.get(timeZone);
-  if (!fmt) {
-    if (minuteFormatterCache.size >= 64) minuteFormatterCache.clear();
-    fmt = new Intl.DateTimeFormat('en-US', {
-      timeZone,
-      minute: 'numeric',
-    });
-    minuteFormatterCache.set(timeZone, fmt);
-  }
-  return fmt;
 }
 
 /**
@@ -139,72 +137,6 @@ function extractEntryTzOffsetMin(
   if (candidates.length === 0) return null;
   const nonZero = candidates.find((v) => v !== 0);
   return nonZero ?? candidates[0];
-}
-
-export function formatDateInTz(epochSec: number, timeZone: string): string {
-  return getDateFormatter(timeZone).format(new Date(epochSec * 1000));
-}
-
-/**
- * Formats an epoch-second timestamp into `YYYY-MM-DD` using the record's own UTC offset
- * (`tzOffsetMin`) when present, falling back to `fallbackTimeZone` for legacy rows without offset.
- */
-export function formatDateWithTzOffset(
-  epochSec: number,
-  tzOffsetMin: number | null | undefined,
-  fallbackTimeZone: string,
-): string {
-  if (
-    typeof tzOffsetMin === 'number' &&
-    Number.isFinite(tzOffsetMin) &&
-    tzOffsetMin >= -720 &&
-    tzOffsetMin <= 840
-  ) {
-    const shifted = new Date((Math.floor(epochSec) + Math.round(tzOffsetMin) * 60) * 1000);
-    const y = shifted.getUTCFullYear();
-    const m = String(shifted.getUTCMonth() + 1).padStart(2, '0');
-    const d = String(shifted.getUTCDate()).padStart(2, '0');
-    return `${y}-${m}-${d}`;
-  }
-  return formatDateInTz(epochSec, fallbackTimeZone);
-}
-
-/**
- * Floors an epoch-second timestamp to the start of its local wall-clock hour in `timeZone`.
- * Matches `Math.floor(ts / 3600) * 3600` for whole-hour zones and aligns half-hour/45-min
- * zones (e.g. `Asia/Kolkata` UTC+5:30, `Asia/Kathmandu` UTC+5:45) so buckets never cross
- * local midnight.
- */
-export function floorToLocalHourSec(epochSec: number, timeZone?: string): number {
-  const ts = Math.floor(epochSec);
-  if (!timeZone) {
-    return Math.floor(ts / 3600) * 3600;
-  }
-  const sec = ((ts % 60) + 60) % 60;
-  const localMin = Number(getMinuteFormatter(timeZone).format(new Date(ts * 1000)));
-  if (!Number.isFinite(localMin)) {
-    return Math.floor(ts / 3600) * 3600;
-  }
-  return ts - localMin * 60 - sec;
-}
-
-export function floorToLocalHourWithOffset(
-  epochSec: number,
-  tzOffsetMin: number | null | undefined,
-  fallbackTimeZone?: string,
-): number {
-  if (
-    typeof tzOffsetMin === 'number' &&
-    Number.isFinite(tzOffsetMin) &&
-    tzOffsetMin >= -720 &&
-    tzOffsetMin <= 840
-  ) {
-    const ts = Math.floor(epochSec);
-    const localSec = ts + Math.round(tzOffsetMin) * 60;
-    const rem = ((localSec % 3600) + 3600) % 3600;
-    return ts - rem;
-  }
-  return floorToLocalHourSec(epochSec, fallbackTimeZone);
 }
 
 export function parseHeartRateSamples(entries: RawFitnessEntry[]): HeartRateSample[] {
@@ -454,218 +386,11 @@ export function parseSleepSessions(entries: RawFitnessEntry[]): SleepSession[] {
 
   if (candidates.length === 0) return [];
 
-  const sleepOverlaps = (a: SleepSession, b: SleepSession): boolean => {
-    const overlapSec = Math.min(a.endTime, b.endTime) - Math.max(a.startTime, b.startTime);
-    if (overlapSec <= 0) return false;
-    const minSpan = Math.max(1, Math.min(a.endTime - a.startTime, b.endTime - b.startTime));
-    return overlapSec / minSpan >= 0.5 || Math.abs(a.startTime - b.startTime) <= 300;
-  };
-
-  const donateSignals = (target: SleepSession, donor: SleepSession): void => {
-    if (target.avgHrvMs == null && donor.avgHrvMs != null) target.avgHrvMs = donor.avgHrvMs;
-    if (target.minHrvMs == null && donor.minHrvMs != null) target.minHrvMs = donor.minHrvMs;
-    if (target.maxHrvMs == null && donor.maxHrvMs != null) target.maxHrvMs = donor.maxHrvMs;
-    if (target.hrvAnalysisTimeSec == null && donor.hrvAnalysisTimeSec != null) {
-      target.hrvAnalysisTimeSec = donor.hrvAnalysisTimeSec;
-    }
-    if (target.avgHr == null && donor.avgHr != null) target.avgHr = donor.avgHr;
-    if (target.breathRate == null && donor.breathRate != null) target.breathRate = donor.breathRate;
-    if (target.breathQuality == null && donor.breathQuality != null) {
-      target.breathQuality = donor.breathQuality;
-    }
-    if (target.tzOffsetMin == null && donor.tzOffsetMin != null) {
-      target.tzOffsetMin = donor.tzOffsetMin;
-    }
-    if (target.tzIn15Min == null && donor.tzIn15Min != null) {
-      target.tzIn15Min = donor.tzIn15Min;
-    }
-    if (
-      target.inBedStartTs == null &&
-      donor.inBedStartTs != null &&
-      donor.inBedStartTs <= target.startTime &&
-      Math.abs(donor.startTime - target.startTime) <= 600
-    ) {
-      target.inBedStartTs = donor.inBedStartTs;
-      target.inBedStart = donor.inBedStartTs;
-    }
-    if (
-      target.inBedEndTs == null &&
-      donor.inBedEndTs != null &&
-      donor.inBedEndTs >= target.endTime &&
-      Math.abs(donor.endTime - target.endTime) <= 600
-    ) {
-      target.inBedEndTs = donor.inBedEndTs;
-      target.inBedEnd = donor.inBedEndTs;
-    }
-  };
-
-  const mergeCluster = (cluster: Candidate[]): SleepSession => {
-    const ranked = [...cluster].sort((a, b) => {
-      if (a.phone !== b.phone) return a.phone ? 1 : -1;
-      const aHasStages =
-        a.session.deepMin + a.session.lightMin + a.session.remMin > 0 || a.session.stages.length > 0
-          ? 1
-          : 0;
-      const bHasStages =
-        b.session.deepMin + b.session.lightMin + b.session.remMin > 0 || b.session.stages.length > 0
-          ? 1
-          : 0;
-      if (aHasStages !== bHasStages) return bHasStages - aHasStages;
-      // When durations differ materially (> 15%), never let a short HRV fragment truncate a full night.
-      const maxDur = Math.max(a.session.durationMin, b.session.durationMin, 1);
-      const durDiffRatio = Math.abs(a.session.durationMin - b.session.durationMin) / maxDur;
-      if (durDiffRatio > 0.15) return b.session.durationMin - a.session.durationMin;
-      const aDetailed = a.session.stages.length > 0 ? 1 : 0;
-      const bDetailed = b.session.stages.length > 0 ? 1 : 0;
-      if (aDetailed !== bDetailed) return bDetailed - aDetailed;
-      const aHasHrv = a.session.avgHrvMs != null ? 1 : 0;
-      const bHasHrv = b.session.avgHrvMs != null ? 1 : 0;
-      if (aHasHrv !== bHasHrv) return bHasHrv - aHasHrv;
-      return b.session.durationMin - a.session.durationMin;
-    });
-
-    const primary = { ...ranked[0].session };
-    for (let i = 1; i < ranked.length; i++) {
-      const donor = ranked[i].session;
-      donateSignals(primary, donor);
-      if (
-        primary.deepMin + primary.lightMin + primary.remMin === 0 &&
-        donor.deepMin + donor.lightMin + donor.remMin > 0
-      ) {
-        primary.deepMin = donor.deepMin;
-        primary.lightMin = donor.lightMin;
-        primary.remMin = donor.remMin;
-        primary.awakeMin = donor.awakeMin;
-        if (donor.efficiency > 0) primary.efficiency = donor.efficiency;
-        if (donor.durationMin > primary.durationMin) {
-          primary.durationMin = donor.durationMin;
-          primary.startTime = Math.min(primary.startTime, donor.startTime);
-          primary.endTime = Math.max(primary.endTime, donor.endTime);
-        }
-      }
-      if (primary.stages.length === 0 && donor.stages.length > 0) primary.stages = donor.stages;
-    }
-    return primary;
-  };
-
-  const hasStages = (s: SleepSession): boolean =>
-    s.deepMin + s.lightMin + s.remMin > 0 || s.stages.length > 0;
-
-  const mergedSpanSec = (intervals: Array<{ start: number; end: number }>): number => {
-    const valid = intervals
-      .filter((iv) => iv.end > iv.start)
-      .sort((a, b) => a.start - b.start);
-    if (valid.length === 0) return 0;
-    let total = 0;
-    let curStart = valid[0].start;
-    let curEnd = valid[0].end;
-    for (let i = 1; i < valid.length; i++) {
-      if (valid[i].start <= curEnd) {
-        curEnd = Math.max(curEnd, valid[i].end);
-      } else {
-        total += curEnd - curStart;
-        curStart = valid[i].start;
-        curEnd = valid[i].end;
-      }
-    }
-    return total + (curEnd - curStart);
-  };
-
-  const donateStagesIfMissing = (target: SleepSession, donor: SleepSession): void => {
-    if (
-      target.deepMin + target.lightMin + target.remMin === 0 &&
-      donor.deepMin + donor.lightMin + donor.remMin > 0
-    ) {
-      target.deepMin = donor.deepMin;
-      target.lightMin = donor.lightMin;
-      target.remMin = donor.remMin;
-      target.awakeMin = donor.awakeMin;
-      if (donor.efficiency > 0) target.efficiency = donor.efficiency;
-      if (donor.durationMin > target.durationMin) {
-        target.durationMin = donor.durationMin;
-        target.startTime = Math.min(target.startTime, donor.startTime);
-        target.endTime = Math.max(target.endTime, donor.endTime);
-      }
-    }
-    if (target.stages.length === 0 && donor.stages.length > 0) target.stages = donor.stages;
-  };
-
-  const clusterGroup = (items: Candidate[]): SleepSession[] => {
-    if (items.length === 0) return [];
-    // Detect spanning summaries that bridge >= 2 strictly disjoint shorter segments covering
-    // >= 50% of its span with comparable combined duration and without sacrificing stages.
-    const sorted = [...items].sort((a, b) => a.session.startTime - b.session.startTime);
-    const spanningIdx = new Set<number>();
-    for (let i = 0; i < sorted.length; i++) {
-      const s = sorted[i].session;
-      const sSpan = Math.max(1, s.endTime - s.startTime);
-      const covered = sorted
-        .map((c, idx) => ({ c, idx }))
-        .filter(
-          ({ c, idx }) =>
-            idx !== i &&
-            c.session.endTime - c.session.startTime < sSpan &&
-            Math.min(s.endTime, c.session.endTime) - Math.max(s.startTime, c.session.startTime) > 0,
-        );
-      if (covered.length < 2) continue;
-      const disjoint: SleepSession[] = [];
-      for (const { c } of covered) {
-        const hasAnyOverlap = disjoint.some(
-          (d) => Math.min(d.endTime, c.session.endTime) > Math.max(d.startTime, c.session.startTime),
-        );
-        if (!hasAnyOverlap) {
-          disjoint.push(c.session);
-        }
-      }
-      if (disjoint.length < 2) continue;
-      const coveredSec = mergedSpanSec(
-        disjoint.map((seg) => ({
-          start: Math.max(s.startTime, seg.startTime),
-          end: Math.min(s.endTime, seg.endTime),
-        })),
-      );
-      const combinedDurationMin = disjoint.reduce((sum, seg) => sum + seg.durationMin, 0);
-      const sStaged = hasStages(s);
-      const disjointStaged = disjoint.some((seg) => hasStages(seg));
-      if (
-        coveredSec / sSpan >= 0.5 &&
-        combinedDurationMin >= s.durationMin * 0.8 &&
-        (!sStaged || disjointStaged)
-      ) {
-        spanningIdx.add(i);
-      }
-    }
-
-    const clusters: Candidate[][] = [];
-    for (let i = 0; i < sorted.length; i++) {
-      if (spanningIdx.has(i)) continue;
-      const item = sorted[i];
-      let matchedCluster: Candidate[] | null = null;
-      for (const cluster of clusters) {
-        if (cluster.some(({ session: other }) => sleepOverlaps(item.session, other))) {
-          matchedCluster = cluster;
-          break;
-        }
-      }
-      if (matchedCluster) matchedCluster.push(item);
-      else clusters.push([item]);
-    }
-
-    const mergedGroup = clusters.map(mergeCluster);
-    for (const idx of spanningIdx) {
-      const donor = sorted[idx].session;
-      for (const seg of mergedGroup) {
-        if (Math.min(seg.endTime, donor.endTime) - Math.max(seg.startTime, donor.startTime) > 0) {
-          donateSignals(seg, donor);
-        }
-      }
-    }
-    return mergedGroup;
-  };
-
   // Cluster wearable rows first so a spanning phone mirror can never bridge disjoint wearable segments.
-  const wearableSessions = clusterGroup(candidates.filter((c) => !c.phone));
-  const survivingPhone: Candidate[] = [];
+  const wearableSessions = dedupeSleepRecords(
+    candidates.filter((c) => !c.phone).map((c) => c.session),
+  );
+  const survivingPhone: SleepSession[] = [];
   for (const pc of candidates.filter((c) => c.phone)) {
     const p = pc.session;
     const pSpan = Math.max(1, p.endTime - p.startTime);
@@ -683,15 +408,15 @@ export function parseSleepSessions(entries: RawFitnessEntry[]): SleepSession[] {
       (coveredSec / pSpan >= 0.5 ||
         overlappingWearables.some((w) => Math.abs(p.startTime - w.startTime) <= 300))
     ) {
-      for (const w of overlappingWearables) donateSignals(w, p);
+      for (const w of overlappingWearables) donateSleepSignals(w, p);
       if (overlappingWearables.length === 1) {
-        donateStagesIfMissing(overlappingWearables[0], p);
+        donateSleepStagesIfMissing(overlappingWearables[0], p);
       }
     } else {
-      survivingPhone.push(pc);
+      survivingPhone.push(p);
     }
   }
-  const phoneSessions = clusterGroup(survivingPhone);
+  const phoneSessions = dedupeSleepRecords(survivingPhone);
   return [...wearableSessions, ...phoneSessions].sort((a, b) => a.startTime - b.startTime);
 }
 
@@ -845,58 +570,6 @@ export function parseCaloriesRecords(
   );
 }
 
-function workoutRichnessScore(record: WorkoutRecord, phone: boolean): number {
-  let score = phone ? 0 : 100;
-  if (record.avgHr != null) score += 10;
-  if (record.maxHr != null) score += 5;
-  if (record.distanceM != null) score += 8;
-  if (record.calories != null) score += 5;
-  if (record.avgPaceSecPerKm != null) score += 5;
-  if (record.steps != null) score += 3;
-  if (record.elevationGainM != null || record.elevationLossM != null) score += 4;
-  if (record.aerobicEffect != null || record.anaerobicEffect != null) score += 4;
-  if (record.recoveryTimeHours != null) score += 2;
-  if (record.avgStrideCm != null || record.avgGroundContactMs != null) score += 3;
-  if (
-    record.zonesSec.warmup +
-      record.zonesSec.fatBurn +
-      record.zonesSec.aerobic +
-      record.zonesSec.anaerobic +
-      record.zonesSec.extreme >
-    0
-  ) {
-    score += 10;
-  }
-  return score;
-}
-
-function donateWorkoutSignals<T extends WorkoutRecord>(target: T, donor: T): void {
-  if (target.elevationGainM == null && donor.elevationGainM != null) {
-    target.elevationGainM = donor.elevationGainM;
-  }
-  if (target.elevationLossM == null && donor.elevationLossM != null) {
-    target.elevationLossM = donor.elevationLossM;
-  }
-  if (target.aerobicEffect == null && donor.aerobicEffect != null) {
-    target.aerobicEffect = donor.aerobicEffect;
-  }
-  if (target.anaerobicEffect == null && donor.anaerobicEffect != null) {
-    target.anaerobicEffect = donor.anaerobicEffect;
-  }
-  if (target.recoveryTimeHours == null && donor.recoveryTimeHours != null) {
-    target.recoveryTimeHours = donor.recoveryTimeHours;
-  }
-  if (target.avgStrideCm == null && donor.avgStrideCm != null) {
-    target.avgStrideCm = donor.avgStrideCm;
-  }
-  if (target.avgGroundContactMs == null && donor.avgGroundContactMs != null) {
-    target.avgGroundContactMs = donor.avgGroundContactMs;
-  }
-  if (target.tzOffsetMin == null && donor.tzOffsetMin != null) {
-    target.tzOffsetMin = donor.tzOffsetMin;
-  }
-}
-
 function parseElevationMeters(raw: number | null): number | null {
   if (raw == null || !Number.isFinite(raw) || raw < 0 || raw > 10000) return null;
   return Math.round(raw * 10) / 10;
@@ -1027,154 +700,7 @@ export function parseSportRecords(rawList: RawSportRecord[]): WorkoutRecord[] {
 
   // Cluster overlapping wearable/app workout mirrors (e.g. `outdoor_running` at t vs `running` at t+2)
   // and keep the highest-richness entry per cluster.
-  const candidates = [...deduped.values()].sort((a, b) => a.record.startTime - b.record.startTime);
-  const clusters: Array<Array<{ record: WorkoutRecord; richness: number }>> = [];
-  for (const item of candidates) {
-    let matched: Array<{ record: WorkoutRecord; richness: number }> | null = null;
-    for (const cluster of clusters) {
-      const overlaps = cluster.some(({ record: other }) => {
-        const overlapSec =
-          Math.min(item.record.endTime, other.endTime) -
-          Math.max(item.record.startTime, other.startTime);
-        if (overlapSec <= 0) return false;
-        const minSpan = Math.max(
-          1,
-          Math.min(item.record.endTime - item.record.startTime, other.endTime - other.startTime),
-        );
-        return overlapSec / minSpan >= 0.8;
-      });
-      if (overlaps) {
-        matched = cluster;
-        break;
-      }
-    }
-    if (matched) matched.push(item);
-    else clusters.push([item]);
-  }
-
-  return clusters
-    .map((cluster) => {
-      const ranked = [...cluster].sort(
-        (a, b) =>
-          b.richness - a.richness || b.record.durationSec - a.record.durationSec,
-      );
-      const winner = { ...ranked[0].record };
-      for (let i = 1; i < ranked.length; i++) {
-        donateWorkoutSignals(winner, ranked[i].record);
-      }
-      return winner;
-    })
-    .sort((a, b) => b.startTime - a.startTime);
+  return clusterAndMergeWorkouts([...deduped.values()]);
 }
 
-/**
- * Deduplicates overlapping stored workout rows synced across separate runs (e.g. a phone
- * mirror saved under `(t+2, 'running')` before the wearable record arrives under
- * `(t, 'outdoor_running')`), keeping the richest entry per >= 80% overlapping cluster.
- */
-export function dedupeStoredWorkouts<T extends WorkoutRecord>(rows: T[]): T[] {
-  if (rows.length <= 1) return [...rows];
-  const ranked = [...rows]
-    .map((record) => ({
-      record,
-      richness: workoutRichnessScore(record, false),
-    }))
-    .sort((a, b) => a.record.startTime - b.record.startTime);
-
-  const clusters: Array<Array<{ record: T; richness: number }>> = [];
-  for (const item of ranked) {
-    const itemEnd =
-      item.record.endTime > item.record.startTime
-        ? item.record.endTime
-        : item.record.startTime + Math.max(1, item.record.durationSec);
-    let matched: Array<{ record: T; richness: number }> | null = null;
-    for (const cluster of clusters) {
-      const overlaps = cluster.some(({ record: other }) => {
-        const otherEnd =
-          other.endTime > other.startTime
-            ? other.endTime
-            : other.startTime + Math.max(1, other.durationSec);
-        const overlapSec =
-          Math.min(itemEnd, otherEnd) - Math.max(item.record.startTime, other.startTime);
-        if (overlapSec <= 0) return false;
-        const minSpan = Math.max(
-          1,
-          Math.min(itemEnd - item.record.startTime, otherEnd - other.startTime),
-        );
-        return overlapSec / minSpan >= 0.8;
-      });
-      if (overlaps) {
-        matched = cluster;
-        break;
-      }
-    }
-    if (matched) matched.push(item);
-    else clusters.push([item]);
-  }
-
-  return clusters
-    .map((cluster) => {
-      const sortedCluster = [...cluster].sort(
-        (a, b) =>
-          b.richness - a.richness || b.record.durationSec - a.record.durationSec,
-      );
-      const winner = { ...sortedCluster[0].record };
-      for (let i = 1; i < sortedCluster.length; i++) {
-        donateWorkoutSignals(winner, sortedCluster[i].record);
-      }
-      return winner;
-    })
-    .sort((a, b) => b.startTime - a.startTime);
-}
-
-export interface RawMiSourceEntry {
-  model?: unknown;
-  status?: unknown;
-  create_time?: unknown;
-  update_time?: unknown;
-}
-
-const PUBLIC_WEARABLE_MODEL_RE = /^[a-z][a-z0-9_-]{1,20}\.[a-z][a-z0-9_-]{1,20}\.[a-z0-9_-]{1,32}$/;
-
-/**
- * Validates and normalizes a public Xiaomi wearable model code (e.g. `miwear.watch.q66gln`).
- * Rejects virtual Mi Fitness phone/app/manual sources and any numeric DID, MAC, SN, or free-form alias.
- */
-export function sanitizeDeviceModel(raw: unknown): string | null {
-  if (typeof raw !== 'string') return null;
-  const cleaned = raw.trim().toLowerCase();
-  if (!cleaned || cleaned.length > 48) return null;
-  if (
-    cleaned.startsWith('mihlth.xiaomi.fitness.') ||
-    cleaned.startsWith('hlth.gen_') ||
-    cleaned.endsWith('.phone') ||
-    cleaned.endsWith('.app') ||
-    cleaned.endsWith('.manually')
-  ) {
-    return null;
-  }
-  if (!PUBLIC_WEARABLE_MODEL_RE.test(cleaned)) return null;
-  return cleaned;
-}
-
-/**
- * Picks the primary wearable model from `/app/v1/source/get_source_list` entries.
- * Only inspects public `model`, `status`, and timestamps — ignores `detail`, SN, MAC, DID, and aliases.
- */
-export function parsePrimaryWearableModel(sources: RawMiSourceEntry[]): string | null {
-  let best: { model: string; active: boolean; updatedAt: number } | null = null;
-  for (const item of sources) {
-    const model = sanitizeDeviceModel(item?.model);
-    if (!model) continue;
-    const active = Number(item?.status) === 1;
-    const updatedAt = Math.max(Number(item?.update_time ?? 0) || 0, Number(item?.create_time ?? 0) || 0);
-    if (
-      !best ||
-      (active && !best.active) ||
-      (active === best.active && updatedAt > best.updatedAt)
-    ) {
-      best = { model, active, updatedAt };
-    }
-  }
-  return best?.model ?? null;
-}
+export { dedupeStoredWorkouts } from '../domain/dedupe.js';

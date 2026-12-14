@@ -64,3 +64,17 @@ export function saveLang(lang: Lang): void {
     // Ignore storage errors
   }
 }
+
+export function resolveInitialLang(): Lang {
+  if (typeof window !== 'undefined' && window.location?.search) {
+    const param = new URLSearchParams(window.location.search).get('lang');
+    if (param) {
+      if (isSupportedLang(param)) return param;
+      const normalized = param.trim().toLowerCase();
+      if (normalized === 'en' || normalized.startsWith('zh')) {
+        return resolveBrowserLang(param);
+      }
+    }
+  }
+  return loadSavedLang();
+}

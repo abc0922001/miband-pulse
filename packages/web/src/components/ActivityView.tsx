@@ -1,8 +1,9 @@
 import { Flame, Footprints, HeartPulse } from 'lucide-react';
 import { copy, Lang } from '../lib/i18n';
 import { CardioFitnessRating, TrainingLoadStatus, TrendsResponse } from '../lib/types';
-import { CaloriesTrendChart } from './Charts';
+import { CaloriesTrendChart } from './charts/CaloriesTrendChart';
 import { InfoTip } from './InfoTip';
+import { DayRangeToggle } from './ui';
 import { WorkoutsCard } from './WorkoutsCard';
 
 interface ActivityViewProps {
@@ -93,23 +94,7 @@ export function ActivityView({
         <h2 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
           {t.activityTitle}
         </h2>
-        <div className="flex gap-1 rounded-xl border border-zinc-200 bg-white p-1 shadow-xs dark:border-white/8 dark:bg-zinc-900 dark:shadow-none">
-          {[7, 30, 60].map((d) => (
-            <button
-              key={d}
-              type="button"
-              aria-pressed={days === d}
-              onClick={() => onChangeDays(d)}
-              className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
-                days === d
-                  ? 'bg-zinc-900 text-white dark:bg-zinc-800 dark:text-zinc-50'
-                  : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
-              }`}
-            >
-              {d}D
-            </button>
-          ))}
-        </div>
+        <DayRangeToggle days={days} onChangeDays={onChangeDays} />
       </div>
 
       <div
@@ -228,7 +213,7 @@ export function ActivityView({
         {/* Cardio Fitness: Est. VO2 max & Fitness Age (100% preserved including full age-norm scale bar) */}
         {fitness && (
           <div className="rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs dark:border-white/8 dark:bg-zinc-900/70 dark:shadow-none md:p-5 lg:col-span-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-col gap-1.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-2">
               <h3 className="flex items-center gap-1.5 text-[13px] font-semibold tracking-tight text-zinc-800 dark:text-zinc-200">
                 <HeartPulse className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
                 <span>{t.cardioFitnessTitle}</span>

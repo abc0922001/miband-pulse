@@ -32,6 +32,7 @@ export default defineConfig({
   ],
   define: {
     'import.meta.env.VITE_APP_VERSION': JSON.stringify(appVersion),
+    'import.meta.env.VITE_MOBILE_BUILD': JSON.stringify('true'),
   },
   resolve: {
     alias: {
@@ -46,5 +47,29 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: true,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/react-dom') || id.includes('node_modules/react/')) {
+            return 'vendor-react';
+          }
+          if (id.includes('node_modules/lucide-react')) {
+            return 'vendor-icons';
+          }
+          if (
+            id.includes('node_modules/@capacitor') ||
+            id.includes('node_modules/@capawesome') ||
+            id.includes('node_modules/@aparajita') ||
+            id.includes('node_modules/capacitor-')
+          ) {
+            return 'vendor-capacitor';
+          }
+          if (id.includes('/packages/core/src/analytics/') || id.includes('/packages/core/dist/analytics/')) {
+            return 'core-analytics';
+          }
+          return undefined;
+        },
+      },
+    },
   },
 });

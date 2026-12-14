@@ -1,12 +1,4 @@
-function shiftIsoDate(dateStr: string, deltaDays: number): string {
-  const [y, m, d] = dateStr.split('-').map(Number);
-  const dt = new Date(Date.UTC(y, (m || 1) - 1, d || 1, 12, 0, 0));
-  dt.setUTCDate(dt.getUTCDate() + deltaDays);
-  const yyyy = dt.getUTCFullYear();
-  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
-  const dd = String(dt.getUTCDate()).padStart(2, '0');
-  return `${yyyy}-${mm}-${dd}`;
-}
+import { shiftIsoDate } from '../time/index.js';
 
 export type ComparisonMetricKey =
   | 'recovery'

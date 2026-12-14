@@ -3,12 +3,11 @@ import {
   HeartRateSample,
   RestingHrSample,
   SleepSession,
-  SleepStage,
   SpO2Sample,
   StepsRecord,
   StressSample,
   WorkoutRecord,
-} from '../miclient/types.js';
+} from '../domain/types.js';
 
 export const DEFAULT_USER_ID = 'default';
 
@@ -101,27 +100,9 @@ export function normalizeUserProfilePatch(
   };
 }
 
-export interface StoredSleepRow {
-  startTime: number;
-  endTime: number;
+export interface StoredSleepRow
+  extends Omit<SleepSession, 'inBedStart' | 'inBedEnd' | 'tzIn15Min'> {
   date: string;
-  durationMin: number;
-  deepMin: number;
-  lightMin: number;
-  remMin: number;
-  awakeMin: number;
-  efficiency: number;
-  stages: SleepStage[];
-  avgHrvMs: number | null;
-  minHrvMs: number | null;
-  maxHrvMs: number | null;
-  hrvAnalysisTimeSec: number | null;
-  avgHr: number | null;
-  inBedStartTs?: number | null;
-  inBedEndTs?: number | null;
-  breathRate?: number | null;
-  breathQuality?: number | null;
-  tzOffsetMin?: number | null;
 }
 
 export interface StoredWorkoutRow extends WorkoutRecord {
@@ -169,6 +150,20 @@ export interface SyncResult {
   workouts: number;
   stress?: number;
   hrvSessionsFound: number;
+}
+
+export function createEmptySyncResult(): SyncResult {
+  return {
+    heartRate: 0,
+    restingHr: 0,
+    sleep: 0,
+    spo2: 0,
+    steps: 0,
+    calories: 0,
+    workouts: 0,
+    stress: 0,
+    hrvSessionsFound: 0,
+  };
 }
 
 export interface ParsedSyncBatch {
@@ -246,64 +241,11 @@ export interface PulseDataReader {
   ): StoredWorkoutRow[];
 }
 
-export interface AsyncPulseDataReader {
-  getUserProfile(userId?: string): Promise<UserProfileSettings>;
-  getSleepSessionsByDateRange(
-    startDate: string,
-    endDate: string,
-    userId?: string,
-  ): Promise<StoredSleepRow[]>;
-  getRestingHrRange(
-    startDate: string,
-    endDate: string,
-    userId?: string,
-  ): Promise<Map<string, number>>;
-  getHeartRateByDateRange(
-    startDate: string,
-    endDate: string,
-    userId?: string,
-  ): Promise<Map<string, HeartRateSample[]>>;
-  getSpO2ByDateRange(
-    startDate: string,
-    endDate: string,
-    userId?: string,
-  ): Promise<Map<string, number[]>>;
-  getSpO2SamplesByTimestampRange(
-    startTs: number,
-    endTs: number,
-    userId?: string,
-  ): Promise<number[]>;
-  /** Optional batched timestamped SpO2 query used by dashboard/trends to eliminate N+1 lookups. */
-  getSpO2SamplesWithTimestampsByDateRange?(
-    startDate: string,
-    endDate: string,
-    userId?: string,
-  ): Promise<SpO2Sample[]>;
-  /** Optional daytime stress samples keyed by YYYY-MM-DD. */
-  getStressByDateRange?(
-    startDate: string,
-    endDate: string,
-    userId?: string,
-  ): Promise<Map<string, StressSample[]>>;
-  getStepsByDateRange(
-    startDate: string,
-    endDate: string,
-    userId?: string,
-  ): Promise<Map<string, number>>;
-  /** Optional hourly step buckets keyed by YYYY-MM-DD (used for HR + Steps timeline overlay). */
-  getHourlyStepsByDateRange?(
-    startDate: string,
-    endDate: string,
-    userId?: string,
-  ): Promise<Map<string, Array<{ ts: number; steps: number }>>>;
-  getCaloriesByDateRange(
-    startDate: string,
-    endDate: string,
-    userId?: string,
-  ): Promise<Map<string, number>>;
-  getWorkoutsByDateRange(
-    startDate: string,
-    endDate: string,
-    userId?: string,
-  ): Promise<StoredWorkoutRow[]>;
-}
+type AsyncifyMethod<T> = T extends (...args: infer A) => infer R
+  ? (...args: A) => Promise<R>
+  : T;
+
+/** Async mirror of `PulseDataReader` (used by on-device Capacitor SQLite storage). */
+export type AsyncPulseDataReader = {
+  [K in keyof PulseDataReader]: AsyncifyMethod<PulseDataReader[K]>;
+};

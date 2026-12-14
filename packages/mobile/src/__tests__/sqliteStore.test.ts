@@ -117,8 +117,8 @@ describe('CapacitorSqliteHealthStore Android SQLite contract', () => {
     expect(runCalls.some((r) => r.sql.includes("VALUES ('schema_version'"))).toBe(true);
   });
 
-  it('skips DDL statements on cold boot when schema_version is already current (v5)', async () => {
-    const { mockSqlite, executed, runCalls } = createAndroidStrictMockSqlite({ schemaVersion: '5' });
+  it('skips DDL statements on cold boot when schema_version is already current (v6)', async () => {
+    const { mockSqlite, executed, runCalls } = createAndroidStrictMockSqlite({ schemaVersion: '6' });
     const store = new CapacitorSqliteHealthStore(mockSqlite);
 
     await expect(store.init()).resolves.toBeUndefined();
@@ -126,7 +126,7 @@ describe('CapacitorSqliteHealthStore Android SQLite contract', () => {
     expect(runCalls).toHaveLength(0);
   });
 
-  it('upgrades v3/v4 -> v5 via conn.query(PRAGMA table_info) and newline-separated ALTER TABLE statements', async () => {
+  it('upgrades v3/v4 -> v6 via conn.query(PRAGMA table_info), newline-separated ALTER TABLE, and covering steps index', async () => {
     const { mockSqlite, executed, queried, runCalls } = createAndroidStrictMockSqlite({
       schemaVersion: '4',
       sleepColumns: [
@@ -157,14 +157,32 @@ describe('CapacitorSqliteHealthStore Android SQLite contract', () => {
     expect(executed.some((s) => /ALTER TABLE workouts ADD COLUMN avg_stride_cm INTEGER/i.test(s))).toBe(true);
     expect(executed.some((s) => /ALTER TABLE workouts ADD COLUMN avg_ground_contact_ms INTEGER/i.test(s))).toBe(true);
     expect(executed.some((s) => /ALTER TABLE workouts ADD COLUMN tz_offset_min INTEGER/i.test(s))).toBe(true);
+    expect(executed.some((s) => /CREATE INDEX IF NOT EXISTS idx_steps_date_ts_val ON steps_hourly\(date, ts, steps\)/i.test(s))).toBe(true);
+    expect(executed.some((s) => /DROP INDEX IF EXISTS idx_steps_date_val/i.test(s))).toBe(true);
     expect(
       runCalls.some(
-        (r) => r.sql.includes("VALUES ('schema_version'") && r.values.includes('5'),
+        (r) => r.sql.includes("VALUES ('schema_version'") && r.values.includes('6'),
       ),
     ).toBe(true);
   });
 
-  it('treats PRAGMA failures as non-fatal warnings so startup never bricks', async () => {
+  it('rejects init() and NEVER bumps schema_version when an upgrade PRAGMA/ALTER fails', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const { mockSqlite, runCalls } = createAndroidStrictMockSqlite({
+        schemaVersion: '4',
+        failPragmas: true,
+      });
+      const store = new CapacitorSqliteHealthStore(mockSqlite);
+
+      await expect(store.init()).rejects.toThrow(/Simulated PRAGMA query error/i);
+      expect(runCalls.some((r) => r.sql.includes("VALUES ('schema_version'"))).toBe(false);
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('treats PRAGMA failures on brand-new DBs as non-fatal warnings so fresh startup never bricks', async () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
       const { mockSqlite } = createAndroidStrictMockSqlite({ failPragmas: true });

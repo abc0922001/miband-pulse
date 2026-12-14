@@ -1,4 +1,4 @@
-import { HeartRateSample } from '../miclient/types.js';
+import type { HeartRateSample } from '../domain/types.js';
 import { estimateMaxHr } from './strain.js';
 
 export interface EnergyProfile {

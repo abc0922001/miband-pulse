@@ -1,6 +1,12 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { App, ErrorBoundary, registerLocalApiAdapter } from '@miband-pulse/web';
+import {
+  App,
+  ensureLocaleLoaded,
+  ErrorBoundary,
+  registerLocalApiAdapter,
+  resolveInitialLang,
+} from '@miband-pulse/web';
 import './mobile.css';
 import { createCapacitorHttpTransport } from './native/capacitorHttpTransport';
 import { createMobileBackendAdapter } from './native/mobileBackend';
@@ -45,6 +51,7 @@ function renderStorageErrorScreen(errorMessage: string): void {
 
 async function bootstrapMobileApp(): Promise<void> {
   try {
+    const localeReady = ensureLocaleLoaded(resolveInitialLang()).catch(() => undefined);
     const store = createDefaultHealthStore();
     const credentials = new NativeSecureCredentialStore();
     const transport = createCapacitorHttpTransport();
@@ -65,7 +72,7 @@ async function bootstrapMobileApp(): Promise<void> {
     syncNativeStatusBar(isDark ? 'dark' : 'light');
 
     try {
-      await store.init();
+      await Promise.all([store.init(), localeReady]);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       console.error('[MiBand Pulse Mobile] Failed to initialize on-device SQLite:', msg);

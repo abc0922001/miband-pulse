@@ -1,10 +1,8 @@
 import crypto from 'node:crypto';
 import { DEFAULT_USER_ID, PulseDatabase, StoredUserRow, UserRole } from '../storage/db.js';
 import {
-  dummyPasswordVerify,
   dummyPasswordVerifyAsync,
   MAX_PASSWORD_LENGTH,
-  verifyPasswordHash,
   verifyPasswordHashAsync,
 } from './password.js';
 
@@ -160,20 +158,6 @@ export class BearerAuthManager {
     this.bearerAttempts.delete(clientKey);
   }
 
-  verifyPassword(candidate: string): boolean {
-    return this.authenticateUser(undefined, candidate) !== null;
-  }
-
-  verifyCurrentPasswordForUser(user: StoredUserRow, candidate: string): boolean {
-    if (user.passwordHash) {
-      return verifyPasswordHash(candidate, user.passwordHash);
-    }
-    if (user.id === DEFAULT_USER_ID && this.password) {
-      return safeEqual(candidate, this.password);
-    }
-    return true;
-  }
-
   async verifyCurrentPasswordForUserAsync(user: StoredUserRow, candidate: string): Promise<boolean> {
     if (user.passwordHash) {
       return verifyPasswordHashAsync(candidate, user.passwordHash);
@@ -181,7 +165,7 @@ export class BearerAuthManager {
     if (user.id === DEFAULT_USER_ID && this.password) {
       return safeEqual(candidate, this.password);
     }
-    return true;
+    return false;
   }
 
   async authenticateUserAsync(
@@ -234,53 +218,6 @@ export class BearerAuthManager {
       return def;
     }
     await dummyPasswordVerifyAsync(password);
-    return null;
-  }
-
-  authenticateUser(username: string | undefined, password: string): StoredUserRow | null {
-    if (password.length > MAX_PASSWORD_LENGTH) {
-      return null;
-    }
-    const fallbackAdmin: StoredUserRow = {
-      id: DEFAULT_USER_ID,
-      username: 'admin',
-      displayName: 'Admin',
-      role: 'admin',
-      createdAt: 0,
-      hasPassword: Boolean(this.password),
-      passwordHash: null,
-    };
-
-    const trimmedUser = username?.trim();
-    if (trimmedUser) {
-      const user =
-        this.db?.getUserByUsername(trimmedUser) ??
-        (trimmedUser.toLowerCase() === 'admin' && !this.db ? fallbackAdmin : null);
-      if (!user) {
-        dummyPasswordVerify(password);
-        return null;
-      }
-      if (user.passwordHash) {
-        return verifyPasswordHash(password, user.passwordHash) ? user : null;
-      }
-      if (user.id === DEFAULT_USER_ID && this.password) {
-        return safeEqual(password, this.password) ? user : null;
-      }
-      dummyPasswordVerify(password);
-      return null;
-    }
-
-    const def = this.db ? this.db.getUserById(DEFAULT_USER_ID) : fallbackAdmin;
-    if (!def) {
-      dummyPasswordVerify(password);
-      return null;
-    }
-    if (def.passwordHash) {
-      return verifyPasswordHash(password, def.passwordHash) ? def : null;
-    }
-    if (this.password && safeEqual(password, this.password)) {
-      return def;
-    }
     return null;
   }
 
@@ -396,7 +333,7 @@ export class BearerAuthManager {
       }
 
       // 3. Per-user personal API token (strictly scoped to /api/export/* by middleware)
-      if (this.db) {
+      if (this.db && trimmed.startsWith('mpk_')) {
         const personalUid = this.db.findUserIdByPersonalApiToken(trimmed);
         if (personalUid) {
           const user = this.db.getUserById(personalUid);

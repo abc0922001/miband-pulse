@@ -24,6 +24,7 @@
     "version:check": "node scripts/sync-version.mjs --check",
     "start": "npm run start -w @miband-pulse/server",
     "typecheck": "npm run build -w @miband-pulse/core && npm run typecheck -w @miband-pulse/server && npm run typecheck -w @miband-pulse/web && npm run typecheck -w @miband-pulse/mobile",
+    "lint:arch": "node scripts/check-architecture.mjs",
     "test": "vitest run",
     "telemetry:verify": "node scripts/verify-umami.mjs",
     "audit:i18n-ui": "node .agents/skills/i18n-ui-audit/scripts/audit-i18n-layout.mjs",

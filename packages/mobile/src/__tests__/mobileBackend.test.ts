@@ -811,4 +811,39 @@ describe('Standalone Mobile Backend Adapter (Zero-Server E2E)', () => {
     // 5 minutes + 5 seconds later: eligible to retry
     expect(await syncManager.isSyncDue(nowSec + 5 * 60 + 5)).toBe(true);
   });
+
+  it('caches dashboard reads by dataVersion and invalidates immediately on settings update', async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const store = new InMemoryHealthStore();
+    const credentials = new InMemoryCredentialStore();
+    const transport = createMockMiTransport(nowSec);
+    const hrSpy = vi.spyOn(store, 'getHeartRateByDateRange');
+
+    const { adapter } = createMobileBackendAdapter({
+      store,
+      credentials,
+      transport,
+      getTimeZone: () => 'Asia/Taipei',
+      platform: 'ios',
+    });
+
+    // First read queries SQLite
+    const first = await adapter.request<DailyOverview>('/api/dashboard/today');
+    const callsAfterFirst = hrSpy.mock.calls.length;
+    expect(callsAfterFirst).toBeGreaterThan(0);
+
+    // Second read hits LRU cache with zero additional SQLite queries
+    const second = await adapter.request<DailyOverview>('/api/dashboard/today');
+    expect(hrSpy.mock.calls.length).toBe(callsAfterFirst);
+    expect(second.date).toBe(first.date);
+
+    // Updating body weight invalidates cache and recalculates real BMR
+    await adapter.request('/api/settings', {
+      method: 'PUT',
+      body: JSON.stringify({ heightCm: 180, weightKg: 80 }),
+    });
+    const afterSettings = await adapter.request<DailyOverview>('/api/dashboard/today');
+    expect(hrSpy.mock.calls.length).toBeGreaterThan(callsAfterFirst);
+    expect(afterSettings.bmrCalories).toBeGreaterThan(1600);
+  });
 });

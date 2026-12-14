@@ -1,4 +1,54 @@
-import { sanitizeDeviceModel } from './parsers.js';
+export interface RawMiSourceEntry {
+  model?: unknown;
+  status?: unknown;
+  create_time?: unknown;
+  update_time?: unknown;
+}
+
+const PUBLIC_WEARABLE_MODEL_RE = /^[a-z][a-z0-9_-]{1,20}\.[a-z][a-z0-9_-]{1,20}\.[a-z0-9_-]{1,32}$/;
+
+/**
+ * Validates and normalizes a public Xiaomi wearable model code (e.g. `miwear.watch.q66gln`).
+ * Rejects virtual Mi Fitness phone/app/manual sources and any numeric DID, MAC, SN, or free-form alias.
+ */
+export function sanitizeDeviceModel(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw.trim().toLowerCase();
+  if (!cleaned || cleaned.length > 48) return null;
+  if (
+    cleaned.startsWith('mihlth.xiaomi.fitness.') ||
+    cleaned.startsWith('hlth.gen_') ||
+    cleaned.endsWith('.phone') ||
+    cleaned.endsWith('.app') ||
+    cleaned.endsWith('.manually')
+  ) {
+    return null;
+  }
+  if (!PUBLIC_WEARABLE_MODEL_RE.test(cleaned)) return null;
+  return cleaned;
+}
+
+/**
+ * Picks the primary wearable model from `/app/v1/source/get_source_list` entries.
+ * Only inspects public `model`, `status`, and timestamps — ignores `detail`, SN, MAC, DID, and aliases.
+ */
+export function parsePrimaryWearableModel(sources: RawMiSourceEntry[]): string | null {
+  let best: { model: string; active: boolean; updatedAt: number } | null = null;
+  for (const item of sources) {
+    const model = sanitizeDeviceModel(item?.model);
+    if (!model) continue;
+    const active = Number(item?.status) === 1;
+    const updatedAt = Math.max(Number(item?.update_time ?? 0) || 0, Number(item?.create_time ?? 0) || 0);
+    if (
+      !best ||
+      (active && !best.active) ||
+      (active === best.active && updatedAt > best.updatedAt)
+    ) {
+      best = { model, active, updatedAt };
+    }
+  }
+  return best?.model ?? null;
+}
 
 /**
  * Verified mapping of official Xiaomi / Redmi MIoT wearable model codes

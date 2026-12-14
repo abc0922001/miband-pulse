@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Check, ChevronDown, Globe } from 'lucide-react';
+import { useDismissableOverlay } from '../hooks/useDismissableOverlay';
 import { copy, getLanguageMeta, Lang, SUPPORTED_LANGUAGES } from '../lib/i18n';
 
 interface LanguageSwitcherProps {
@@ -25,37 +26,13 @@ export function LanguageSwitcher({
   const current = getLanguageMeta(lang);
   const t = copy[lang];
 
-  useEffect(() => {
-    if (!open) return;
-
-    const handlePointerDown = (e: MouseEvent | TouchEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    };
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        setOpen(false);
-      }
-    };
-    const handleHardwareBack = (e: Event) => {
-      e.preventDefault();
-      setOpen(false);
-    };
-
-    document.addEventListener('mousedown', handlePointerDown);
-    document.addEventListener('touchstart', handlePointerDown, { passive: true });
-    window.addEventListener('keydown', handleKeyDown);
-    window.addEventListener('miband-pulse:back', handleHardwareBack, true);
-
-    return () => {
-      document.removeEventListener('mousedown', handlePointerDown);
-      document.removeEventListener('touchstart', handlePointerDown);
-      window.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('miband-pulse:back', handleHardwareBack, true);
-    };
-  }, [open]);
+  useDismissableOverlay({
+    open,
+    onDismiss: () => setOpen(false),
+    refs: [rootRef],
+    stopEscapePropagation: true,
+    stopBackImmediatePropagation: false,
+  });
 
   const heightCls = size === 'md' ? 'h-9 px-2.5 text-xs' : 'h-8 px-2 text-[11px] sm:px-2.5';
   const menuTopCls = size === 'md' ? 'top-11' : 'top-10';

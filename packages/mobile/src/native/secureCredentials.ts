@@ -1,6 +1,6 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { SecureStoragePlugin } from 'capacitor-secure-storage-plugin';
-import type { MiCredentials } from '@miband-pulse/core';
+import { normalizeMiRegion, type MiCredentials } from '@miband-pulse/core';
 
 const CREDENTIALS_KEY = 'miband_pulse_mi_credentials_v1';
 const DEVICE_ID_KEY = 'miband_pulse_mi_device_id_v1';
@@ -59,7 +59,13 @@ export class NativeSecureCredentialStore implements MobileCredentialStore {
 
   private async getItem(
     key: string,
-  ): Promise<{ status: 'ok'; value: string } | { status: 'not_found' } | { status: 'error' }> {
+    expectedCredVersion?: number,
+  ): Promise<
+    | { status: 'ok'; value: string }
+    | { status: 'not_found' }
+    | { status: 'stale' }
+    | { status: 'error' }
+  > {
     if (!this.isNative) {
       try {
         const val = localStorage.getItem(key);
@@ -79,15 +85,34 @@ export class NativeSecureCredentialStore implements MobileCredentialStore {
           return { status: 'error' };
         }
       }
-      // One-time transparent migration from legacy capacitor-secure-storage-plugin
+      // One-time transparent migration from legacy capacitor-secure-storage-plugin,
+      // serialized through enqueueWrite() so concurrent login/logout can never be clobbered.
       if (!this.legacyMigrationChecked.has(key)) {
         try {
           const { value } = await SecureStoragePlugin.get({ key });
           if (value) {
-            await MiSecureStorage.set({ key, value });
-            this.legacyMigrationChecked.add(key);
-            await SecureStoragePlugin.remove({ key }).catch(() => undefined);
-            return { status: 'ok', value };
+            return await this.enqueueWrite(async () => {
+              if (expectedCredVersion !== undefined && this.credVersion !== expectedCredVersion) {
+                return { status: 'stale' as const };
+              }
+              try {
+                const existing = await MiSecureStorage.get({ key });
+                if (existing.value != null) {
+                  this.legacyMigrationChecked.add(key);
+                  await SecureStoragePlugin.remove({ key }).catch(() => undefined);
+                  return { status: 'ok' as const, value: existing.value };
+                }
+              } catch (checkErr) {
+                if (!isNotFoundError(checkErr)) {
+                  console.error(`[MiSecureStorage] Migration recheck failed for ${key}:`, checkErr);
+                  return { status: 'error' as const };
+                }
+              }
+              await MiSecureStorage.set({ key, value });
+              this.legacyMigrationChecked.add(key);
+              await SecureStoragePlugin.remove({ key }).catch(() => undefined);
+              return { status: 'ok' as const, value };
+            });
           }
           this.legacyMigrationChecked.add(key);
         } catch (err) {
@@ -125,6 +150,7 @@ export class NativeSecureCredentialStore implements MobileCredentialStore {
     }
     if (this.useNativePlugin()) {
       await MiSecureStorage.set({ key, value });
+      this.legacyMigrationChecked.add(key);
       await SecureStoragePlugin.remove({ key }).catch(() => undefined);
       return;
     }
@@ -148,8 +174,17 @@ export class NativeSecureCredentialStore implements MobileCredentialStore {
           throw err;
         }
       }
+      this.legacyMigrationChecked.add(key);
+      await SecureStoragePlugin.remove({ key }).catch(() => undefined);
+      return;
     }
-    await SecureStoragePlugin.remove({ key }).catch(() => undefined);
+    try {
+      await SecureStoragePlugin.remove({ key });
+    } catch (err) {
+      if (!isNotFoundError(err)) {
+        throw err;
+      }
+    }
   }
 
   async loadCredentials(): Promise<MiCredentials | null> {
@@ -162,8 +197,8 @@ export class NativeSecureCredentialStore implements MobileCredentialStore {
     }
     const startVersion = this.credVersion;
     const run = (async (): Promise<MiCredentials | null> => {
-      const res = await this.getItem(CREDENTIALS_KEY);
-      if (this.credVersion !== startVersion) {
+      const res = await this.getItem(CREDENTIALS_KEY, startVersion);
+      if (res.status === 'stale' || this.credVersion !== startVersion) {
         return this.cachedCreds ? { ...this.cachedCreds } : null;
       }
       if (res.status === 'error') {
@@ -187,7 +222,7 @@ export class NativeSecureCredentialStore implements MobileCredentialStore {
           serviceToken: String(parsed.serviceToken),
           passToken: String(parsed.passToken ?? ''),
           deviceId: String(parsed.deviceId ?? ''),
-          region: String(parsed.region ?? 'sg'),
+          region: normalizeMiRegion(parsed.region),
           cUserId: parsed.cUserId ? String(parsed.cUserId) : undefined,
         };
         if (this.credVersion === startVersion) {

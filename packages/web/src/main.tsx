@@ -3,6 +3,8 @@ import { createRoot } from 'react-dom/client';
 import './index.css';
 import { App } from './App';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { resolveInitialLang } from './lib/connection';
+import { ensureLocaleLoaded } from './lib/i18n';
 
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {
@@ -21,10 +23,19 @@ document.addEventListener('gesturestart', preventZoom, { passive: false });
 document.addEventListener('gesturechange', preventZoom, { passive: false });
 document.addEventListener('gestureend', preventZoom, { passive: false });
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <ErrorBoundary>
-      <App />
-    </ErrorBoundary>
-  </StrictMode>,
-);
+async function mountApp(): Promise<void> {
+  try {
+    await ensureLocaleLoaded(resolveInitialLang());
+  } catch {
+    // Fall back to bundled English dictionary if chunk fails to load offline
+  }
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode>
+      <ErrorBoundary>
+        <App />
+      </ErrorBoundary>
+    </StrictMode>,
+  );
+}
+
+void mountApp();

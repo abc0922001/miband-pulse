@@ -3,17 +3,21 @@ import {
   ALL_MI_REGIONS,
   buildDailyOverviewAsync,
   buildTrendsAsync,
+  DailyOverview,
   discoverRegion,
   formatDateInTz,
+  LocalApiAdapter,
   loginWithPassword,
   miHealthHost,
   MiHttpTransport,
+  MobilePlatform,
   resolveWearableModelName,
   sendEmailOtp,
+  ThemeMode,
+  TrendsResponse,
   UserProfileSettings,
   verifyEmailOtp,
 } from '@miband-pulse/core';
-import type { LocalApiAdapter, MobilePlatform, Theme } from '@miband-pulse/web';
 import type { MobileCredentialStore } from './secureCredentials';
 import type { MobileHealthStore } from './sqliteStore';
 import { MobileSyncManager } from './mobileSync';
@@ -25,7 +29,7 @@ export interface CreateMobileBackendOptions {
   syncManager?: MobileSyncManager;
   getTimeZone?: () => string;
   platform?: MobilePlatform;
-  onThemeChange?: (theme: Theme) => void;
+  onThemeChange?: (theme: ThemeMode) => void;
   getAppVersion?: () => Promise<string>;
 }
 
@@ -67,6 +71,41 @@ export function createMobileBackendAdapter(options: CreateMobileBackendOptions):
   const syncManager =
     options.syncManager ?? new MobileSyncManager(store, credentials, transport, getTimeZone);
 
+  // Bounded 16-entry LRU analytics cache keyed by monotonic dataVersion so switching tabs
+  // (Today / Activity / Trends) or revisiting dates is instant without re-querying SQLite.
+  const MAX_ANALYTICS_CACHE = 16;
+  let dataVersion = 0;
+  const analyticsCache = new Map<string, DailyOverview | TrendsResponse>();
+  const invalidateAnalyticsCache = () => {
+    dataVersion += 1;
+    analyticsCache.clear();
+  };
+  syncManager.subscribe(() => {
+    invalidateAnalyticsCache();
+  });
+
+  async function getOrComputeAnalytics<R extends DailyOverview | TrendsResponse>(
+    cacheKey: string,
+    compute: () => Promise<R>,
+  ): Promise<R> {
+    const versionAtStart = dataVersion;
+    const hit = analyticsCache.get(cacheKey);
+    if (hit) {
+      analyticsCache.delete(cacheKey);
+      analyticsCache.set(cacheKey, hit);
+      return hit as R;
+    }
+    const result = await compute();
+    if (dataVersion === versionAtStart) {
+      if (analyticsCache.size >= MAX_ANALYTICS_CACHE) {
+        const oldestKey = analyticsCache.keys().next().value;
+        if (oldestKey !== undefined) analyticsCache.delete(oldestKey);
+      }
+      analyticsCache.set(cacheKey, result);
+    }
+    return result;
+  }
+
   const adapter: LocalApiAdapter = {
     mode: 'mobile',
     platform,
@@ -75,6 +114,7 @@ export function createMobileBackendAdapter(options: CreateMobileBackendOptions):
     getSyncState: () => syncManager.getSyncState(),
     getAppVersion,
     clearLocalData: async () => {
+      invalidateAnalyticsCache();
       await syncManager.clearLocalData();
     },
 
@@ -104,7 +144,9 @@ export function createMobileBackendAdapter(options: CreateMobileBackendOptions):
       // --- Dashboard & Analytics ---
       if (method === 'GET' && path === '/api/dashboard/today') {
         const [overview, creds, syncStatus] = await Promise.all([
-          buildDailyOverviewAsync(store, today, timeZone),
+          getOrComputeAnalytics(`day:${today}:${timeZone}`, () =>
+            buildDailyOverviewAsync(store, today, timeZone),
+          ),
           credentials.loadCredentials(),
           store.getSyncStatus(),
         ]);
@@ -136,7 +178,9 @@ export function createMobileBackendAdapter(options: CreateMobileBackendOptions):
           throw new Error('Invalid date format. Expected YYYY-MM-DD.');
         }
         const [overview, creds, syncStatus] = await Promise.all([
-          buildDailyOverviewAsync(store, date, timeZone),
+          getOrComputeAnalytics(`day:${date}:${timeZone}`, () =>
+            buildDailyOverviewAsync(store, date, timeZone),
+          ),
           credentials.loadCredentials(),
           store.getSyncStatus(),
         ]);
@@ -150,7 +194,9 @@ export function createMobileBackendAdapter(options: CreateMobileBackendOptions):
 
       if (method === 'GET' && path === '/api/dashboard/trends') {
         const days = Number(url.searchParams.get('days') ?? 30) || 30;
-        return (await buildTrendsAsync(store, days, today, 'default', timeZone)) as T;
+        return (await getOrComputeAnalytics(`trends:${days}:${today}:${timeZone}`, () =>
+          buildTrendsAsync(store, days, today, 'default', timeZone),
+        )) as T;
       }
 
       // --- Mi Fitness Account ---
@@ -322,6 +368,7 @@ export function createMobileBackendAdapter(options: CreateMobileBackendOptions):
 
       if (method === 'PUT' && path === '/api/settings') {
         const updated = await store.saveUserProfile(body as Partial<UserProfileSettings>);
+        invalidateAnalyticsCache();
         syncManager.notifySettingsChanged();
         return { ok: true, profile: updated } as T;
       }

@@ -1,9 +1,9 @@
 import { App } from '@capacitor/app';
 import { Capacitor, SystemBars, SystemBarsStyle } from '@capacitor/core';
 import { SplashScreen } from '@capacitor/splash-screen';
-import type { Theme } from '@miband-pulse/web';
+import type { ThemeMode } from '@miband-pulse/core';
 
-export function syncNativeStatusBar(theme: Theme): void {
+export function syncNativeStatusBar(theme: ThemeMode): void {
   if (!Capacitor.isNativePlatform()) return;
   const style = theme === 'dark' ? SystemBarsStyle.Dark : SystemBarsStyle.Light;
   // Capacitor 8 built-in SystemBars updates both status bar and Android navigation bar,

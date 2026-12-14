@@ -2,8 +2,6 @@ import { discoverRegion, refreshSession } from '../miclient/auth.js';
 import { MiAuthExpiredError, MiDataClient } from '../miclient/client.js';
 import { fetchHttpTransport, MiHttpTransport } from '../miclient/http.js';
 import {
-  floorToLocalHourSec,
-  formatDateInTz,
   parseCaloriesRecords,
   parseHeartRateSamples,
   parseRestingHeartRateSamples,
@@ -15,6 +13,7 @@ import {
 } from '../miclient/parsers.js';
 import { MiCredentials, normalizeMiRegion } from '../miclient/types.js';
 import { ParsedSyncBatch } from '../storage/types.js';
+import { floorToLocalHourSec, formatDateInTz } from '../time/index.js';
 
 const INCREMENTAL_OVERLAP_SEC = 6 * 3600;
 const LOW_FREQ_MIN_WINDOW_SEC = 2 * 86_400;
