@@ -1,4 +1,4 @@
-const CACHE_NAME = 'miband-pulse-shell-v6';
+const CACHE_NAME = 'miband-pulse-shell-v7';
 
 function getScopeBaseUrl() {
   const scope = (self.registration && self.registration.scope) || self.location.href;
@@ -53,11 +53,17 @@ self.addEventListener('fetch', (event) => {
       caches.open(CACHE_NAME).then(async (cache) => {
         const cached = await cache.match(event.request);
         if (cached) return cached;
-        const res = await fetch(event.request);
-        if (res.status === 200 && res.type === 'basic') {
-          event.waitUntil(cache.put(event.request, res.clone()).catch(() => undefined));
+        try {
+          const res = await fetch(event.request);
+          const ct = (res.headers.get('content-type') || '').toLowerCase();
+          // Never cache SPA HTML fallback pages under JS/CSS asset URLs.
+          if (res.status === 200 && res.type === 'basic' && !ct.includes('text/html')) {
+            event.waitUntil(cache.put(event.request, res.clone()).catch(() => undefined));
+          }
+          return res;
+        } catch {
+          return Response.error();
         }
-        return res;
       }),
     );
     return;

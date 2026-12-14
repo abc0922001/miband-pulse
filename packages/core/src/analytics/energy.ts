@@ -146,24 +146,45 @@ export function calculateHrEnergy(
     calculateBmrKcal({ ...profile, age: safeAge, heightCm: safeHeight }) ?? 1500;
   const bmrPerMin = bmrDay / 1440;
 
-  let isStrictlyIncreasing = true;
-  for (let i = 1; i < samples.length; i++) {
-    if (samples[i].timestamp <= samples[i - 1].timestamp) {
-      isStrictlyIncreasing = false;
+  let isCleanAndStrictlyIncreasing = true;
+  for (let i = 0; i < samples.length; i++) {
+    const s = samples[i];
+    if (
+      !Number.isFinite(s.timestamp) ||
+      s.timestamp < 0 ||
+      !Number.isFinite(s.bpm) ||
+      s.bpm < 25 ||
+      s.bpm > 240
+    ) {
+      isCleanAndStrictlyIncreasing = false;
+      break;
+    }
+    if (i > 0 && s.timestamp <= samples[i - 1].timestamp) {
+      isCleanAndStrictlyIncreasing = false;
       break;
     }
   }
   let sorted: HeartRateSample[];
-  if (isStrictlyIncreasing) {
+  if (isCleanAndStrictlyIncreasing) {
     sorted = samples;
   } else {
     const deduped = new Map<number, HeartRateSample>();
     for (const s of samples) {
+      if (
+        !Number.isFinite(s.timestamp) ||
+        s.timestamp < 0 ||
+        !Number.isFinite(s.bpm) ||
+        s.bpm < 25 ||
+        s.bpm > 240
+      ) {
+        continue;
+      }
       const prev = deduped.get(s.timestamp);
       if (!prev || s.bpm > prev.bpm) deduped.set(s.timestamp, s);
     }
     sorted = [...deduped.values()].sort((a, b) => a.timestamp - b.timestamp);
   }
+  if (sorted.length === 0) return null;
 
   const normalizeIntervals = (ivs?: SleepInterval[]): SleepInterval[] | null =>
     ivs && ivs.length > 0
@@ -250,7 +271,9 @@ export function calculateHrEnergy(
       }
     }
     if (!inNonStepWorkout) {
-      steppingActiveMinutes += dtMin;
+      // Scale step deduction by the same Flex-HR ramp applied to hrActiveKcal so active calories
+      // stay smooth and monotonic across the Flex-HR threshold instead of dropping sharply.
+      steppingActiveMinutes += dtMin * ramp;
     }
   }
 

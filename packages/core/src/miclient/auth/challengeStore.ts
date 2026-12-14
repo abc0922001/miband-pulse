@@ -107,7 +107,7 @@ export class InMemoryAuthChallengeStore implements AuthChallengeStore {
         this.sessions.delete(id);
       }
     }
-    while (this.sessions.size >= this.maxEntries) {
+    while (this.sessions.size > this.maxEntries) {
       const oldestKey = this.sessions.keys().next().value;
       if (!oldestKey) break;
       this.sessions.delete(oldestKey);
@@ -121,6 +121,13 @@ export class InMemoryAuthChallengeStore implements AuthChallengeStore {
 
   set(challengeId: string, session: PendingSession): void {
     this.prune();
+    if (!this.sessions.has(challengeId)) {
+      while (this.sessions.size >= this.maxEntries) {
+        const oldestKey = this.sessions.keys().next().value;
+        if (!oldestKey) break;
+        this.sessions.delete(oldestKey);
+      }
+    }
     this.sessions.set(challengeId, session);
   }
 

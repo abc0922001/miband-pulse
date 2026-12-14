@@ -108,8 +108,9 @@ const METRIC_SPECS: readonly MetricSpec[] = [
     polarity: 'higher_better',
     deadband: 10,
     decimals: 0,
+    // Match sleep.ts overnight threshold (>= 3h) so nap-only days never pollute 7D/30D sleep baselines.
     extract: (p) =>
-      Number.isFinite(p.sleepDurationMin) && p.sleepDurationMin > 0 ? p.sleepDurationMin : null,
+      Number.isFinite(p.sleepDurationMin) && p.sleepDurationMin >= 180 ? p.sleepDurationMin : null,
   },
   {
     key: 'spo2',

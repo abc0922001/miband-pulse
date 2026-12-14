@@ -338,6 +338,9 @@ export class BearerAuthManager {
         if (personalUid) {
           const user = this.db.getUserById(personalUid);
           if (user) {
+            if (this.isAuthRequired() && !this.userHasEffectivePassword(user)) {
+              return null;
+            }
             return { userId: user.id, role: user.role, authMethod: 'personal_token' };
           }
         }

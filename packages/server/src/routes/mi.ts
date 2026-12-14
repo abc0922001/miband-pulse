@@ -2,6 +2,7 @@ import type { Hono } from 'hono';
 import {
   ALL_MI_REGIONS,
   cancelAuthChallenge,
+  cancelAuthChallengesForOwner,
   discoverRegion,
   EMPTY_SYNC_STATUS,
   getAuthChallengeOwner,
@@ -21,25 +22,31 @@ export function registerMiRoutes(app: Hono<AppEnv>, deps: RouteDeps): void {
   /**
    * Shared completion handler after password or OTP login succeeds:
    * discovers the active regional shard, clears previous health metrics ONLY when switching
-   * to a different Xiaomi account (`userId` changed), persists credentials, and triggers
-   * the two-phase initial sync.
+   * to a different Xiaomi account (`userId` changed — tracked across logout via `last_mi_user_id`),
+   * persists credentials, and triggers the two-phase initial sync.
    */
   const completeMiLogin = async (userId: string, credentials: MiCredentials) => {
     const region = await discoverRegion(credentials);
     const saved: MiCredentials = { ...credentials, region };
-    const prevCreds = db.loadMiCredentials(userId);
+    const prevMiUserId = db.getLastMiUserId(userId);
     const switchedMiAccount = Boolean(
-      prevCreds?.userId && saved.userId && prevCreds.userId !== saved.userId,
+      prevMiUserId && saved.userId && prevMiUserId !== saved.userId,
     );
 
     scheduler.invalidateUserSync(userId);
     if (switchedMiAccount) {
       db.clearHealthMetrics(userId);
+      db.clearStableDeviceId(userId);
       db.saveSyncStatus({ ...EMPTY_SYNC_STATUS }, userId);
     }
     db.saveMiCredentials(saved, userId);
     scheduler.resetAuthStatus(userId);
-    void scheduler.syncInitial(userId);
+    void scheduler.syncInitial(userId).catch((err) => {
+      console.error(
+        '[MiBand Pulse] Initial sync failed unexpectedly:',
+        err instanceof Error ? err.message : String(err),
+      );
+    });
     return saved;
   };
 
@@ -101,6 +108,7 @@ export function registerMiRoutes(app: Hono<AppEnv>, deps: RouteDeps): void {
     const miLimitKey = `mi:${userId}:${resolveClientIpKey(c, Boolean(config.trustProxy))}`;
     const miLimit = auth.checkRateLimit(miLimitKey);
     if (!miLimit.allowed) {
+      c.header('Retry-After', String(miLimit.retryAfterSec));
       return c.json(
         { error: `Too many failed attempts. Retry in ${miLimit.retryAfterSec}s.` },
         429,
@@ -170,6 +178,7 @@ export function registerMiRoutes(app: Hono<AppEnv>, deps: RouteDeps): void {
     const otpLimitKey = `mi-otp:${userId}:${resolveClientIpKey(c, Boolean(config.trustProxy))}`;
     const otpLimit = auth.checkRateLimit(otpLimitKey);
     if (!otpLimit.allowed) {
+      c.header('Retry-After', String(otpLimit.retryAfterSec));
       return c.json(
         { error: `Too many verification attempts. Retry in ${otpLimit.retryAfterSec}s.` },
         429,
@@ -218,6 +227,7 @@ export function registerMiRoutes(app: Hono<AppEnv>, deps: RouteDeps): void {
     const resendLimitKey = `mi-otp-resend:${userId}:${resolveClientIpKey(c, Boolean(config.trustProxy))}`;
     const resendLimit = auth.checkRateLimit(resendLimitKey);
     if (!resendLimit.allowed) {
+      c.header('Retry-After', String(resendLimit.retryAfterSec));
       return c.json(
         { error: `Too many OTP resend requests. Retry in ${resendLimit.retryAfterSec}s.` },
         429,
@@ -268,6 +278,7 @@ export function registerMiRoutes(app: Hono<AppEnv>, deps: RouteDeps): void {
   app.post('/api/mi/logout', (c) => {
     const userId = c.get('userId');
     scheduler.invalidateUserSync(userId);
+    cancelAuthChallengesForOwner(userId, challengeStore);
     db.clearMiCredentials(userId);
     const prevStatus = db.getSyncStatus(userId);
     if (prevStatus.lastSyncStatus === 'syncing') {

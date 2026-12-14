@@ -60,6 +60,7 @@ async function validateAndHashPasswordChange(
       const clientKey = `pw:${actorUserId}:${resolveClientIpKey(c, Boolean(config.trustProxy))}`;
       const limit = auth.checkRateLimit(clientKey);
       if (!limit.allowed) {
+        c.header('Retry-After', String(limit.retryAfterSec));
         return {
           ok: false,
           status: 429,
@@ -154,7 +155,9 @@ export function registerUserRoutes(app: Hono<AppEnv>, deps: RouteDeps): void {
       db.updateUser(userId, {
         ...(displayName !== undefined ? { displayName } : {}),
         ...(username !== undefined ? { username } : {}),
-        ...(nextPasswordHash !== undefined ? { passwordHash: nextPasswordHash } : {}),
+        ...(nextPasswordHash !== undefined
+          ? { passwordHash: nextPasswordHash, expectedPasswordHash: user.passwordHash }
+          : {}),
       });
       const updated = db.getUserById(userId)!;
       const issued = nextPasswordHash !== undefined ? auth.issueSessionToken(updated) : null;
@@ -164,6 +167,9 @@ export function registerUserRoutes(app: Hono<AppEnv>, deps: RouteDeps): void {
         ...(issued ? { token: issued.token, expiresAt: issued.expiresAt } : {}),
       });
     } catch (err) {
+      if (err instanceof Error && err.name === 'PasswordConflictError') {
+        return c.json({ error: err.message }, 409);
+      }
       return c.json({ error: (err as Error).message }, 400);
     }
   });

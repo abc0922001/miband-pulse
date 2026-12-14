@@ -110,6 +110,7 @@ public class MiSecureStoragePlugin: CAPPlugin, CAPBridgedPlugin {
             call.reject("Keychain write failed (OSStatus \(status)).", "KEYCHAIN_ERROR")
             return
         }
+        UserDefaults.standard.set(true, forKey: installSentinelKey)
         call.resolve(["value": true])
     }
 

@@ -44,7 +44,7 @@ Useful options:
 - `--max-height-drift 36`: customize the allowed height spread across locales (default `42px`).
 - `--json`: emit machine-readable JSON output.
 
-What the DOM auditor checks automatically across `today`, `trends`, `settings` (mobile `390px` + desktop `1280px`) and the landing page (`390px` + `1280px`):
+What the DOM auditor checks automatically across `today`, `trends`, `activity`, `settings` (mobile `390px` + desktop `1280px`) and the landing page (`390px` + `1280px`):
 1. **Horizontal overflow**: `documentElement.scrollWidth <= window.innerWidth`.
 2. **Badge / pill single-line integrity**: uses `Range.getClientRects()` on every `span.rounded-full`, `.ver-pill`, `.nightly-pill`, `.selfhost-pill`, and `.pill` to ensure zero multi-line text wraps.
 3. **Action button wrapping**: verifies compact `<button>` / `.btn` elements stay single-line without awkward text wraps.

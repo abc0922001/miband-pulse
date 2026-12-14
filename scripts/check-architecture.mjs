@@ -37,47 +37,68 @@ function rel(filePath) {
   return path.relative(ROOT, filePath).replace(/\\/g, '/');
 }
 
-// 1. Mobile native layer must never import @miband-pulse/web
+function stripComments(text) {
+  // Single pass: preserve string/template literals intact while stripping // and /* */ comments
+  // so URLs like 'https://...' inside strings never truncate the rest of the line.
+  return text.replace(
+    /\/\*[\s\S]*?\*\/|\/\/[^\r\n]*|'(?:\\.|[^'\\\r\n])*'|"(?:\\.|[^"\\\r\n])*"|`(?:\\.|[^`\\])*`/g,
+    (m) => (m.startsWith('/') ? '' : m),
+  );
+}
+
+function stripCommentsAndStrings(text) {
+  // Single pass: strip comments AND string/template literals safely.
+  return text.replace(
+    /\/\*[\s\S]*?\*\/|\/\/[^\r\n]*|'(?:\\.|[^'\\\r\n])*'|"(?:\\.|[^"\\\r\n])*"|`(?:\\.|[^`\\])*`/g,
+    (m) => (m.startsWith('/') ? '' : '""'),
+  );
+}
+
+// 1. Mobile native layer must never import @miband-pulse/web (static, dynamic, or relative)
+const mobileWebImportRe =
+  /(?:(?:from|import)\s*['"]|import\s*\(\s*['"]|require\s*\(\s*['"])(?:@miband-pulse\/web(?:\/|['"])|(?:\.\.\/)+web(?:\/|['"]))/;
 for (const file of walkTs(path.join(ROOT, 'packages/mobile/src/native'))) {
-  const text = fs.readFileSync(file, 'utf8');
-  if (/from\s+['"]@miband-pulse\/web(?:\/|['"])/.test(text)) {
+  const text = stripComments(fs.readFileSync(file, 'utf8'));
+  if (mobileWebImportRe.test(text)) {
     failures.push(`[mobile-boundary] ${rel(file)} imports @miband-pulse/web`);
   }
 }
 
-// 2. Core analytics & storage must never depend on miclient
+// 2. Core analytics & storage must never depend on miclient (static, dynamic, with or without trailing slash)
+const miClientImportRe =
+  /(?:(?:from|import)\s*['"]|import\s*\(\s*['"]|require\s*\(\s*['"])(?:\.\.\/)+miclient(?:\/|['"]|\.js['"])/;
 for (const subdir of ['analytics', 'storage']) {
   for (const file of walkTs(path.join(ROOT, 'packages/core/src', subdir))) {
-    const text = fs.readFileSync(file, 'utf8');
-    if (/from\s+['"]\.\.\/miclient\//.test(text)) {
-      failures.push(`[core-layer] ${rel(file)} imports from ../miclient/`);
+    const text = stripComments(fs.readFileSync(file, 'utf8'));
+    if (miClientImportRe.test(text)) {
+      failures.push(`[core-layer] ${rel(file)} imports from ../miclient`);
     }
   }
 }
 
 // 3. Core must stay runtime-agnostic (no browser-only DOM globals)
+const browserGlobalRe =
+  /(?:(?<![.\w$])|(?<=\bglobalThis\.))(window|document|localStorage|sessionStorage)\b(?!\s*:)/;
 const coreFiles = walkTs(path.join(ROOT, 'packages/core/src'));
 for (const file of coreFiles) {
   const text = fs.readFileSync(file, 'utf8');
-  const stripped = text
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/\/\/.*$/gm, '')
-    .replace(/(['"`])(?:\\.|(?!\1)[^\\])*\1/g, '');
-  const m = stripped.match(/\b(window|document|localStorage|sessionStorage)\b/);
+  const stripped = stripCommentsAndStrings(text);
+  const m = stripped.match(browserGlobalRe);
   if (m) {
     failures.push(`[core-portable] ${rel(file)} references browser global "${m[1]}"`);
   }
 }
 
-// 4. Zero circular relative imports in packages/core/src
+// 4. Zero circular relative imports in packages/core/src (static and dynamic)
 const coreGraph = new Map();
-const importRe = /(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?['"](\.[^'"]+)['"]/g;
+const importRe =
+  /(?:(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?['"](\.[^'"]+)['"]|import\s*\(\s*['"](\.[^'"]+)['"]\s*\))/g;
 for (const file of coreFiles) {
-  const text = fs.readFileSync(file, 'utf8');
+  const text = stripComments(fs.readFileSync(file, 'utf8'));
   const deps = [];
   let match;
   while ((match = importRe.exec(text)) !== null) {
-    const spec = match[1];
+    const spec = match[1] ?? match[2];
     const base = path.resolve(path.dirname(file), spec.replace(/\.js$/, '.ts'));
     const candidate = fs.existsSync(base)
       ? base
@@ -119,7 +140,7 @@ for (const pkg of ['packages/server/src', 'packages/mobile/src']) {
   for (const file of walkTs(path.join(ROOT, pkg))) {
     const r = rel(file);
     if (r === 'packages/server/src/storage/migrations.ts') continue;
-    const text = fs.readFileSync(file, 'utf8');
+    const text = stripComments(fs.readFileSync(file, 'utf8'));
     if (metricTableDdlRe.test(text)) {
       failures.push(`[ddl-drift] ${r} defines metric table DDL outside core/src/storage/schema.ts`);
     }

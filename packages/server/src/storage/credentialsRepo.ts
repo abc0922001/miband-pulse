@@ -16,6 +16,9 @@ export class CredentialsRepository {
     this.kv.runInTransaction(() => {
       this.kv.setUserKv(userId, 'mi_credentials', encrypted);
       this.kv.setUserKv(userId, 'mi_device_id', creds.deviceId);
+      if (creds.userId) {
+        this.kv.setUserKv(userId, 'last_mi_user_id', creds.userId);
+      }
     });
     this.onMutate(userId);
   }
@@ -25,6 +28,9 @@ export class CredentialsRepository {
     const encrypted = encryptString(JSON.stringify(creds), this.masterKey);
     this.kv.setUserKv(userId, 'mi_credentials', encrypted);
     this.kv.setUserKv(userId, 'mi_device_id', creds.deviceId);
+    if (creds.userId) {
+      this.kv.setUserKv(userId, 'last_mi_user_id', creds.userId);
+    }
   }
 
   hasMiCredentials(userId = DEFAULT_USER_ID): boolean {
@@ -45,11 +51,23 @@ export class CredentialsRepository {
   }
 
   clearMiCredentials(userId = DEFAULT_USER_ID): void {
+    // Intentionally keep `last_mi_user_id` so re-binding a different Xiaomi account
+    // after logout still clears the prior Xiaomi account's health telemetry.
     this.kv.deleteUserKv(userId, 'mi_credentials');
     this.onMutate(userId);
   }
 
+  getLastMiUserId(userId = DEFAULT_USER_ID): string | null {
+    const stored = this.kv.getUserKv(userId, 'last_mi_user_id');
+    if (stored) return stored;
+    return this.loadMiCredentials(userId)?.userId ?? null;
+  }
+
   getStableDeviceId(userId = DEFAULT_USER_ID): string | null {
     return this.kv.getUserKv(userId, 'mi_device_id');
+  }
+
+  clearStableDeviceId(userId = DEFAULT_USER_ID): void {
+    this.kv.deleteUserKv(userId, 'mi_device_id');
   }
 }

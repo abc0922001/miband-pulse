@@ -93,7 +93,7 @@ Install MiBand Pulse directly on your phone with **no NAS, Docker, or backend se
 
 ### First-Time Mi Account Setup
 1. Open **Settings → Mi Fitness Account**, enter your Xiaomi Email/Phone/ID and Password, and tap **Sign In to Mi Account**.
-2. Complete **Email OTP (2FA)** or **Captcha** inline if Xiaomi prompts for verification.
+2. Complete **Email or SMS OTP (2FA)** or **Captcha** inline if Xiaomi prompts for verification.
 3. MiBand Pulse auto-detects your regional Mi Health shard (e.g. `sg`, `cn`, `us`, `de`, `ru`, `i2`), pulls today's metrics in seconds, and finishes a **60-day background backfill** for your personal baselines.
 
 <details>
@@ -146,7 +146,7 @@ Start with `docker compose up -d` and open `http://localhost:3000`.
 ## Privacy & Security
 
 - **Zero third-party health servers:** Your Mi credentials and health data connect **only** to official Xiaomi endpoints (`account.xiaomi.com`, `sts-hlth.io.mi.com`, `hlth.io.mi.com`, `*.hlth.io.mi.com`). Mobile `MiHttpPlugin` enforces HTTPS + domain allowlisting and strips auth headers across redirects.
-- **Encrypted at rest:** Xiaomi session tokens are encrypted using **Android Keystore (AES-256-GCM) / iOS device-only Keychain** (excluded from backups) on mobile, or **AES-256-GCM** SQLite encryption on self-hosted servers. Your Xiaomi password is never saved to disk.
+- **Encrypted credentials at rest:** Xiaomi session tokens are encrypted using **Android Keystore (AES-256-GCM) / iOS device-only Keychain** (excluded from backups) on mobile, or **AES-256-GCM** encrypted credential storage inside SQLite on self-hosted servers (using a local `0600` secret key). Your Xiaomi password is never saved to disk.
 - **Optional cookieless usage stats:** To count active installs and upgrades, the app sends anonymous heartbeats to [Umami](https://umami.is/) — `install` once on first open, `app_updated` once per version upgrade (`from_version` → `version`), and (once Xiaomi setup & sync finish) at most one `daily_active` per day and one `monthly_active` per month — tagged with a **random install ID** generated locally (self-hosted servers use one random instance ID). `daily_active` includes platform, normalized app version (e.g. `0.2.3` or `0.2.3-nightly`), UI language/theme, screen resolution, Mi cloud region, resolved public wearable model name (e.g. `Xiaomi Smart Band 11 NFC`, or whitelisted `miwear.watch.*` slug fallback — never serial/MAC/nickname), 7-day workout count, whether overnight HRV is available, and a coarse install-age bucket. Ad-hoc events report Mi login step outcomes (`success` / `challenge` / coarse error category), deduplicated sync error categories, and manual region switches. Requests go directly to Umami Cloud first and only fall back to an author-hosted Cloudflare Workers relay (`mp-edge.chiehmin18.workers.dev`) forwarding the identical anonymous payload when Umami Cloud is unreachable. No cookies, and never any Xiaomi ID, email, device serial/MAC, or raw health data. The app also checks GitHub Releases for updates. You can toggle off anonymous analytics anytime in **Settings**.
 
 ---

@@ -59,13 +59,23 @@ export class PulseDatabase implements PulseDataReader {
 
   constructor(dbPath: string, masterKey: Buffer) {
     if (dbPath !== ':memory:') {
-      fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+      fs.mkdirSync(path.dirname(dbPath), { recursive: true, mode: 0o700 });
     }
     this.db = new DatabaseSync(dbPath);
+    // Set busy_timeout BEFORE journal_mode = WAL so brief startup contention does not fail immediately.
+    this.db.exec('PRAGMA busy_timeout = 5000;');
     this.db.exec('PRAGMA journal_mode = WAL;');
     this.db.exec('PRAGMA synchronous = NORMAL;');
-    this.db.exec('PRAGMA busy_timeout = 5000;');
     this.db.exec('PRAGMA foreign_keys = ON;');
+    if (dbPath !== ':memory:') {
+      for (const file of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
+        try {
+          if (fs.existsSync(file)) fs.chmodSync(file, 0o600);
+        } catch {
+          // Best-effort permission hardening
+        }
+      }
+    }
 
     const bump = (userId: string) => this.bumpDataVersion(userId);
     const onDeleteUser = (userId: string) => {
@@ -167,6 +177,7 @@ export class PulseDatabase implements PulseDataReader {
       displayName?: string;
       passwordHash?: string | null;
       role?: UserRole;
+      expectedPasswordHash?: string | null;
     },
   ): UserRecord {
     return this.users.updateUser(id, patch);
@@ -233,8 +244,16 @@ export class PulseDatabase implements PulseDataReader {
     this.credentials.clearMiCredentials(userId);
   }
 
+  getLastMiUserId(userId = DEFAULT_USER_ID): string | null {
+    return this.credentials.getLastMiUserId(userId);
+  }
+
   getStableDeviceId(userId = DEFAULT_USER_ID): string | null {
     return this.credentials.getStableDeviceId(userId);
+  }
+
+  clearStableDeviceId(userId = DEFAULT_USER_ID): void {
+    this.credentials.clearStableDeviceId(userId);
   }
 
   // --- Metrics Writes & Maintenance ---

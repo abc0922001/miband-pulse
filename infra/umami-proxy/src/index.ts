@@ -60,6 +60,7 @@ export default {
       try {
         const upstream = await fetch(UPSTREAM_SCRIPT_URL, {
           method: 'GET',
+          redirect: 'manual',
           signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
           cf: {
             cacheTtlByStatus: { '200-299': 3600, '400-599': 0 },
@@ -71,25 +72,28 @@ export default {
         headers.set('Content-Type', 'application/javascript; charset=utf-8');
         headers.set('Access-Control-Allow-Origin', '*');
         headers.set('X-Content-Type-Options', 'nosniff');
+        const scriptOk = upstream.status === 200;
         headers.set(
           'Cache-Control',
-          upstream.ok
+          scriptOk
             ? 'public, max-age=3600, stale-while-revalidate=86400, stale-if-error=86400'
             : 'no-store',
         );
 
-        const isNullBody = request.method === 'HEAD' || NULL_BODY_STATUSES.has(upstream.status);
-        if (isNullBody) {
+        if (!scriptOk) {
           await upstream.body?.cancel();
-          return new Response(null, { status: upstream.status, headers });
+          return new Response(request.method === 'HEAD' ? null : '/* upstream unavailable */', {
+            status: 502,
+            headers,
+          });
         }
-        if (!upstream.ok) {
+        if (request.method === 'HEAD') {
           await upstream.body?.cancel();
-          return new Response('/* upstream unavailable */', { status: 502, headers });
+          return new Response(null, { status: 200, headers });
         }
 
         return new Response(upstream.body, {
-          status: upstream.status,
+          status: 200,
           headers,
         });
       } catch (err) {
@@ -219,21 +223,35 @@ export default {
       try {
         const upstream = await fetch(UPSTREAM_COLLECT_URL, {
           method: 'POST',
+          redirect: 'manual',
           headers: forwardHeaders,
           body: rawBody,
           signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
         });
 
         const respHeaders = new Headers();
-        const upstreamCt = upstream.headers.get('content-type');
-        if (upstreamCt) respHeaders.set('content-type', upstreamCt);
+        respHeaders.set('content-type', 'application/json; charset=utf-8');
         respHeaders.set('cache-control', 'no-store');
         respHeaders.set('x-content-type-options', 'nosniff');
         withCors(respHeaders);
 
+        if (upstream.status >= 300 && upstream.status < 400) {
+          await upstream.body?.cancel();
+          return new Response(JSON.stringify({ error: 'upstream redirect rejected' }), {
+            status: 502,
+            headers: respHeaders,
+          });
+        }
         if (NULL_BODY_STATUSES.has(upstream.status)) {
           await upstream.body?.cancel();
           return new Response(null, { status: upstream.status, headers: respHeaders });
+        }
+        if (!upstream.ok) {
+          await upstream.body?.cancel();
+          return new Response(JSON.stringify({ error: 'upstream rejected event' }), {
+            status: upstream.status >= 500 ? 502 : upstream.status,
+            headers: respHeaders,
+          });
         }
 
         return new Response(upstream.body, {

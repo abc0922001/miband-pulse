@@ -442,18 +442,56 @@ export function calculateOvernightHrDip(
   const occupiedSec = bins.size * BIN_SEC;
   if (occupiedSec < spanSec * 0.5) return null;
 
+  // Require HR coverage across both halves of the sleep window so a dead battery or
+  // mid-night removal (e.g., 0 samples in hours 4-8) cannot falsely emit 'early'.
+  const midBin = numBins / 2;
+  let firstHalfBins = 0;
+  let secondHalfBins = 0;
+  for (const idx of binIndices) {
+    if (idx < midBin) firstHalfBins += 1;
+    else secondHalfBins += 1;
+  }
+  const earliestBin = binIndices[0];
+  const latestBin = binIndices[binIndices.length - 1];
+  if (
+    firstHalfBins < 2 ||
+    secondHalfBins < 2 ||
+    earliestBin > Math.floor((numBins - 1) * 0.35) ||
+    latestBin < Math.ceil((numBins - 1) * 0.65)
+  ) {
+    return null;
+  }
+
   const medianOf = (vals: number[]): number => {
     const sorted = [...vals].sort((a, b) => a - b);
     const mid = Math.floor(sorted.length / 2);
     return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
   };
 
+  const rawMedians = new Map<number, number>();
+  for (const idx of binIndices) {
+    rawMedians.set(idx, medianOf(bins.get(idx)!));
+  }
+
   let bestBin = binIndices[0];
   let bestBpm = Infinity;
   for (const idx of binIndices) {
-    const med = medianOf(bins.get(idx)!);
-    if (med < bestBpm) {
-      bestBpm = med;
+    const vals = bins.get(idx)!;
+    let smoothed = rawMedians.get(idx)!;
+    // In 10-15 min periodic monitoring modes, a bin can hold a single sample; apply a 3-bin
+    // running median with immediate neighbors so one loose-strap PPG dip cannot win the nadir.
+    if (vals.length < 2) {
+      const neighbors: number[] = [smoothed];
+      const prevMed = rawMedians.get(idx - 1);
+      const nextMed = rawMedians.get(idx + 1);
+      if (prevMed != null) neighbors.push(prevMed);
+      if (nextMed != null) neighbors.push(nextMed);
+      if (neighbors.length >= 2) {
+        smoothed = medianOf(neighbors);
+      }
+    }
+    if (smoothed < bestBpm) {
+      bestBpm = smoothed;
       bestBin = idx;
     }
   }
@@ -579,10 +617,22 @@ export function calculateSleepAnalysis(
       const totalBedMin = primaryDurationMin + inSegmentAwake + splitGapAwakeMin;
       weightedEff = Math.max(0, Math.min(100, Math.round((primaryDurationMin / totalBedMin) * 100)));
     } else {
-      weightedEff = Math.round(
-        qualitySessions.reduce((acc, s) => acc + s.efficiency * s.durationMin, 0) /
-          primaryDurationMin,
-      );
+      const rawDurSum = qualitySessions.reduce((acc, s) => acc + Math.max(0, s.durationMin), 0);
+      weightedEff =
+        rawDurSum > 0
+          ? Math.max(
+              0,
+              Math.min(
+                100,
+                Math.round(
+                  qualitySessions.reduce(
+                    (acc, s) => acc + s.efficiency * Math.max(0, s.durationMin),
+                    0,
+                  ) / rawDurSum,
+                ),
+              ),
+            )
+          : 0;
     }
   }
 

@@ -49,11 +49,17 @@ export const RecoveryStrainChart = memo(function RecoveryStrainChart({
     const plotRight = W - padR - barW / 2;
     const toX = (idx: number) =>
       points.length <= 1 ? W / 2 : plotLeft + (idx / (points.length - 1)) * (plotRight - plotLeft);
-    const toY = (pct: number) => H - padY - (Math.max(0, Math.min(100, pct)) / 100) * (H - padY * 2);
+    const toY = (pct: number) => {
+      const safe = Number.isFinite(pct) ? pct : 0;
+      return H - padY - (Math.max(0, Math.min(100, safe)) / 100) * (H - padY * 2);
+    };
 
     let strainPath = '';
     points.forEach((p, idx) => {
-      strainPath += `${idx === 0 ? 'M' : 'L'} ${toX(idx).toFixed(1)} ${toY(p.strainPct).toFixed(1)} `;
+      if (!Number.isFinite(p.strainPct)) return;
+      const prev = points[idx - 1];
+      const cmd = strainPath === '' || !prev || !Number.isFinite(prev.strainPct) ? 'M' : 'L';
+      strainPath += `${cmd} ${toX(idx).toFixed(1)} ${toY(p.strainPct).toFixed(1)} `;
     });
     const allIndices = points.map((_, i) => i);
 
@@ -88,11 +94,14 @@ export const RecoveryStrainChart = memo(function RecoveryStrainChart({
           <span className="text-zinc-500 dark:text-zinc-400">{activePoint.date.slice(5)}</span>
           <span className="mx-1.5 text-zinc-300 dark:text-zinc-600">·</span>
           <span className={recoveryZoneTextCls(activePoint.recoveryZone)}>
-            {recoveryLabel} {activePoint.recoveryScore != null ? `${activePoint.recoveryScore}%` : '—'}
+            {recoveryLabel}{' '}
+            {activePoint.recoveryScore != null && Number.isFinite(activePoint.recoveryScore)
+              ? `${activePoint.recoveryScore}%`
+              : '—'}
           </span>
           <span className="mx-1.5 text-zinc-300 dark:text-zinc-600">·</span>
           <span className="text-cyan-600 dark:text-cyan-400">
-            {strainLabel} {activePoint.strainPct}%
+            {strainLabel} {Number.isFinite(activePoint.strainPct) ? `${activePoint.strainPct}%` : '—'}
           </span>
         </div>
       )}
@@ -122,7 +131,7 @@ export const RecoveryStrainChart = memo(function RecoveryStrainChart({
           </g>
         ))}
         {points.map((p, idx) => {
-          if (p.recoveryScore == null) return null;
+          if (p.recoveryScore == null || !Number.isFinite(p.recoveryScore)) return null;
           const y = toY(p.recoveryScore);
           const isActive = idx === activeIdx;
           return (
@@ -138,8 +147,10 @@ export const RecoveryStrainChart = memo(function RecoveryStrainChart({
             />
           );
         })}
-        <path d={strainPath} fill="none" stroke="#06b6d4" strokeWidth="2.2" strokeLinejoin="round" />
-        {points.length === 1 && (
+        {strainPath && (
+          <path d={strainPath} fill="none" stroke="#06b6d4" strokeWidth="2.2" strokeLinejoin="round" />
+        )}
+        {points.length === 1 && Number.isFinite(points[0].strainPct) && (
           <circle cx={toX(0)} cy={toY(points[0].strainPct)} r="3.5" fill="#06b6d4" />
         )}
         {activePoint && (

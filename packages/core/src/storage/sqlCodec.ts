@@ -75,7 +75,8 @@ export const EMPTY_WORKOUT_ZONES: WorkoutHrZonesSec = {
 export function mapSleepRow(r: RawSleepSqlRow): StoredSleepRow {
   let stages: SleepStage[] = [];
   try {
-    stages = JSON.parse(r.stages_json) as SleepStage[];
+    const parsed: unknown = JSON.parse(r.stages_json);
+    stages = Array.isArray(parsed) ? (parsed as SleepStage[]) : [];
   } catch {
     stages = [];
   }
@@ -106,7 +107,10 @@ export function mapSleepRow(r: RawSleepSqlRow): StoredSleepRow {
 export function mapWorkoutRow(r: RawWorkoutSqlRow): StoredWorkoutRow {
   let zonesSec: WorkoutHrZonesSec = { ...EMPTY_WORKOUT_ZONES };
   try {
-    zonesSec = { ...EMPTY_WORKOUT_ZONES, ...(JSON.parse(r.zones_json) as Partial<WorkoutHrZonesSec>) };
+    const parsed: unknown = JSON.parse(r.zones_json);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      zonesSec = { ...EMPTY_WORKOUT_ZONES, ...(parsed as Partial<WorkoutHrZonesSec>) };
+    }
   } catch {
     // keep default zeros
   }
@@ -146,6 +150,12 @@ export interface UpsertSpec {
   singleRowSql: string;
 }
 
+const EMPTY_WORKOUT_ZONES_JSON = JSON.stringify(EMPTY_WORKOUT_ZONES);
+
+function workoutZonesHasSignal(zones: WorkoutHrZonesSec): boolean {
+  return zones.warmup + zones.fatBurn + zones.aerobic + zones.anaerobic + zones.extreme > 0;
+}
+
 function makeUpsertSpec(
   table: string,
   cols: readonly string[],
@@ -165,6 +175,15 @@ function makeUpsertSpec(
     singleRowSql: `${prefixSql} ${placeholders} ${suffixSql}`,
   };
 }
+
+// Guard expression: incoming sleep row may replace core sleep geometry (end_ts/duration/date)
+// only when it is non-empty, does not downgrade a staged row to an unstaged fragment, and
+// does not truncate a stored full-night sleep by more than 15%.
+const SLEEP_UPDATE_CORE_EXPR = `(
+  excluded.duration_min > 0
+  AND ((excluded.deep_min + excluded.light_min + excluded.rem_min) > 0 OR (sleep_sessions.deep_min + sleep_sessions.light_min + sleep_sessions.rem_min) = 0)
+  AND (sleep_sessions.duration_min <= 0 OR excluded.duration_min >= sleep_sessions.duration_min * 0.85)
+)`;
 
 export function buildMetricUpsertSpecs(multiUser: boolean) {
   return {
@@ -207,15 +226,15 @@ export function buildMetricUpsertSpecs(multiUser: boolean) {
         'tz_offset_min',
       ],
       ['start_ts'],
-      `end_ts = excluded.end_ts,
-       date = CASE WHEN excluded.tz_offset_min IS NOT NULL OR sleep_sessions.tz_offset_min IS NULL THEN excluded.date ELSE sleep_sessions.date END,
-       duration_min = CASE WHEN excluded.duration_min > 0 THEN excluded.duration_min ELSE sleep_sessions.duration_min END,
-       deep_min = CASE WHEN (excluded.deep_min + excluded.light_min + excluded.rem_min) > 0 THEN excluded.deep_min ELSE sleep_sessions.deep_min END,
-       light_min = CASE WHEN (excluded.deep_min + excluded.light_min + excluded.rem_min) > 0 THEN excluded.light_min ELSE sleep_sessions.light_min END,
-       rem_min = CASE WHEN (excluded.deep_min + excluded.light_min + excluded.rem_min) > 0 THEN excluded.rem_min ELSE sleep_sessions.rem_min END,
-       awake_min = CASE WHEN (excluded.deep_min + excluded.light_min + excluded.rem_min) > 0 THEN excluded.awake_min ELSE sleep_sessions.awake_min END,
-       efficiency = CASE WHEN excluded.efficiency > 0 THEN excluded.efficiency ELSE sleep_sessions.efficiency END,
-       stages_json = CASE WHEN length(excluded.stages_json) > 2 THEN excluded.stages_json ELSE sleep_sessions.stages_json END,
+      `end_ts = CASE WHEN ${SLEEP_UPDATE_CORE_EXPR} THEN excluded.end_ts ELSE sleep_sessions.end_ts END,
+       date = CASE WHEN ${SLEEP_UPDATE_CORE_EXPR} AND (excluded.tz_offset_min IS NOT NULL OR sleep_sessions.tz_offset_min IS NULL) THEN excluded.date ELSE sleep_sessions.date END,
+       duration_min = CASE WHEN ${SLEEP_UPDATE_CORE_EXPR} THEN excluded.duration_min ELSE sleep_sessions.duration_min END,
+       deep_min = CASE WHEN (excluded.deep_min + excluded.light_min + excluded.rem_min) > 0 AND (sleep_sessions.duration_min <= 0 OR (sleep_sessions.deep_min + sleep_sessions.light_min + sleep_sessions.rem_min) = 0 OR excluded.duration_min >= sleep_sessions.duration_min * 0.85) THEN excluded.deep_min ELSE sleep_sessions.deep_min END,
+       light_min = CASE WHEN (excluded.deep_min + excluded.light_min + excluded.rem_min) > 0 AND (sleep_sessions.duration_min <= 0 OR (sleep_sessions.deep_min + sleep_sessions.light_min + sleep_sessions.rem_min) = 0 OR excluded.duration_min >= sleep_sessions.duration_min * 0.85) THEN excluded.light_min ELSE sleep_sessions.light_min END,
+       rem_min = CASE WHEN (excluded.deep_min + excluded.light_min + excluded.rem_min) > 0 AND (sleep_sessions.duration_min <= 0 OR (sleep_sessions.deep_min + sleep_sessions.light_min + sleep_sessions.rem_min) = 0 OR excluded.duration_min >= sleep_sessions.duration_min * 0.85) THEN excluded.rem_min ELSE sleep_sessions.rem_min END,
+       awake_min = CASE WHEN (excluded.deep_min + excluded.light_min + excluded.rem_min) > 0 AND (sleep_sessions.duration_min <= 0 OR (sleep_sessions.deep_min + sleep_sessions.light_min + sleep_sessions.rem_min) = 0 OR excluded.duration_min >= sleep_sessions.duration_min * 0.85) THEN excluded.awake_min ELSE sleep_sessions.awake_min END,
+       efficiency = CASE WHEN excluded.efficiency > 0 AND (${SLEEP_UPDATE_CORE_EXPR} OR sleep_sessions.efficiency <= 0) THEN excluded.efficiency ELSE sleep_sessions.efficiency END,
+       stages_json = CASE WHEN length(excluded.stages_json) > 2 AND (${SLEEP_UPDATE_CORE_EXPR} OR length(sleep_sessions.stages_json) <= 2) THEN excluded.stages_json ELSE sleep_sessions.stages_json END,
        avg_hrv = COALESCE(excluded.avg_hrv, sleep_sessions.avg_hrv),
        min_hrv = COALESCE(excluded.min_hrv, sleep_sessions.min_hrv),
        max_hrv = COALESCE(excluded.max_hrv, sleep_sessions.max_hrv),
@@ -286,14 +305,21 @@ export function buildMetricUpsertSpecs(multiUser: boolean) {
         'tz_offset_min',
       ],
       ['start_ts', 'sport_key'],
-      `end_ts = excluded.end_ts,
+      `end_ts = CASE WHEN excluded.duration_sec > 0 THEN excluded.end_ts ELSE workouts.end_ts END,
        date = CASE WHEN excluded.tz_offset_min IS NOT NULL OR workouts.tz_offset_min IS NULL THEN excluded.date ELSE workouts.date END,
        category = excluded.category,
-       sport_type = excluded.sport_type, duration_sec = excluded.duration_sec,
-       distance_m = excluded.distance_m, calories = excluded.calories, avg_hr = excluded.avg_hr,
-       max_hr = excluded.max_hr, min_hr = excluded.min_hr, avg_pace = excluded.avg_pace,
-       max_speed = excluded.max_speed, steps = excluded.steps, avg_cadence = excluded.avg_cadence,
-       zones_json = excluded.zones_json,
+       sport_type = excluded.sport_type,
+       duration_sec = CASE WHEN excluded.duration_sec > 0 THEN excluded.duration_sec ELSE workouts.duration_sec END,
+       distance_m = COALESCE(excluded.distance_m, workouts.distance_m),
+       calories = COALESCE(excluded.calories, workouts.calories),
+       avg_hr = COALESCE(excluded.avg_hr, workouts.avg_hr),
+       max_hr = COALESCE(excluded.max_hr, workouts.max_hr),
+       min_hr = COALESCE(excluded.min_hr, workouts.min_hr),
+       avg_pace = COALESCE(excluded.avg_pace, workouts.avg_pace),
+       max_speed = COALESCE(excluded.max_speed, workouts.max_speed),
+       steps = COALESCE(excluded.steps, workouts.steps),
+       avg_cadence = COALESCE(excluded.avg_cadence, workouts.avg_cadence),
+       zones_json = CASE WHEN excluded.zones_json != '${EMPTY_WORKOUT_ZONES_JSON}' AND length(excluded.zones_json) > 2 THEN excluded.zones_json ELSE workouts.zones_json END,
        elevation_gain_m = COALESCE(excluded.elevation_gain_m, workouts.elevation_gain_m),
        elevation_loss_m = COALESCE(excluded.elevation_loss_m, workouts.elevation_loss_m),
        aerobic_effect = COALESCE(excluded.aerobic_effect, workouts.aerobic_effect),
@@ -427,18 +453,37 @@ export function mergeSleepRowInMemory(
       tzOffsetMin: incoming.tzOffsetMin ?? null,
     };
   }
-  const hasStages = incoming.deepMin + incoming.lightMin + incoming.remMin > 0;
+  const incomingHasStages = incoming.deepMin + incoming.lightMin + incoming.remMin > 0;
+  const existingHasStages = existing.deepMin + existing.lightMin + existing.remMin > 0;
+  const shouldUpdateCore =
+    incoming.durationMin > 0 &&
+    (incomingHasStages || !existingHasStages) &&
+    (existing.durationMin <= 0 || incoming.durationMin >= existing.durationMin * 0.85);
+  const shouldUpdateStages =
+    incomingHasStages &&
+    (existing.durationMin <= 0 ||
+      !existingHasStages ||
+      incoming.durationMin >= existing.durationMin * 0.85);
   return {
     startTime: incoming.startTime,
-    endTime: incoming.endTime,
-    date: incoming.tzOffsetMin != null || existing.tzOffsetMin == null ? incomingDate : existing.date,
-    durationMin: incoming.durationMin > 0 ? incoming.durationMin : existing.durationMin,
-    deepMin: hasStages ? incoming.deepMin : existing.deepMin,
-    lightMin: hasStages ? incoming.lightMin : existing.lightMin,
-    remMin: hasStages ? incoming.remMin : existing.remMin,
-    awakeMin: hasStages ? incoming.awakeMin : existing.awakeMin,
-    efficiency: incoming.efficiency > 0 ? incoming.efficiency : existing.efficiency,
-    stages: incoming.stages.length > 0 ? incoming.stages : existing.stages,
+    endTime: shouldUpdateCore ? incoming.endTime : existing.endTime,
+    date:
+      shouldUpdateCore && (incoming.tzOffsetMin != null || existing.tzOffsetMin == null)
+        ? incomingDate
+        : existing.date,
+    durationMin: shouldUpdateCore ? incoming.durationMin : existing.durationMin,
+    deepMin: shouldUpdateStages ? incoming.deepMin : existing.deepMin,
+    lightMin: shouldUpdateStages ? incoming.lightMin : existing.lightMin,
+    remMin: shouldUpdateStages ? incoming.remMin : existing.remMin,
+    awakeMin: shouldUpdateStages ? incoming.awakeMin : existing.awakeMin,
+    efficiency:
+      incoming.efficiency > 0 && (shouldUpdateCore || existing.efficiency <= 0)
+        ? incoming.efficiency
+        : existing.efficiency,
+    stages:
+      incoming.stages.length > 0 && (shouldUpdateCore || existing.stages.length === 0)
+        ? incoming.stages
+        : existing.stages,
     avgHrvMs: incoming.avgHrvMs ?? existing.avgHrvMs,
     minHrvMs: incoming.minHrvMs ?? existing.minHrvMs,
     maxHrvMs: incoming.maxHrvMs ?? existing.maxHrvMs,
@@ -463,7 +508,19 @@ export function mergeWorkoutRowInMemory(
   }
   return {
     ...incoming,
+    endTime: incoming.durationSec > 0 ? incoming.endTime : existing.endTime,
     date: incoming.tzOffsetMin != null || existing.tzOffsetMin == null ? incomingDate : existing.date,
+    durationSec: incoming.durationSec > 0 ? incoming.durationSec : existing.durationSec,
+    distanceM: incoming.distanceM ?? existing.distanceM,
+    calories: incoming.calories ?? existing.calories,
+    avgHr: incoming.avgHr ?? existing.avgHr,
+    maxHr: incoming.maxHr ?? existing.maxHr,
+    minHr: incoming.minHr ?? existing.minHr,
+    avgPaceSecPerKm: incoming.avgPaceSecPerKm ?? existing.avgPaceSecPerKm,
+    maxSpeedKmh: incoming.maxSpeedKmh ?? existing.maxSpeedKmh,
+    steps: incoming.steps ?? existing.steps,
+    avgCadence: incoming.avgCadence ?? existing.avgCadence,
+    zonesSec: workoutZonesHasSignal(incoming.zonesSec) ? incoming.zonesSec : existing.zonesSec,
     elevationGainM: incoming.elevationGainM ?? existing.elevationGainM ?? null,
     elevationLossM: incoming.elevationLossM ?? existing.elevationLossM ?? null,
     aerobicEffect: incoming.aerobicEffect ?? existing.aerobicEffect ?? null,

@@ -21,7 +21,7 @@ import {
   formatOtpSentMessage,
   sendEmailOtp,
 } from './otp.js';
-import { exchangeAuthObject, fetchMetaLoginData } from './sts.js';
+import { exchangeAuthObject, fetchMetaLoginData, isAllowedXiaomiHost } from './sts.js';
 
 /**
  * Email/phone + password login directly to Xiaomi Passport (with Captcha & Email/Phone SMS OTP support).
@@ -47,7 +47,7 @@ export async function loginWithPassword(
 
   if (captcha) {
     const prev = store.get(captcha.challengeId);
-    if (!prev || (options.ownerId && prev.ownerId && prev.ownerId !== options.ownerId)) {
+    if (!prev || (prev.ownerId ?? null) !== (options.ownerId ?? null)) {
       throw new Error('Captcha session expired. Please try signing in again.');
     }
     jar = prev.jar;
@@ -106,6 +106,9 @@ export async function loginWithPassword(
   // Captcha required (87001)
   if (obj.captchaUrl) {
     const capUrl = absAccountUrl(String(obj.captchaUrl));
+    if (!isAllowedXiaomiHost(capUrl)) {
+      throw new Error('Blocked unexpected captcha URL host.');
+    }
     const imgRes = await fetchWithJar(activeTransport, jar, capUrl, {
       method: 'GET',
       responseType: 'bytes',

@@ -273,9 +273,21 @@ describe('Issue #29 Item 2: Health Monitor / Illness Radar & Strain Cap', () => 
 
     // Verify Target Strain automatically caps to 0–25% with health_alert_rest advice
     const target = calculateTargetStrain({
+      recoveryScore: 55,
       recoveryZone: 'yellow',
       currentStrainPct: 12,
-      trainingLoadStatus: 'maintaining',
+      trainingLoad: {
+        acuteTrimp7d: 50,
+        chronicTrimp28d: 50,
+        acwr: 1.0,
+        status: 'maintaining',
+        activeSpanDays: 20,
+        wornDays: 20,
+        calibrating: false,
+        weeklyTrimpTotal: 350,
+        weeklyAerobicMin: 160,
+        weeklyAerobicGoalMin: 150,
+      },
       healthAlert: hm.recommendRest,
     });
     expect(target.minPct).toBe(0);

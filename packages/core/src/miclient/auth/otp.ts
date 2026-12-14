@@ -15,6 +15,7 @@ import {
   ACCOUNT_DOMAIN,
   DEFAULT_SID,
   DEFAULT_STS_CALLBACK,
+  isValidTokenValue,
   parsePassportJson,
   stripXiaomiJsonPrefix,
 } from './constants.js';
@@ -28,6 +29,7 @@ import {
   exchangeAuthObject,
   fetchFollowingRedirects,
   followStsRedirects,
+  isAllowedXiaomiHost,
   refreshSession,
 } from './sts.js';
 
@@ -113,11 +115,9 @@ export async function warmOtpSession(
   if (session.sessionWarmed) return;
 
   let finalNotificationUrl = session.notificationUrl;
-  let warmedAny = false;
   try {
     const started = await fetchFollowingRedirects(transport, session.jar, session.notificationUrl, 6);
     finalNotificationUrl = started.finalUrl || session.notificationUrl;
-    warmedAny = true;
   } catch {
     // continue
   }
@@ -131,11 +131,14 @@ export async function warmOtpSession(
     if (!listUrlObj.searchParams.has('_locale')) listUrlObj.searchParams.set('_locale', 'en_US');
     session.identityContext = listUrlObj.searchParams.get('context') ?? '';
 
-    const listRes = await fetchWithJar(transport, session.jar, listUrlObj.toString(), {
+    const listUrl = listUrlObj.toString();
+    if (!isAllowedXiaomiHost(listUrl)) {
+      throw new Error('Blocked unexpected identity/list host.');
+    }
+    const listRes = await fetchWithJar(transport, session.jar, listUrl, {
       method: 'GET',
       headers: { Referer: finalNotificationUrl },
     });
-    warmedAny = true;
     try {
       listObj = parsePassportJson(listRes, 'identity/list');
     } catch {
@@ -155,7 +158,9 @@ export async function warmOtpSession(
     session.activeFlag = flags[0];
   }
   session.channelTargets = session.channelTargets ?? {};
-  if (warmedAny) {
+  // Mark warmed only once `/identity/list` returned valid JSON or an `identity_session`
+  // cookie was established; otherwise allow retries on transient 502/network failures.
+  if (listObj !== null || Boolean(session.jar.find('identity_session'))) {
     session.sessionWarmed = true;
   }
 }
@@ -278,6 +283,9 @@ async function sendOtpTicketForFlag(
   // Xiaomi frequently asks for a graphic captcha (code 87001) before sending SMS/resend tickets.
   if (code === 87001 && obj.captchaUrl) {
     const capUrl = absAccountUrl(String(obj.captchaUrl));
+    if (!isAllowedXiaomiHost(capUrl)) {
+      throw new Error('Blocked unexpected OTP captcha URL host.');
+    }
     const imgRes = await fetchWithJar(transport, session.jar, capUrl, {
       method: 'GET',
       responseType: 'bytes',
@@ -331,7 +339,7 @@ export async function sendEmailOtp(
   if (
     !session ||
     !session.notificationUrl ||
-    (options.ownerId && session.ownerId && session.ownerId !== options.ownerId)
+    (session.ownerId ?? null) !== (options.ownerId ?? null)
   ) {
     throw new Error('Verification session expired. Please sign in again.');
   }
@@ -487,7 +495,7 @@ export async function verifyEmailOtp(
   if (
     !session ||
     !session.notificationUrl ||
-    (options.ownerId && session.ownerId && session.ownerId !== options.ownerId)
+    (session.ownerId ?? null) !== (options.ownerId ?? null)
   ) {
     throw new Error('Verification session expired. Please sign in again.');
   }
@@ -562,29 +570,33 @@ export async function verifyEmailOtp(
     }
   }
 
-  const inlineUserId = obj.userId ? String(obj.userId) : '';
-  const inlinePass = obj.passToken ? String(obj.passToken) : '';
-  if (inlineUserId && inlinePass && inlinePass.toUpperCase() !== 'EXPIRED') {
+  const inlineUserId = obj.userId ? String(obj.userId).trim() : '';
+  const rawInlinePass = obj.passToken ? String(obj.passToken).trim() : '';
+  const validInlinePass = isValidTokenValue(rawInlinePass) ? rawInlinePass : '';
+  if (inlineUserId && validInlinePass) {
     session.jar.setOverride('userId', inlineUserId, '.xiaomi.com');
-    session.jar.setOverride('passToken', inlinePass, '.xiaomi.com');
+    session.jar.setOverride('passToken', validInlinePass, '.xiaomi.com');
   }
 
   // Attempt 0: Direct Auth2/end capture (`extension-pragma` ssecurity + STS serviceToken)
   if (finishSts?.ssecurity && finishSts.serviceToken) {
     const resolvedUserId =
       finishSts.userId || inlineUserId || session.jar.find('userId') || session.userId || '';
-    const resolvedPassToken = finishSts.passToken || inlinePass || session.jar.find('passToken') || '';
+    const resolvedPassToken =
+      finishSts.passToken || validInlinePass || session.jar.find('passToken') || '';
     const resolvedCUserId = finishSts.cUserId || session.jar.find('cUserId') || '';
-    store.delete(challengeId);
-    return {
-      userId: resolvedUserId,
-      ssecurity: finishSts.ssecurity,
-      serviceToken: finishSts.serviceToken,
-      passToken: resolvedPassToken,
-      deviceId: session.deviceId,
-      region: normalizeMiRegion(finishSts.region),
-      cUserId: resolvedCUserId,
-    };
+    if (resolvedUserId || resolvedCUserId) {
+      store.delete(challengeId);
+      return {
+        userId: resolvedUserId,
+        ssecurity: finishSts.ssecurity,
+        serviceToken: finishSts.serviceToken,
+        passToken: resolvedPassToken,
+        deviceId: session.deviceId,
+        region: normalizeMiRegion(finishSts.region),
+        cUserId: resolvedCUserId,
+      };
+    }
   }
 
   const step1Token = extractHeaderOrCookie(res, session.jar, 'step1Token');

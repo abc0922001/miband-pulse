@@ -145,7 +145,7 @@ export function useDashboardData({
           return;
         }
         // Roll back date header if navigation failed so header never disagrees with displayed data.
-        if (dateOverride && dayDataRef.current?.date) {
+        if (dayDataRef.current?.date && selectedDateRef.current !== dayDataRef.current.date) {
           setSelectedDate(dayDataRef.current.date);
         }
         onError(
@@ -165,19 +165,19 @@ export function useDashboardData({
   const loadTrends = useCallback(
     async (daysCount: number, options?: { bypassCache?: boolean }) => {
       if (!api) return;
-      const reqId = ++trendsReqIdRef.current;
-      trendsAbortRef.current?.abort();
-      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      trendsAbortRef.current = controller;
-
       const cached = !options?.bypassCache ? trendsCacheRef.current.get(daysCount) : undefined;
       if (cached) {
         trendsRef.current = cached;
         setTrends(cached);
         setTrendsLoading(false);
-      } else {
-        setTrendsLoading(true);
+        return;
       }
+
+      const reqId = ++trendsReqIdRef.current;
+      trendsAbortRef.current?.abort();
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      trendsAbortRef.current = controller;
+      setTrendsLoading(true);
 
       try {
         const data = await api.getTrends(daysCount, controller?.signal);
@@ -205,27 +205,41 @@ export function useDashboardData({
     [api, langRef, onError, onSessionExpired],
   );
 
-  // Refresh todayDate and active dashboard after midnight rollover when app/PWA stays open overnight
+  // Refresh todayDate and active dashboard after midnight rollover when app/PWA stays open overnight.
+  // Guard with local-date transitions + a 30-min cooldown so browsers ahead of the server's timezone
+  // never thrash caches and refetch every 60s before the server's own midnight.
   useEffect(() => {
     if (!api) return;
     const localIsoNow = () => {
       const now = new Date();
       return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     };
+    let lastLocalIso = localIsoNow();
+    let lastRolloverAttemptAt = 0;
+    const ROLLOVER_COOLDOWN_MS = 30 * 60_000;
+
     const checkRollover = () => {
       const curToday = todayDateRef.current;
       if (!curToday) return;
       const nowIso = localIsoNow();
-      if (nowIso > curToday) {
-        const wasOnToday = !selectedDateRef.current || selectedDateRef.current === curToday;
-        invalidateCaches();
-        if (wasOnToday) {
-          void loadDashboard(undefined, { bypassCache: true });
-        } else {
-          setTodayDate(nowIso);
-        }
-        void loadTrends(trendDaysRef.current, { bypassCache: true });
+      const localDateChanged = nowIso !== lastLocalIso;
+      if (localDateChanged) {
+        lastLocalIso = nowIso;
       }
+      if (nowIso <= curToday) return;
+      const nowMs = Date.now();
+      if (!localDateChanged && nowMs - lastRolloverAttemptAt < ROLLOVER_COOLDOWN_MS) {
+        return;
+      }
+      lastRolloverAttemptAt = nowMs;
+      const wasOnToday = !selectedDateRef.current || selectedDateRef.current === curToday;
+      invalidateCaches();
+      if (wasOnToday) {
+        void loadDashboard(undefined, { bypassCache: true });
+      } else {
+        setTodayDate(nowIso);
+      }
+      void loadTrends(trendDaysRef.current, { bypassCache: true });
     };
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {

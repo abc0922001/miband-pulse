@@ -923,6 +923,7 @@ describe('@miband-pulse/core sync & async dashboard parity', () => {
         avgHrvMs: 65,
         minHrvMs: 48,
         maxHrvMs: 85,
+        hrvAnalysisTimeSec: null,
         avgHr: 52,
       },
       {
@@ -939,6 +940,7 @@ describe('@miband-pulse/core sync & async dashboard parity', () => {
         avgHrvMs: null,
         minHrvMs: null,
         maxHrvMs: null,
+        hrvAnalysisTimeSec: null,
         avgHr: 52,
       },
     ];
@@ -1006,6 +1008,7 @@ describe('@miband-pulse/core sync & async dashboard parity', () => {
                 avgHrvMs: 60,
                 minHrvMs: 50,
                 maxHrvMs: 70,
+                hrvAnalysisTimeSec: null,
                 avgHr: 54,
               },
               {
@@ -1022,6 +1025,7 @@ describe('@miband-pulse/core sync & async dashboard parity', () => {
                 avgHrvMs: null,
                 minHrvMs: null,
                 maxHrvMs: null,
+                hrvAnalysisTimeSec: null,
                 avgHr: 56,
               },
             ]

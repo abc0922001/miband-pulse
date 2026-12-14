@@ -825,7 +825,7 @@ describe('Timezone Normalization, Local Attribution & Cross-Timezone Travel Prot
       baselineRhrValues: baseRhr,
       baselineHrvValues: [],
       baselineSpo2Values: [],
-      baselineBreathValues: [],
+      baselineBreathRateValues: [],
       jetLagProtection: true,
     });
     expect(mild.status).toBe('normal');
@@ -840,7 +840,7 @@ describe('Timezone Normalization, Local Attribution & Cross-Timezone Travel Prot
       baselineRhrValues: baseRhr,
       baselineHrvValues: [],
       baselineSpo2Values: [],
-      baselineBreathValues: [],
+      baselineBreathRateValues: [],
       jetLagProtection: true,
     });
     expect(fever.status).toBe('watch');

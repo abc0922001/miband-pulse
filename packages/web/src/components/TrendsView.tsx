@@ -88,10 +88,10 @@ export function TrendsView({ lang, trends, days, loading = false, onChangeDays }
               <span>{t.hrvTrendTitle}</span>
               <InfoTip text={t.tipHrvTrend} align="left" />
             </h3>
-            {trends?.hrvBaselineMean != null && (
+            {Number.isFinite(trends?.hrvBaselineMean) && (
               <span className="shrink-0 whitespace-nowrap text-[11px] font-medium tabular-nums text-emerald-600 dark:text-emerald-400">
-                {t.baseline} {trends.hrvBaselineMean} ms
-                {trends.hrvBaselineStd != null ? ` ± ${trends.hrvBaselineStd}` : ''}
+                {t.baseline} {trends!.hrvBaselineMean} ms
+                {Number.isFinite(trends?.hrvBaselineStd) ? ` ± ${trends!.hrvBaselineStd}` : ''}
               </span>
             )}
           </div>
@@ -153,10 +153,10 @@ export function TrendsView({ lang, trends, days, loading = false, onChangeDays }
               <span>{t.rhrTrendTitle}</span>
               <InfoTip text={t.tipRhrTrend} align="left" />
             </h3>
-            {trends?.rhrBaselineMean != null && (
+            {Number.isFinite(trends?.rhrBaselineMean) && (
               <span className="shrink-0 whitespace-nowrap text-[11px] font-medium tabular-nums text-rose-600 dark:text-rose-400">
-                {t.baseline} {trends.rhrBaselineMean} bpm
-                {trends.rhrBaselineStd != null ? ` ± ${trends.rhrBaselineStd}` : ''}
+                {t.baseline} {trends!.rhrBaselineMean} bpm
+                {Number.isFinite(trends?.rhrBaselineStd) ? ` ± ${trends!.rhrBaselineStd}` : ''}
               </span>
             )}
           </div>
@@ -181,7 +181,7 @@ export function TrendsView({ lang, trends, days, loading = false, onChangeDays }
                 <span>{t.stressTrendTitle}</span>
                 <InfoTip text={t.tipStressTrend} align="left" />
               </h3>
-              {trends.avgStress != null && (
+              {Number.isFinite(trends.avgStress) && (
                 <span className="shrink-0 whitespace-nowrap text-[11px] font-medium tabular-nums text-sky-600 dark:text-sky-400">
                   {t.avgStressLabel} {trends.avgStress}
                 </span>

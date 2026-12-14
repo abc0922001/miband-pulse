@@ -12,8 +12,6 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
@@ -21,13 +19,17 @@ concurrency:
 
 jobs:
   build:
+    permissions:
+      contents: read
+      pages: read
     if: >-
       github.event_name != 'workflow_run' ||
       (github.event.workflow_run.conclusion == 'success' &&
        ((github.event.workflow_run.event == 'push' &&
          (startsWith(github.event.workflow_run.head_branch, 'v') ||
           github.event.workflow_run.head_branch == 'main')) ||
-        github.event.workflow_run.event == 'workflow_dispatch'))
+        (github.event.workflow_run.event == 'workflow_dispatch' &&
+         github.event.workflow_run.head_branch == 'main')))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -82,6 +84,9 @@ jobs:
 
   deploy:
     needs: build
+    permissions:
+      pages: write
+      id-token: write
     runs-on: ubuntu-latest
     environment:
       name: github-pages

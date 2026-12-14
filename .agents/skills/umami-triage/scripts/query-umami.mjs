@@ -347,7 +347,7 @@ async function queryWindow(config, label, durationMs, maxSessions) {
         'device_model',
         'version',
         'platform',
-        'region',
+        'mi_region',
         'has_hrv',
       ]),
       maxSessions > 0
@@ -426,12 +426,13 @@ function renderMarkdown(windows, websiteId) {
     lines.push(`- **error_code**: ${formatMapInline(w.syncErrorProps.error_code)}`);
     lines.push(`- **version**: ${formatMapInline(w.syncErrorProps.version)}`);
     lines.push(`- **platform**: ${formatMapInline(w.syncErrorProps.platform)}`);
+    lines.push(`- **region**: ${formatMapInline(w.syncErrorProps.region)}`);
     lines.push('');
 
     lines.push('### `daily_active`');
     lines.push(`- **device_model**: ${formatMapInline(w.dailyActiveProps.device_model, 12)}`);
     lines.push(`- **version**: ${formatMapInline(w.dailyActiveProps.version)}`);
-    lines.push(`- **region**: ${formatMapInline(w.dailyActiveProps.region)}`);
+    lines.push(`- **mi_region**: ${formatMapInline(w.dailyActiveProps.mi_region)}`);
     lines.push(`- **has_hrv**: ${formatMapInline(w.dailyActiveProps.has_hrv)}`);
     lines.push('');
 

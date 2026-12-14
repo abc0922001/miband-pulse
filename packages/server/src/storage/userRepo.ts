@@ -258,6 +258,7 @@ export class UserRepository {
       displayName?: string;
       passwordHash?: string | null;
       role?: UserRole;
+      expectedPasswordHash?: string | null;
     },
   ): UserRecord {
     const existing = this.getUserById(id);
@@ -305,13 +306,35 @@ export class UserRepository {
     const nextPasswordHash =
       patch.passwordHash !== undefined ? patch.passwordHash : existing.passwordHash;
 
-    this.db
-      .prepare(
-        `UPDATE users
-         SET username = ?, display_name = ?, password_hash = ?, role = ?
-         WHERE id = ?`,
-      )
-      .run(nextUsername, nextDisplayName, nextPasswordHash, nextRole, id);
+    if (patch.expectedPasswordHash !== undefined) {
+      const res = this.db
+        .prepare(
+          `UPDATE users
+           SET username = ?, display_name = ?, password_hash = ?, role = ?
+           WHERE id = ? AND password_hash IS ?`,
+        )
+        .run(
+          nextUsername,
+          nextDisplayName,
+          nextPasswordHash,
+          nextRole,
+          id,
+          patch.expectedPasswordHash,
+        );
+      if (Number(res.changes) === 0) {
+        const err = new Error('Account password was modified concurrently. Please sign in again.');
+        err.name = 'PasswordConflictError';
+        throw err;
+      }
+    } else {
+      this.db
+        .prepare(
+          `UPDATE users
+           SET username = ?, display_name = ?, password_hash = ?, role = ?
+           WHERE id = ?`,
+        )
+        .run(nextUsername, nextDisplayName, nextPasswordHash, nextRole, id);
+    }
     this.hasAnyPasswordCache = null;
 
     const updated = this.getUserById(id)!;

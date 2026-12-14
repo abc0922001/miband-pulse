@@ -127,16 +127,10 @@ export class NativeSecureCredentialStore implements MobileCredentialStore {
       return { status: 'not_found' };
     }
 
-    try {
-      const { value } = await SecureStoragePlugin.get({ key });
-      return value != null ? { status: 'ok', value } : { status: 'not_found' };
-    } catch (err) {
-      if (!isNotFoundError(err)) {
-        console.error(`[SecureStorage] Read failed for ${key}:`, err);
-        return { status: 'error' };
-      }
-      return { status: 'not_found' };
-    }
+    // Fail closed on native platforms: never silently degrade to legacy SecureStoragePlugin
+    // (which falls back to plaintext Base64 on Android Keystore errors and backs up items on iOS).
+    console.error(`[MiSecureStorage] Native plugin unavailable; refusing insecure read for ${key}.`);
+    return { status: 'error' };
   }
 
   private async setItem(key: string, value: string): Promise<void> {
@@ -154,7 +148,9 @@ export class NativeSecureCredentialStore implements MobileCredentialStore {
       await SecureStoragePlugin.remove({ key }).catch(() => undefined);
       return;
     }
-    await SecureStoragePlugin.set({ key, value });
+    throw new Error(
+      'Secure credential storage plugin (MiSecureStorage) is unavailable; refusing insecure fallback.',
+    );
   }
 
   private async removeItem(key: string): Promise<void> {

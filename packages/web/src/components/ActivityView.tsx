@@ -111,14 +111,14 @@ export function ActivityView({
                 <span>{t.trainingLoadTitle}</span>
               </h3>
               <span
-                className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${loadBadgeMap[load.status].cls}`}
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${(loadBadgeMap[load.status] ?? loadBadgeMap.calibrating).cls}`}
               >
-                {loadBadgeMap[load.status].label}
+                {(loadBadgeMap[load.status] ?? loadBadgeMap.calibrating).label}
               </span>
             </div>
 
             <p className="mt-2 text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">
-              {loadSummaryMap[load.status]}
+              {loadSummaryMap[load.status] ?? loadSummaryMap.calibrating}
             </p>
 
             <div className="mt-3.5 grid grid-cols-3 gap-2 sm:gap-3">
@@ -199,10 +199,17 @@ export function ActivityView({
                 <div
                   className="h-full rounded-full bg-gradient-to-r from-cyan-500 to-emerald-500 transition-all duration-500 dark:from-cyan-400 dark:to-emerald-400"
                   style={{
-                    width: `${Math.min(
-                      100,
-                      Math.round((load.weeklyAerobicMin / load.weeklyAerobicGoalMin) * 100),
-                    )}%`,
+                    width: `${
+                      load.weeklyAerobicGoalMin > 0
+                        ? Math.min(
+                            100,
+                            Math.max(
+                              0,
+                              Math.round((load.weeklyAerobicMin / load.weeklyAerobicGoalMin) * 100),
+                            ),
+                          )
+                        : 0
+                    }%`,
                   }}
                 />
               </div>
@@ -228,7 +235,7 @@ export function ActivityView({
                       : `${t.methodWalkingCalibrated} · ${t.estimatedBadge}`}
                   </span>
                 )}
-                {fitness.rating && (
+                {fitness.rating && ratingBadgeMap[fitness.rating] && (
                   <span
                     className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${ratingBadgeMap[fitness.rating].cls}`}
                   >
@@ -415,13 +422,16 @@ export function ActivityView({
               <span>{t.caloriesTrendTitle}</span>
               <InfoTip text={t.tipCaloriesTrend} align="left" />
             </h3>
-            {trends?.avgActiveCalories != null && (
+            {Number.isFinite(trends?.avgActiveCalories) && (
               <span className="shrink-0 text-[11px] font-medium tabular-nums text-amber-600 dark:text-amber-400">
-                {t.avgDailyActiveLabel} {trends.avgActiveCalories.toLocaleString()} kcal
-                {trends.bmrCalories != null && (
+                {t.avgDailyActiveLabel} {(trends!.avgActiveCalories as number).toLocaleString()} kcal
+                {Number.isFinite(trends?.bmrCalories) && (
                   <span className="ml-1.5 text-zinc-500 dark:text-zinc-400">
                     · {t.estTotalShort} ≈{' '}
-                    {(trends.avgActiveCalories + trends.bmrCalories).toLocaleString()} kcal
+                    {(
+                      (trends!.avgActiveCalories as number) + (trends!.bmrCalories as number)
+                    ).toLocaleString()}{' '}
+                    kcal
                   </span>
                 )}
               </span>

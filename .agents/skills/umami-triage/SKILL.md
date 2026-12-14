@@ -54,11 +54,11 @@ After running the script, analyze the output in this exact order:
    - Break down failures by `step` (`password` / `otp` / `captcha`), `error_code`, `version`, `platform` (`android` / `ios` / `web`), `region`, and `country` / `language`.
    - Check whether errors occur only on old versions (fixed in a newer release) or still appear on the latest release.
 4. **Map Anomalies Back to the Codebase**
-   - **`error_code=other` > 25%**: inspect `classifyErrorMessage()` in `packages/web/src/lib/analytics.ts` — new upstream/localized error strings are probably falling through unclassified.
-   - **`mi_login_result` (`step=otp` / `captcha` / `password`)**: inspect `packages/core/src/miclient/auth.ts`, `packages/web/src/components/SettingsView.tsx`, and `packages/mobile/src/native/mobileBackend.ts`.
+   - **`error_code=other` > 25%**: inspect `classifyErrorMessage()` in `packages/web/src/lib/analytics/errorClassifier.ts` — new upstream/localized error strings are probably falling through unclassified.
+   - **`mi_login_result` (`step=otp` / `captcha` / `password`)**: inspect `packages/core/src/miclient/auth/{passport,otp,sts}.ts`, `packages/web/src/components/settings/MiAccountCard.tsx`, and `packages/mobile/src/native/mobileBackend.ts`.
    - **`sync_error`**: inspect `packages/core/src/miclient/client.ts`, `packages/mobile/src/native/mobileSync.ts`, and `packages/server/src/sync/scheduler.ts`.
-   - **Device model `unknown` or raw slug**: inspect `packages/core/src/miclient/deviceModels.ts` and `sanitizeAnalyticsDeviceModel()` in `packages/web/src/lib/analytics.ts`.
-   - **Version / upgrade anomalies (`app_updated`)**: inspect `packages/web/src/lib/appUpdate.ts` and `packages/web/src/lib/analytics.ts`.
+   - **Device model `unknown` or raw slug**: inspect `packages/core/src/miclient/deviceModels.ts` and `sanitizeAnalyticsDeviceModel()` in `packages/web/src/lib/analytics/errorClassifier.ts`.
+   - **Version / upgrade anomalies (`app_updated`)**: inspect `packages/web/src/lib/appUpdate.ts` and `packages/web/src/lib/analytics/heartbeat.ts`.
 
 ## 3. Output Report Format
 

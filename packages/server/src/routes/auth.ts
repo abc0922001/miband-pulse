@@ -102,6 +102,7 @@ export function registerPublicAuthRoutes(app: Hono<AppEnv>, deps: RouteDeps): vo
     const userBucketKey = `${clientKey}:u:${targetUserKey}`;
     const ipLimit = auth.checkRateLimit(clientKey);
     if (!ipLimit.allowed) {
+      c.header('Retry-After', String(ipLimit.retryAfterSec));
       return c.json(
         { error: `Too many failed attempts. Retry in ${ipLimit.retryAfterSec}s.` },
         429,
@@ -109,6 +110,7 @@ export function registerPublicAuthRoutes(app: Hono<AppEnv>, deps: RouteDeps): vo
     }
     const userLimit = auth.checkRateLimit(userBucketKey);
     if (!userLimit.allowed) {
+      c.header('Retry-After', String(userLimit.retryAfterSec));
       return c.json(
         { error: `Too many failed attempts. Retry in ${userLimit.retryAfterSec}s.` },
         429,
@@ -120,6 +122,7 @@ export function registerPublicAuthRoutes(app: Hono<AppEnv>, deps: RouteDeps): vo
       const resolved = auth.resolveToken(tokenInput);
       if (resolved && resolved.authMethod !== 'personal_token') {
         auth.clearAttempts(userBucketKey);
+        auth.clearBearerAttempts(clientKey);
         const userRow = db.getUserById(resolved.userId);
         return c.json({
           ok: true,
@@ -134,6 +137,7 @@ export function registerPublicAuthRoutes(app: Hono<AppEnv>, deps: RouteDeps): vo
       const authenticated = await auth.authenticateUserAsync(username, password);
       if (authenticated) {
         auth.clearAttempts(userBucketKey);
+        auth.clearBearerAttempts(clientKey);
         const issued = auth.issueSessionToken(authenticated);
         return c.json({
           ok: true,

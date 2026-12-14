@@ -11,6 +11,16 @@ echo "Installing APK: ${APK_FILE}"
 adb logcat -c
 adb install -r "${APK_FILE}"
 
+# Acquire adb root on AOSP userdebug emulators BEFORE disabling networking so airplane mode /
+# Wi-Fi / mobile data toggles have the privileges they need and do not silently fail before launch.
+HAS_ADB_ROOT=0
+if adb root >/dev/null 2>&1; then
+  adb wait-for-device
+  HAS_ADB_ROOT=1
+else
+  echo "::warning::adb root unavailable on this emulator; offline toggles and on-device SQLite inspection may be restricted."
+fi
+
 # Put the CI emulator offline before launching the release APK so automated smoke tests
 # verify startup + SQLite init without sending synthetic traffic to production Umami Cloud.
 adb shell cmd connectivity airplane-mode enable >/dev/null 2>&1 || true
@@ -80,8 +90,9 @@ if [ -z "${EXPECTED_SCHEMA_VER}" ]; then
   echo "::error::Could not resolve SCHEMA_VERSION from packages/core/src/storage/schema.ts"
   exit 1
 fi
-if adb root >/dev/null 2>&1; then
-  adb wait-for-device
+
+SQLITE_VERIFIED=0
+if [ "${HAS_ADB_ROOT}" -eq 1 ]; then
   DB_PATH="/data/user/0/dev.cmwang.mibandpulse/databases/miband_pulseSQLite.db"
   if adb shell "[ -f '${DB_PATH}' ]" >/dev/null 2>&1; then
     if adb shell "command -v sqlite3" >/dev/null 2>&1; then
@@ -96,8 +107,22 @@ if adb root >/dev/null 2>&1; then
         echo "::error::Expected SQLite schema_version=${EXPECTED_SCHEMA_VER}, got '${SCHEMA_VER}'"
         exit 1
       fi
+      SQLITE_VERIFIED=1
+    else
+      echo "::warning::sqlite3 binary not found on emulator; cannot inspect SQLite WAL/schema directly."
     fi
+  else
+    echo "::error::Expected SQLite DB file not found at ${DB_PATH}."
+    exit 1
   fi
+fi
+
+if [ "${SQLITE_VERIFIED}" -ne 1 ]; then
+  if [ "${CI:-}" = "true" ]; then
+    echo "::error::On-device SQLite WAL & schema_version verification did not run in CI (HAS_ADB_ROOT=${HAS_ADB_ROOT})."
+    exit 1
+  fi
+  echo "::warning::Skipped direct SQLite WAL/schema verification (requires userdebug emulator with adb root + sqlite3)."
 fi
 
 echo "Android emulator smoke test PASSED (process alive, BridgeActivity + miband_pulseSQLite.db initialized cleanly)."

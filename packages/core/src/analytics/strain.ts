@@ -90,27 +90,61 @@ export function calculateDailyStrain(
     };
   }
 
-  // Fast-path pre-sorted, strictly increasing DB rows without allocating a Map or sorting.
-  let isStrictlyIncreasing = true;
-  for (let i = 1; i < samples.length; i++) {
-    if (samples[i].timestamp <= samples[i - 1].timestamp) {
-      isStrictlyIncreasing = false;
+  // Fast-path pre-sorted, valid, strictly increasing DB rows without allocating a Map or sorting.
+  let isCleanAndStrictlyIncreasing = true;
+  for (let i = 0; i < samples.length; i++) {
+    const s = samples[i];
+    if (
+      !Number.isFinite(s.timestamp) ||
+      s.timestamp < 0 ||
+      !Number.isFinite(s.bpm) ||
+      s.bpm < 25 ||
+      s.bpm > 240
+    ) {
+      isCleanAndStrictlyIncreasing = false;
+      break;
+    }
+    if (i > 0 && s.timestamp <= samples[i - 1].timestamp) {
+      isCleanAndStrictlyIncreasing = false;
       break;
     }
   }
   let sorted: HeartRateSample[];
-  if (isStrictlyIncreasing) {
+  if (isCleanAndStrictlyIncreasing) {
     sorted = samples;
   } else {
     // Deduplicate identical timestamps (keeping highest BPM per second) before integrating.
     const dedupedByTs = new Map<number, HeartRateSample>();
     for (const s of samples) {
+      if (
+        !Number.isFinite(s.timestamp) ||
+        s.timestamp < 0 ||
+        !Number.isFinite(s.bpm) ||
+        s.bpm < 25 ||
+        s.bpm > 240
+      ) {
+        continue;
+      }
       const prev = dedupedByTs.get(s.timestamp);
       if (!prev || s.bpm > prev.bpm) {
         dedupedByTs.set(s.timestamp, s);
       }
     }
     sorted = [...dedupedByTs.values()].sort((a, b) => a.timestamp - b.timestamp);
+  }
+
+  if (sorted.length === 0) {
+    return {
+      strainPct: 0,
+      strainIndex: 0,
+      rawTrimp: 0,
+      maxHrUsed: maxHr,
+      restingHrUsed: restingHr,
+      peakBpm: null,
+      avgBpm: null,
+      sampleCount: 0,
+      zones,
+    };
   }
 
   let totalTrimp = 0;

@@ -81,7 +81,8 @@ export function createApp(ctx: CreateAppContext): Hono<AppEnv> {
     const cachedIndexHtml = fs.existsSync(indexPath) ? fs.readFileSync(indexPath, 'utf8') : null;
     app.use('/assets/*', async (c, next) => {
       await next();
-      if (c.res.status === 200) {
+      const ct = (c.res.headers.get('content-type') || '').toLowerCase();
+      if (c.res.status === 200 && !ct.includes('text/html')) {
         c.header('Cache-Control', 'public, max-age=31536000, immutable');
       }
     });
@@ -93,6 +94,11 @@ export function createApp(ctx: CreateAppContext): Hono<AppEnv> {
       }
     });
     app.use('/*', serveStatic({ root: relRoot }));
+    // Never fall through missing hashed JS/CSS assets to index.html (prevents SW MIME cache poisoning after upgrades).
+    app.get('/assets/*', (c) => {
+      c.header('Cache-Control', 'no-store');
+      return c.text('Asset not found', 404);
+    });
     app.get('*', (c) => {
       if (cachedIndexHtml !== null) {
         c.header('Cache-Control', 'no-cache');

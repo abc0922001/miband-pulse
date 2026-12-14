@@ -2,6 +2,7 @@ import { App } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { BackgroundTask } from '@capawesome/capacitor-background-task';
 import {
+  buildAuthResetSyncStatus,
   computeSyncFailureBackoffSec,
   createEmptySyncResult,
   EMPTY_SYNC_STATUS,
@@ -173,16 +174,7 @@ export class MobileSyncManager {
     this.cachedHasCreds = true;
     await this.enqueueDbOp(async () => {
       const prev = await this.store.getSyncStatus();
-      const nextStatus: SyncStatusInfo = {
-        ...prev,
-        lastSyncStatus:
-          prev.lastSyncStatus === 'error' || prev.lastSyncStatus === 'syncing'
-            ? 'idle'
-            : prev.lastSyncStatus,
-        lastSyncError: null,
-        consecutiveFailures: 0,
-        authExpired: false,
-      };
+      const nextStatus = buildAuthResetSyncStatus(prev);
       await this.store.saveSyncStatus(nextStatus);
       this.syncCacheFromStatus(nextStatus);
     });
@@ -198,10 +190,12 @@ export class MobileSyncManager {
     await this.enqueueDbOp(async () => {
       const prev = await this.store.getSyncStatus();
       if (prev.lastSyncStatus === 'syncing') {
-        await this.store.saveSyncStatus({
+        const nextStatus: SyncStatusInfo = {
           ...prev,
           lastSyncStatus: 'idle',
-        });
+        };
+        await this.store.saveSyncStatus(nextStatus);
+        this.syncCacheFromStatus(nextStatus);
       }
     });
     this.notify();
@@ -351,13 +345,13 @@ export class MobileSyncManager {
 
     await this.enqueueDbOp(async () => {
       if (this.generation !== expectedGen) return;
+      // Preserve consecutiveFailures & authExpired until sync actually succeeds (matching Server scheduler),
+      // so an OS kill mid-sync never wipes failure backoff or re-enables polling on expired credentials.
       await this.store.saveSyncStatus({
         ...prevStatus,
         lastSyncStatus: 'syncing',
         lastSyncError: null,
         lastAttemptAt: attemptAt,
-        consecutiveFailures: 0,
-        authExpired: false,
       });
     });
 
@@ -371,10 +365,12 @@ export class MobileSyncManager {
         current.lastAttemptAt === attemptAt &&
         this.inFlight === null
       ) {
-        await this.store.saveSyncStatus({
+        const restored: SyncStatusInfo = {
           ...prevStatus,
           lastSyncStatus: prevStatus.lastSyncStatus === 'syncing' ? 'idle' : prevStatus.lastSyncStatus,
-        });
+        };
+        await this.store.saveSyncStatus(restored);
+        this.syncCacheFromStatus(restored);
       }
     };
 

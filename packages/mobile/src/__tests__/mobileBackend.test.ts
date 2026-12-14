@@ -845,5 +845,102 @@ describe('Standalone Mobile Backend Adapter (Zero-Server E2E)', () => {
     const afterSettings = await adapter.request<DailyOverview>('/api/dashboard/today');
     expect(hrSpy.mock.calls.length).toBeGreaterThan(callsAfterFirst);
     expect(afterSettings.bmrCalories).toBeGreaterThan(1600);
+
+    // Advancing wall clock into the next hour busts the hourBucket cache key (M-MOB-4)
+    const callsBeforeNextHour = hrSpy.mock.calls.length;
+    vi.setSystemTime(Date.now() + 3600 * 1000);
+    await adapter.request<DailyOverview>('/api/dashboard/today');
+    expect(hrSpy.mock.calls.length).toBeGreaterThan(callsBeforeNextHour);
+
+    // Out-of-range days query clamps to [7, 90] matching server parity
+    const clampedLow = await adapter.request<TrendsResponse>('/api/dashboard/trends?days=2');
+    expect(clampedLow.days).toBe(7);
+    const clampedHigh = await adapter.request<TrendsResponse>('/api/dashboard/trends?days=365');
+    expect(clampedHigh.days).toBe(90);
+  });
+
+  it('saves new credentials before clearing local data on account switch and preserves consecutiveFailures/authExpired while syncing', async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const store = new InMemoryHealthStore();
+    const credentials = new InMemoryCredentialStore();
+    const transport = createMockMiTransport(nowSec);
+
+    // Seed account A with local steps
+    await store.setLastMiUserId('user_A');
+    await store.upsertBatch(
+      {
+        heartRate: [{ timestamp: nowSec - 60, bpm: 68 }],
+        restingHr: [],
+        sleep: [],
+        spo2: [],
+        steps: [{ timestamp: Math.floor(nowSec / 3600) * 3600, steps: 5123 }],
+        calories: [],
+        workouts: [],
+      },
+      'Asia/Taipei',
+    );
+    await credentials.saveCredentials({
+      userId: 'user_A',
+      ssecurity: bytesToBase64(utf8ToBytes('mobile-test-ssecurity-key-01')),
+      serviceToken: 'svc_a',
+      passToken: 'pt_a',
+      deviceId: 'dev_a',
+      region: 'sg',
+    });
+
+    // Fail saveCredentials once during account switch to 880011 -> user_A data must NOT be wiped! (M-MOB-3)
+    const origSave = credentials.saveCredentials.bind(credentials);
+    const saveSpy = vi
+      .spyOn(credentials, 'saveCredentials')
+      .mockRejectedValueOnce(new Error('Keystore locked'));
+
+    const { adapter, syncManager } = createMobileBackendAdapter({
+      store,
+      credentials,
+      transport,
+      getTimeZone: () => 'Asia/Taipei',
+      platform: 'android',
+    });
+
+    await expect(
+      adapter.request('/api/mi/login/password', {
+        method: 'POST',
+        body: JSON.stringify({ email: 'other@example.com', password: 'secret' }),
+      }),
+    ).rejects.toThrow(/Keystore locked/);
+
+    const preserved = await adapter.request<DailyOverview>('/api/dashboard/today');
+    expect(preserved.steps).toBe(5123);
+    saveSpy.mockImplementation(origSave);
+
+    // While executeSync is in flight, the persisted 'syncing' status must preserve prior consecutiveFailures & authExpired (M-MOB-2)
+    await store.saveSyncStatus({
+      lastSyncAt: nowSec - 3600,
+      lastSyncStatus: 'error',
+      lastSyncError: 'token expired',
+      lastCounts: null,
+      consecutiveFailures: 3,
+      authExpired: true,
+    });
+    const savedStatuses: Array<{
+      lastSyncStatus: string;
+      consecutiveFailures?: number;
+      authExpired?: boolean;
+    }> = [];
+    const origSaveStatus = store.saveSyncStatus.bind(store);
+    vi.spyOn(store, 'saveSyncStatus').mockImplementation(async (st) => {
+      savedStatuses.push({
+        lastSyncStatus: st.lastSyncStatus,
+        consecutiveFailures: st.consecutiveFailures,
+        authExpired: st.authExpired,
+      });
+      return origSaveStatus(st);
+    });
+
+    await syncManager.syncNow(3, 'manual', { incremental: false });
+    const syncingWrite = savedStatuses.find((s) => s.lastSyncStatus === 'syncing');
+    expect(syncingWrite).toBeDefined();
+    expect(syncingWrite?.consecutiveFailures).toBe(3);
+    expect(syncingWrite?.authExpired).toBe(true);
   });
 });

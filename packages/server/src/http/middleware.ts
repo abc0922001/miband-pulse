@@ -20,6 +20,19 @@ export function registerBaseMiddleware(app: Hono<AppEnv>, deps: RouteDeps): void
     c.header('Referrer-Policy', 'no-referrer');
   });
 
+  // Default private no-store caching for all /api/* endpoints (prevents shared-proxy cross-user
+  // leaks and disk caching of tokens/health metrics; ETag dashboard routes override to `private, no-cache`).
+  app.use('/api/*', async (c, next) => {
+    await next();
+    if (!c.res.headers.has('Cache-Control')) {
+      c.header('Cache-Control', 'no-store');
+    }
+    const existingVary = c.res.headers.get('Vary') ?? '';
+    if (!existingVary.toLowerCase().includes('authorization')) {
+      c.header('Vary', 'Authorization', { append: true });
+    }
+  });
+
   // Cap JSON request payloads to 2 MiB to prevent memory exhaustion
   app.use(
     '/api/*',
@@ -45,7 +58,8 @@ export function registerBaseMiddleware(app: Hono<AppEnv>, deps: RouteDeps): void
           return '';
         },
         allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-        allowHeaders: ['Content-Type', 'Authorization'],
+        allowHeaders: ['Content-Type', 'Authorization', 'If-None-Match'],
+        exposeHeaders: ['ETag'],
         maxAge: 86400,
       }),
     );
@@ -126,6 +140,7 @@ export function registerAuthGuardMiddleware(app: Hono<AppEnv>, deps: RouteDeps):
     if (authRequired && token) {
       const limit = auth.checkBearerRateLimit(clientKey);
       if (!limit.allowed) {
+        c.header('Retry-After', String(limit.retryAfterSec));
         return c.json(
           { error: `Too many failed attempts. Retry in ${limit.retryAfterSec}s.` },
           429,

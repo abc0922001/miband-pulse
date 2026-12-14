@@ -199,4 +199,48 @@ describe('App render smoke check', () => {
     const travelOverview = await demoApiRequest<DailyOverview>(`/api/dashboard/day/${travelDate}`);
     expect(travelOverview.travelStatus?.active).toBe(true);
   });
+
+  it('guards NaN chart values and zero weeklyAerobicGoalMin without emitting NaN or Infinity in SVG/HTML', async () => {
+    const trends = await demoApiRequest<TrendsResponse>('/api/dashboard/trends?days=7');
+    const poisonedTrends: TrendsResponse = {
+      ...trends,
+      hrvBaselineMean: Number.NaN,
+      hrvBaselineStd: Number.NaN,
+      rhrBaselineMean: Number.NaN,
+      avgActiveCalories: Number.NaN,
+      trainingLoad: trends.trainingLoad
+        ? { ...trends.trainingLoad, weeklyAerobicGoalMin: 0 }
+        : trends.trainingLoad,
+      points: trends.points.map((p, idx) =>
+        idx === 0
+          ? {
+              ...p,
+              hrvMs: Number.NaN,
+              restingHrBpm: Number.NaN,
+              recoveryScore: Number.NaN,
+              strainPct: Number.NaN,
+              activeCalories: Number.NaN,
+            }
+          : p,
+      ),
+    };
+    const trendsHtml = renderToString(
+      createElement(TrendsView, {
+        lang: 'en',
+        trends: poisonedTrends,
+        days: 7,
+        onChangeDays: () => {},
+      }),
+    );
+    const activityHtml = renderToString(
+      createElement(ActivityView, {
+        lang: 'en',
+        trends: poisonedTrends,
+        days: 7,
+        onChangeDays: () => {},
+      }),
+    );
+    expect(trendsHtml).not.toMatch(/\bNaN\b|\bInfinity\b/);
+    expect(activityHtml).not.toMatch(/\bNaN\b|\bInfinity\b/);
+  });
 });

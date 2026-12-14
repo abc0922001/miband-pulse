@@ -73,6 +73,9 @@ export async function fetchFollowingRedirects(
   startUrl: string,
   maxHops = 6,
 ): Promise<{ res: MiHttpResponse; finalUrl: string }> {
+  if (!isAllowedXiaomiHost(startUrl)) {
+    throw new Error('Blocked unexpected Xiaomi auth URL host.');
+  }
   let currentUrl = startUrl;
   let res = await fetchWithJar(transport, jar, currentUrl, { method: 'GET' });
   for (let hop = 0; hop < maxHops; hop++) {
@@ -117,6 +120,9 @@ export async function followStsRedirects(
   passToken: string;
   finalUrl: string;
 }> {
+  if (!isAllowedXiaomiHost(startUrl)) {
+    throw new Error('Blocked unexpected STS URL host.');
+  }
   let currentUrl = startUrl;
   let region = extractRegionFromUrl(startUrl) ?? '';
   let serviceToken = '';

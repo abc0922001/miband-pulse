@@ -214,7 +214,7 @@ function parseArgs(argv) {
 
 Options:
   --langs <list>         Comma-separated locales (default: auto-detected from i18n.ts)
-  --shots <list>         Comma-separated shots (desktop-today,today,trends,settings)
+  --shots <list>         Comma-separated shots (desktop-today,today,trends,activity,settings)
   --readme-langs <list>  Locales to render README composite mockups for (default: en,zh-TW)
   --no-readme            Skip generating README composite mockups (readme-*.png)
   --skip-build           Reuse existing packages/web/dist demo build

@@ -116,7 +116,7 @@ export function useSyncPolling({
           }
           if (!stillSyncing) {
             setDayData((prev) =>
-              prev && prev.syncing
+              prev && (prev.syncing || prev.syncStatus?.lastSyncStatus === 'syncing')
                 ? { ...prev, syncing: false, syncStatus: status.syncStatus }
                 : prev,
             );

@@ -40,9 +40,17 @@ export const CaloriesTrendChart = memo(function CaloriesTrendChart({
   useDismissOutside(containerRef, activeIdx !== null, () => setActiveIdx(null));
 
   const maxActive = useMemo(
-    () => points.reduce((m, p) => Math.max(m, p.activeCalories ?? 0), 0),
+    () =>
+      points.reduce((m, p) => {
+        const v = p.activeCalories;
+        return v != null && Number.isFinite(v) ? Math.max(m, v) : m;
+      }, 0),
     [points],
   );
+  const safeAvgActive =
+    avgActiveCalories != null && Number.isFinite(avgActiveCalories) && avgActiveCalories > 0
+      ? avgActiveCalories
+      : null;
   const W = useChartWidth(containerRef, points.length > 0 && maxActive > 0, 460);
   const H = 148;
   const padX = 42;
@@ -50,15 +58,17 @@ export const CaloriesTrendChart = memo(function CaloriesTrendChart({
   const padY = 14;
 
   const geometry = useMemo(() => {
-    if (points.length === 0 || maxActive <= 0) return null;
+    if (points.length === 0 || !Number.isFinite(maxActive) || maxActive <= 0) return null;
     const barW = Math.max(3, Math.min(16, (W - padX - padR) / points.length - 2));
     const plotLeft = padX + barW / 2;
     const plotRight = W - padR - barW / 2;
     const maxVal = Math.max(300, Math.ceil((maxActive * 1.15) / 100) * 100);
     const toX = (idx: number) =>
       points.length <= 1 ? W / 2 : plotLeft + (idx / (points.length - 1)) * (plotRight - plotLeft);
-    const toY = (v: number) =>
-      H - padY - (Math.max(0, Math.min(maxVal, v)) / maxVal) * (H - padY * 2);
+    const toY = (v: number) => {
+      const safe = Number.isFinite(v) ? v : 0;
+      return H - padY - (Math.max(0, Math.min(maxVal, safe)) / maxVal) * (H - padY * 2);
+    };
     const allIndices = points.map((_, i) => i);
     const ticks = [0, Math.round(maxVal / 2), maxVal];
     return { barW, toX, toY, allIndices, ticks };
@@ -72,7 +82,8 @@ export const CaloriesTrendChart = memo(function CaloriesTrendChart({
 
   const { barW, toX, toY, allIndices, ticks } = geometry;
   const activePoint = activeIdx != null ? points[activeIdx] : null;
-  const activeCal = activePoint?.activeCalories ?? 0;
+  const rawActiveCal = activePoint?.activeCalories;
+  const activeCal = rawActiveCal != null && Number.isFinite(rawActiveCal) ? rawActiveCal : 0;
   const ax = activeIdx != null ? toX(activeIdx) : 0;
   const ay = activePoint ? toY(activeCal) : 0;
 
@@ -95,7 +106,7 @@ export const CaloriesTrendChart = memo(function CaloriesTrendChart({
           <span className="text-amber-600 dark:text-amber-400">
             {activeLabel} {activeCal.toLocaleString()} kcal
           </span>
-          {bmrCalories != null && activeCal > 0 && (
+          {bmrCalories != null && Number.isFinite(bmrCalories) && activeCal > 0 && (
             <>
               <span className="mx-1.5 text-zinc-300 dark:text-zinc-600">·</span>
               <span className="text-emerald-600 dark:text-emerald-400">
@@ -131,12 +142,12 @@ export const CaloriesTrendChart = memo(function CaloriesTrendChart({
           </g>
         ))}
 
-        {avgActiveCalories != null && avgActiveCalories > 0 && (
+        {safeAvgActive != null && (
           <line
             x1={padX}
-            y1={toY(avgActiveCalories)}
+            y1={toY(safeAvgActive)}
             x2={W - padR}
-            y2={toY(avgActiveCalories)}
+            y2={toY(safeAvgActive)}
             stroke="#f59e0b"
             strokeOpacity="0.6"
             strokeDasharray="5 4"
@@ -144,8 +155,8 @@ export const CaloriesTrendChart = memo(function CaloriesTrendChart({
         )}
 
         {points.map((p, idx) => {
-          const cal = p.activeCalories ?? 0;
-          if (cal <= 0) return null;
+          const cal = p.activeCalories;
+          if (cal == null || !Number.isFinite(cal) || cal <= 0) return null;
           const y = toY(cal);
           const isActive = idx === activeIdx;
           return (

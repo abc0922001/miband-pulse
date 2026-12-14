@@ -35,6 +35,7 @@ import type { AuthUser, FamilyMemberSummary } from './lib/types';
 import { AppHeader, type AppTab } from './components/layout/AppHeader';
 import { MobileBottomNav } from './components/layout/MobileBottomNav';
 import { StatusBanners } from './components/layout/StatusBanners';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import type { BeforeInstallPromptEvent } from './components/InstallBanner';
 import { PullToRefresh } from './components/PullToRefresh';
 import { TodayView } from './components/TodayView';
@@ -119,17 +120,23 @@ export function App() {
 
   const clearInstallPrompt = useCallback(() => setDeferredInstallPrompt(null), []);
 
+  const langReqIdRef = useRef(0);
   const handleSetLang = useCallback((next: Lang) => {
-    saveLang(next);
+    const reqId = ++langReqIdRef.current;
     if (isLocaleLoaded(next)) {
+      saveLang(next);
       setLang(next);
       return;
     }
     void ensureLocaleLoaded(next)
-      .catch(() => undefined)
-      .finally(() => {
+      .then(() => {
+        if (reqId !== langReqIdRef.current) return;
+        saveLang(next);
         setLang(next);
         setLocaleTick((n) => n + 1);
+      })
+      .catch(() => {
+        // Stay on currently loaded locale if the target locale chunk fails to load offline.
       });
   }, []);
 
@@ -362,15 +369,21 @@ export function App() {
     [api, session],
   );
 
+  const trendsFetchedForApiRef = useRef<PulseApiClient | null>(null);
+
   useEffect(() => {
     setSyncing(false);
     if (!api) return;
     let active = true;
     initialDashLoadedRef.current = false;
+    trendsFetchedForApiRef.current = null;
     void loadDashboard(undefined, { bypassCache: true }).finally(() => {
       if (!active) return;
       initialDashLoadedRef.current = true;
-      void loadTrends(trendDaysRef.current);
+      if (trendsFetchedForApiRef.current !== api) {
+        trendsFetchedForApiRef.current = api;
+        void loadTrends(trendDaysRef.current);
+      }
     });
     void refreshFamilyMeta();
     return () => {
@@ -382,6 +395,7 @@ export function App() {
   useEffect(() => {
     if (!api) return;
     if (initialDashLoadedRef.current || tab === 'trends' || tab === 'activity') {
+      trendsFetchedForApiRef.current = api;
       void loadTrends(trendDays);
     }
   }, [api, loadTrends, tab, trendDays]);
@@ -676,87 +690,93 @@ export function App() {
                 />
               )}
               {tab === 'trends' && (
-                <Suspense
-                  fallback={
-                    <div className="space-y-4">
-                      <div className="h-36 animate-pulse rounded-2xl bg-zinc-200/70 dark:bg-zinc-900/70" />
-                      <div className="h-56 animate-pulse rounded-2xl bg-zinc-200/70 dark:bg-zinc-900/70" />
-                    </div>
-                  }
-                >
-                  <TrendsView
-                    lang={lang}
-                    trends={trends}
-                    days={trendDays}
-                    loading={trendsLoading}
-                    onChangeDays={(d) => setTrendDays(d)}
-                  />
-                </Suspense>
+                <ErrorBoundary key="trends">
+                  <Suspense
+                    fallback={
+                      <div className="space-y-4">
+                        <div className="h-36 animate-pulse rounded-2xl bg-zinc-200/70 dark:bg-zinc-900/70" />
+                        <div className="h-56 animate-pulse rounded-2xl bg-zinc-200/70 dark:bg-zinc-900/70" />
+                      </div>
+                    }
+                  >
+                    <TrendsView
+                      lang={lang}
+                      trends={trends}
+                      days={trendDays}
+                      loading={trendsLoading}
+                      onChangeDays={setTrendDays}
+                    />
+                  </Suspense>
+                </ErrorBoundary>
               )}
               {tab === 'activity' && (
-                <Suspense
-                  fallback={
-                    <div className="space-y-4">
-                      <div className="h-36 animate-pulse rounded-2xl bg-zinc-200/70 dark:bg-zinc-900/70" />
-                      <div className="h-56 animate-pulse rounded-2xl bg-zinc-200/70 dark:bg-zinc-900/70" />
-                    </div>
-                  }
-                >
-                  <ActivityView
-                    lang={lang}
-                    trends={trends}
-                    days={trendDays}
-                    loading={trendsLoading}
-                    onChangeDays={(d) => setTrendDays(d)}
-                  />
-                </Suspense>
+                <ErrorBoundary key="activity">
+                  <Suspense
+                    fallback={
+                      <div className="space-y-4">
+                        <div className="h-36 animate-pulse rounded-2xl bg-zinc-200/70 dark:bg-zinc-900/70" />
+                        <div className="h-56 animate-pulse rounded-2xl bg-zinc-200/70 dark:bg-zinc-900/70" />
+                      </div>
+                    }
+                  >
+                    <ActivityView
+                      lang={lang}
+                      trends={trends}
+                      days={trendDays}
+                      loading={trendsLoading}
+                      onChangeDays={setTrendDays}
+                    />
+                  </Suspense>
+                </ErrorBoundary>
               )}
               {tab === 'settings' && (
-                <Suspense
-                  fallback={
-                    <div className="space-y-4">
-                      <div className="h-44 animate-pulse rounded-2xl bg-zinc-200/70 dark:bg-zinc-900/70" />
-                      <div className="h-44 animate-pulse rounded-2xl bg-zinc-200/70 dark:bg-zinc-900/70" />
-                    </div>
-                  }
-                >
-                  <SettingsView
-                    key={currentUser?.id ?? 'default'}
-                    lang={lang}
-                    authRequired={session.authRequired}
-                    api={api}
-                    currentUser={currentUser}
-                    updateCheck={updateCheck}
-                    onUpdateChecked={handleUpdateChecked}
-                    onLock={handleLock}
-                    onUnauthorized={handleSessionExpired}
-                    onDataChanged={() => {
-                      invalidateCaches();
-                      void loadDashboard(undefined, { bypassCache: true });
-                      void loadTrends(trendDays, { bypassCache: true });
-                      void refreshFamilyMeta(true);
-                    }}
-                    onMiConnected={() => {
-                      invalidateCaches();
-                      const adapter = getLocalApiAdapter();
-                      if (adapter?.getSyncState) {
-                        setMobileSyncState(adapter.getSyncState());
-                      }
-                      void loadDashboard(undefined, { bypassCache: true });
-                      void loadTrends(trendDays, { bypassCache: true });
-                      void refreshFamilyMeta(true);
-                      window.setTimeout(sendHeartbeat, 400);
-                      setTab('today');
-                      window.scrollTo({ top: 0 });
-                    }}
-                    onChangeLang={handleSetLang}
-                    onUserUpdated={(u) => setCurrentUser(u)}
-                    onSessionTokenChanged={handleSessionTokenChanged}
-                    onUsersChanged={() => {
-                      void refreshFamilyMeta(true);
-                    }}
-                  />
-                </Suspense>
+                <ErrorBoundary key="settings">
+                  <Suspense
+                    fallback={
+                      <div className="space-y-4">
+                        <div className="h-44 animate-pulse rounded-2xl bg-zinc-200/70 dark:bg-zinc-900/70" />
+                        <div className="h-44 animate-pulse rounded-2xl bg-zinc-200/70 dark:bg-zinc-900/70" />
+                      </div>
+                    }
+                  >
+                    <SettingsView
+                      key={currentUser?.id ?? 'default'}
+                      lang={lang}
+                      authRequired={session.authRequired}
+                      api={api}
+                      currentUser={currentUser}
+                      updateCheck={updateCheck}
+                      onUpdateChecked={handleUpdateChecked}
+                      onLock={handleLock}
+                      onUnauthorized={handleSessionExpired}
+                      onDataChanged={() => {
+                        invalidateCaches();
+                        void loadDashboard(undefined, { bypassCache: true });
+                        void loadTrends(trendDays, { bypassCache: true });
+                        void refreshFamilyMeta(true);
+                      }}
+                      onMiConnected={() => {
+                        invalidateCaches();
+                        const adapter = getLocalApiAdapter();
+                        if (adapter?.getSyncState) {
+                          setMobileSyncState(adapter.getSyncState());
+                        }
+                        void loadDashboard(undefined, { bypassCache: true });
+                        void loadTrends(trendDays, { bypassCache: true });
+                        void refreshFamilyMeta(true);
+                        window.setTimeout(sendHeartbeat, 400);
+                        setTab('today');
+                        window.scrollTo({ top: 0 });
+                      }}
+                      onChangeLang={handleSetLang}
+                      onUserUpdated={(u) => setCurrentUser(u)}
+                      onSessionTokenChanged={handleSessionTokenChanged}
+                      onUsersChanged={() => {
+                        void refreshFamilyMeta(true);
+                      }}
+                    />
+                  </Suspense>
+                </ErrorBoundary>
               )}
             </main>
           </PullToRefresh>

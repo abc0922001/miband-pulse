@@ -85,9 +85,14 @@ export function AccountCard({
       const activeApi = res.token ? new PulseApiClient(res.token) : api;
       let updatedMembers: FamilyMemberSummary[] | undefined;
       if (res.user.role === 'admin') {
-        const usersRes = await activeApi.listUsers();
-        if (!mountedRef.current) return;
-        updatedMembers = usersRes.users;
+        try {
+          const usersRes = await activeApi.listUsers();
+          if (mountedRef.current) {
+            updatedMembers = usersRes.users;
+          }
+        } catch {
+          // Never block persisting a newly rotated session token if refreshing the member list fails.
+        }
       }
       onAccountSaved(res.user, {
         passwordChanged: didChangePass,
@@ -95,6 +100,7 @@ export function AccountCard({
         updatedMembers,
       });
     } catch (err) {
+      if (!mountedRef.current) return;
       if (err instanceof ApiAuthError) {
         onUnauthorized?.();
       } else {

@@ -35,6 +35,7 @@ jobs:
           cache: "npm"
       - run: npm ci
       - run: npm run version:check
+      - run: npm run lint:arch
       - run: npm run typecheck
       - run: npm test
       - name: Verify Umami telemetry contract (and live endpoint when UMAMI_TEST_WEBSITE_ID is configured)

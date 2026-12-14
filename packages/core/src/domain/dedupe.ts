@@ -212,6 +212,11 @@ export function dedupeSleepRecords<T extends SleepDedupeRecord>(
 
   const merged = clusters.map((cluster) => {
     if (cluster.length === 1) return { ...cluster[0] };
+    // Cluster-scoped reference duration yields a strict weak ordering (no pairwise A < B < C < A cycles).
+    const stagedRows = cluster.filter((r) => hasSleepStages(r));
+    const refPool = stagedRows.length > 0 ? stagedRows : cluster;
+    const clusterMaxDur = Math.max(1, ...refPool.map((r) => r.durationMin));
+    const nearFullThreshold = clusterMaxDur * 0.85;
     const ranked = [...cluster].sort((a, b) => {
       if (preCompare) {
         const pre = preCompare(a, b);
@@ -220,17 +225,18 @@ export function dedupeSleepRecords<T extends SleepDedupeRecord>(
       const aHasStages = hasSleepStages(a) ? 1 : 0;
       const bHasStages = hasSleepStages(b) ? 1 : 0;
       if (aHasStages !== bHasStages) return bHasStages - aHasStages;
-      // When durations differ materially (> 15%), never let a short HRV fragment truncate a full night.
-      const maxDur = Math.max(a.durationMin, b.durationMin, 1);
-      const durDiffRatio = Math.abs(a.durationMin - b.durationMin) / maxDur;
-      if (durDiffRatio > 0.15) return b.durationMin - a.durationMin;
+      // Never let a short HRV fragment (< 85% of cluster max duration) truncate a full night.
+      const aNearFull = a.durationMin >= nearFullThreshold ? 1 : 0;
+      const bNearFull = b.durationMin >= nearFullThreshold ? 1 : 0;
+      if (aNearFull !== bNearFull) return bNearFull - aNearFull;
       const aDetailed = a.stages.length > 0 ? 1 : 0;
       const bDetailed = b.stages.length > 0 ? 1 : 0;
       if (aDetailed !== bDetailed) return bDetailed - aDetailed;
       const aHasHrv = a.avgHrvMs != null ? 1 : 0;
       const bHasHrv = b.avgHrvMs != null ? 1 : 0;
       if (aHasHrv !== bHasHrv) return bHasHrv - aHasHrv;
-      return b.durationMin - a.durationMin;
+      if (a.durationMin !== b.durationMin) return b.durationMin - a.durationMin;
+      return a.startTime - b.startTime;
     });
     const primary = { ...ranked[0] };
     for (let i = 1; i < ranked.length; i++) {
@@ -278,7 +284,41 @@ export function workoutRichnessScore(record: WorkoutRecord, phone: boolean): num
   return score;
 }
 
+function workoutZonesTotalSec(zones: WorkoutRecord['zonesSec']): number {
+  return zones.warmup + zones.fatBurn + zones.aerobic + zones.anaerobic + zones.extreme;
+}
+
 export function donateWorkoutSignals<T extends WorkoutRecord>(target: T, donor: T): void {
+  if (target.distanceM == null && donor.distanceM != null) {
+    target.distanceM = donor.distanceM;
+  }
+  if (target.calories == null && donor.calories != null) {
+    target.calories = donor.calories;
+  }
+  if (target.avgHr == null && donor.avgHr != null) {
+    target.avgHr = donor.avgHr;
+  }
+  if (target.maxHr == null && donor.maxHr != null) {
+    target.maxHr = donor.maxHr;
+  }
+  if (target.minHr == null && donor.minHr != null) {
+    target.minHr = donor.minHr;
+  }
+  if (target.avgPaceSecPerKm == null && donor.avgPaceSecPerKm != null) {
+    target.avgPaceSecPerKm = donor.avgPaceSecPerKm;
+  }
+  if (target.maxSpeedKmh == null && donor.maxSpeedKmh != null) {
+    target.maxSpeedKmh = donor.maxSpeedKmh;
+  }
+  if (target.steps == null && donor.steps != null) {
+    target.steps = donor.steps;
+  }
+  if (target.avgCadence == null && donor.avgCadence != null) {
+    target.avgCadence = donor.avgCadence;
+  }
+  if (workoutZonesTotalSec(target.zonesSec) === 0 && workoutZonesTotalSec(donor.zonesSec) > 0) {
+    target.zonesSec = { ...donor.zonesSec };
+  }
   if (target.elevationGainM == null && donor.elevationGainM != null) {
     target.elevationGainM = donor.elevationGainM;
   }

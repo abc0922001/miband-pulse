@@ -191,6 +191,11 @@ export class SyncScheduler {
       } catch (err) {
         console.error('[MiBand Pulse] 60-day background backfill failed:', (err as Error).message);
       }
+    } catch (err) {
+      console.error(
+        '[MiBand Pulse] Initial sync aborted unexpectedly:',
+        err instanceof Error ? err.message : String(err),
+      );
     } finally {
       if (this.getCredEpoch(userId) === expectedEpoch) {
         this.initialSyncUsers.delete(userId);

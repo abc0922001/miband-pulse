@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { nativePluginMock, legacyPluginMock } = vi.hoisted(() => ({
+const { nativePluginMock, legacyPluginMock, pluginState } = vi.hoisted(() => ({
   nativePluginMock: {
     get: vi.fn(),
     set: vi.fn(),
@@ -11,12 +11,15 @@ const { nativePluginMock, legacyPluginMock } = vi.hoisted(() => ({
     set: vi.fn(),
     remove: vi.fn(),
   },
+  pluginState: {
+    available: true,
+  },
 }));
 
 vi.mock('@capacitor/core', () => ({
   Capacitor: {
     isNativePlatform: () => true,
-    isPluginAvailable: (name: string) => name === 'MiSecureStorage',
+    isPluginAvailable: (name: string) => name === 'MiSecureStorage' && pluginState.available,
   },
   registerPlugin: () => nativePluginMock,
 }));
@@ -30,6 +33,7 @@ import { NativeSecureCredentialStore } from '../native/secureCredentials';
 describe('NativeSecureCredentialStore safety & TOCTOU guards', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    pluginState.available = true;
   });
 
   it('normalizes empty-string region to sg when loading stored credentials', async () => {
@@ -99,5 +103,26 @@ describe('NativeSecureCredentialStore safety & TOCTOU guards', () => {
     expect(credWrites).toHaveLength(1);
     expect(credWrites[0][0].value).toContain('fresh_ssec');
     expect(credWrites[0][0].value).not.toContain('stale_ssec');
+  });
+
+  it('fails closed on native platforms when MiSecureStorage is unavailable instead of degrading to legacy plugin', async () => {
+    pluginState.available = false;
+    const store = new NativeSecureCredentialStore();
+
+    await expect(
+      store.saveCredentials({
+        userId: '3003',
+        ssecurity: 'ssec',
+        serviceToken: 'svc',
+        passToken: 'pt',
+        deviceId: 'dev3',
+        region: 'sg',
+      }),
+    ).rejects.toThrow(/MiSecureStorage.*unavailable/i);
+    expect(legacyPluginMock.set).not.toHaveBeenCalled();
+
+    const loaded = await store.loadCredentials();
+    expect(loaded).toBeNull();
+    expect(legacyPluginMock.get).not.toHaveBeenCalled();
   });
 });

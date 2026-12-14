@@ -99,17 +99,33 @@ export class SimpleCookieJar {
       const rawValue = parts[0].slice(eq + 1).trim();
       const cleanValue = rawValue.replace(/^"(.*)"$/, '$1').trim();
 
-      let domain = normalizeCookieDomain(requestHost);
+      const reqHost = normalizeCookieDomain(requestHost);
+      let domain = reqHost;
       let hostOnly = true;
+      let domainRejected = false;
       let expired = cleanValue === '' || cleanValue.toUpperCase() === 'EXPIRED';
+
+      const isTrustedXiaomiDomain = (d: string): boolean =>
+        d === 'xiaomi.com' || d.endsWith('.xiaomi.com') || d === 'mi.com' || d.endsWith('.mi.com');
 
       for (const attr of parts.slice(1)) {
         const lower = attr.toLowerCase();
         if (lower.startsWith('domain=')) {
           const specified = normalizeCookieDomain(attr.slice(7));
           if (specified) {
-            domain = specified;
-            hostOnly = false;
+            const directMatch = reqHost === specified || reqHost.endsWith(`.${specified}`);
+            // Xiaomi STS (`sts-hlth.io.mi.com`) issues `miothealth_serviceToken` with
+            // `Domain=.hlth.io.mi.com` (and sibling Passport cookies); allow sibling cookies
+            // strictly when BOTH requestHost and Domain are Xiaomi/Mi hosts, while rejecting
+            // any off-domain injection per RFC 6265 §5.3.
+            const xiaomiSiblingMatch =
+              isTrustedXiaomiDomain(reqHost) && isTrustedXiaomiDomain(specified);
+            if (directMatch || xiaomiSiblingMatch) {
+              domain = specified;
+              hostOnly = false;
+            } else {
+              domainRejected = true;
+            }
           }
         } else if (lower.startsWith('max-age=')) {
           const maxAge = Number(attr.slice(8).trim());
@@ -119,6 +135,7 @@ export class SimpleCookieJar {
           if (Number.isFinite(expMs) && expMs <= Date.now()) expired = true;
         }
       }
+      if (domainRejected) continue;
 
       if (expired) {
         this.delete(name, domain, hostOnly);
@@ -184,10 +201,14 @@ export class SimpleCookieJar {
     return [...matched.entries()].map(([k, v]) => `${k}=${v}`).join('; ');
   }
 
-  find(name: string): string | undefined {
+  find(name: string, domainFilter?: (domain: string) => boolean): string | undefined {
     let best: { value: string; seq: number } | null = null;
     for (const entry of this.cookies.values()) {
-      if (entry.name === name && isValidTokenValue(entry.value)) {
+      if (
+        entry.name === name &&
+        isValidTokenValue(entry.value) &&
+        (!domainFilter || domainFilter(entry.domain))
+      ) {
         if (!best || entry.seq > best.seq) {
           best = { value: entry.value, seq: entry.seq };
         }
@@ -197,7 +218,10 @@ export class SimpleCookieJar {
   }
 
   findServiceToken(sid = DEFAULT_SID): string | undefined {
-    return this.find(`${sid}_serviceToken`) ?? this.find('serviceToken');
+    return (
+      this.find(`${sid}_serviceToken`) ??
+      this.find('serviceToken', (d) => d === 'mi.com' || d.endsWith('.mi.com'))
+    );
   }
 }
 

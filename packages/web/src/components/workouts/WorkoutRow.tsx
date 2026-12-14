@@ -40,12 +40,13 @@ export const WorkoutRow = memo(function WorkoutRow({
     w.durationSec > 0
       ? w.distanceM / 1000 / (w.durationSec / 3600)
       : null;
+  const z = w.zonesSec;
   const totalZoneSec =
-    w.zonesSec.warmup +
-    w.zonesSec.fatBurn +
-    w.zonesSec.aerobic +
-    w.zonesSec.anaerobic +
-    w.zonesSec.extreme;
+    (z?.warmup ?? 0) +
+    (z?.fatBurn ?? 0) +
+    (z?.aerobic ?? 0) +
+    (z?.anaerobic ?? 0) +
+    (z?.extreme ?? 0);
   const { timeText, tzTag } = formatWorkoutTime(w.startTime, compact, w.tzOffsetMin);
 
   const detailItems: Array<{ key: string; label: string; value: string }> = [];

@@ -3,11 +3,13 @@ import {
   ALL_MI_REGIONS,
   buildDailyOverviewAsync,
   buildTrendsAsync,
+  cancelAuthChallenge,
   DailyOverview,
   discoverRegion,
   formatDateInTz,
   LocalApiAdapter,
   loginWithPassword,
+  type MiCredentials,
   miHealthHost,
   MiHttpTransport,
   MobilePlatform,
@@ -139,12 +141,42 @@ export function createMobileBackendAdapter(options: CreateMobileBackendOptions):
       const path = url.pathname;
       const body = parseJsonBody(init);
       const timeZone = getTimeZone();
-      const today = formatDateInTz(Math.floor(Date.now() / 1000), timeZone);
+      const nowSec = Math.floor(Date.now() / 1000);
+      const today = formatDateInTz(nowSec, timeZone);
+      const hourBucket = Math.floor(nowSec / 3600);
+
+      const completeMobileMiLogin = async (creds: MiCredentials) => {
+        const region = await discoverRegion(creds, transport);
+        const saved: MiCredentials = { ...creds, region };
+        const existingCreds = await credentials.loadCredentials();
+        const prevMiUserId = (await store.getLastMiUserId()) ?? existingCreds?.userId ?? null;
+        const switchedMiAccount = Boolean(
+          prevMiUserId && saved.userId && prevMiUserId !== saved.userId,
+        );
+        syncManager.cancelPending();
+        // Save new credentials BEFORE clearing local data so a Keystore/Keychain write failure
+        // never permanently wipes the prior account's history.
+        await credentials.saveCredentials(saved);
+        if (switchedMiAccount) {
+          try {
+            await syncManager.clearLocalData();
+          } catch (clearErr) {
+            if (existingCreds) {
+              await credentials.saveCredentials(existingCreds).catch(() => undefined);
+            }
+            throw clearErr;
+          }
+        }
+        await store.setLastMiUserId(saved.userId);
+        await syncManager.resetAuthStatus();
+        void syncManager.syncInitial();
+        return saved;
+      };
 
       // --- Dashboard & Analytics ---
       if (method === 'GET' && path === '/api/dashboard/today') {
         const [overview, creds, syncStatus] = await Promise.all([
-          getOrComputeAnalytics(`day:${today}:${timeZone}`, () =>
+          getOrComputeAnalytics(`day:${today}:${hourBucket}:${timeZone}`, () =>
             buildDailyOverviewAsync(store, today, timeZone),
           ),
           credentials.loadCredentials(),
@@ -177,8 +209,9 @@ export function createMobileBackendAdapter(options: CreateMobileBackendOptions):
         if (!isRealDate) {
           throw new Error('Invalid date format. Expected YYYY-MM-DD.');
         }
+        const dayHourBucket = date === today ? hourBucket : 0;
         const [overview, creds, syncStatus] = await Promise.all([
-          getOrComputeAnalytics(`day:${date}:${timeZone}`, () =>
+          getOrComputeAnalytics(`day:${date}:${today}:${dayHourBucket}:${timeZone}`, () =>
             buildDailyOverviewAsync(store, date, timeZone),
           ),
           credentials.loadCredentials(),
@@ -193,8 +226,9 @@ export function createMobileBackendAdapter(options: CreateMobileBackendOptions):
       }
 
       if (method === 'GET' && path === '/api/dashboard/trends') {
-        const days = Number(url.searchParams.get('days') ?? 30) || 30;
-        return (await getOrComputeAnalytics(`trends:${days}:${today}:${timeZone}`, () =>
+        const rawDays = Number(url.searchParams.get('days') ?? 30);
+        const days = Math.min(90, Math.max(7, Math.round(Number.isFinite(rawDays) && rawDays > 0 ? rawDays : 30)));
+        return (await getOrComputeAnalytics(`trends:${days}:${today}:${hourBucket}:${timeZone}`, () =>
           buildTrendsAsync(store, days, today, 'default', timeZone),
         )) as T;
       }
@@ -251,30 +285,27 @@ export function createMobileBackendAdapter(options: CreateMobileBackendOptions):
         }
 
         const stableDeviceId = (await credentials.getStableDeviceId()) ?? undefined;
-        const outcome = await loginWithPassword(
-          email,
-          password,
-          stableDeviceId,
-          challengeId ? { challengeId, code: captchaCode } : undefined,
-          transport,
-        );
+        let outcome;
+        try {
+          outcome = await loginWithPassword(
+            email,
+            password,
+            stableDeviceId,
+            challengeId ? { challengeId, code: captchaCode } : undefined,
+            transport,
+          );
+        } catch (err) {
+          if (challengeId) {
+            cancelAuthChallenge(challengeId);
+          }
+          throw err;
+        }
 
         if (outcome.status === 'challenge') {
           return { ok: false, challenge: outcome.challenge } as T;
         }
 
-        const region = await discoverRegion(outcome.credentials, transport);
-        const saved = { ...outcome.credentials, region };
-        const existingCreds = await credentials.loadCredentials();
-        const prevMiUserId = (await store.getLastMiUserId()) ?? existingCreds?.userId ?? null;
-        syncManager.cancelPending();
-        if (prevMiUserId && prevMiUserId !== saved.userId) {
-          await syncManager.clearLocalData();
-        }
-        await credentials.saveCredentials(saved);
-        await store.setLastMiUserId(saved.userId);
-        await syncManager.resetAuthStatus();
-        void syncManager.syncInitial();
+        const saved = await completeMobileMiLogin(outcome.credentials);
         return {
           ok: true,
           userId: saved.userId,
@@ -290,18 +321,7 @@ export function createMobileBackendAdapter(options: CreateMobileBackendOptions):
           throw new Error('challengeId and code are required.');
         }
         const creds = await verifyEmailOtp(challengeId, code, transport);
-        const region = await discoverRegion(creds, transport);
-        const saved = { ...creds, region };
-        const existingCreds = await credentials.loadCredentials();
-        const prevMiUserId = (await store.getLastMiUserId()) ?? existingCreds?.userId ?? null;
-        syncManager.cancelPending();
-        if (prevMiUserId && prevMiUserId !== saved.userId) {
-          await syncManager.clearLocalData();
-        }
-        await credentials.saveCredentials(saved);
-        await store.setLastMiUserId(saved.userId);
-        await syncManager.resetAuthStatus();
-        void syncManager.syncInitial();
+        const saved = await completeMobileMiLogin(creds);
         return {
           ok: true,
           userId: saved.userId,

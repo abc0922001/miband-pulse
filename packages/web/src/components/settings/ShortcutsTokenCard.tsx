@@ -24,6 +24,7 @@ export function ShortcutsTokenCard({
   const [showPersonalToken, setShowPersonalToken] = useState(false);
   const [copiedToken, setCopiedToken] = useState(false);
   const [confirmRotateToken, setConfirmRotateToken] = useState(false);
+  const [rotating, setRotating] = useState(false);
   const [shortcutsError, setShortcutsError] = useState<string | null>(null);
   const mountedRef = useRef(true);
   const copiedTimerRef = useRef<number | null>(null);
@@ -47,18 +48,24 @@ export function ShortcutsTokenCard({
   }, [userId]);
 
   async function handleRotatePersonalToken() {
+    if (rotating) return;
+    setRotating(true);
     setConfirmRotateToken(false);
     setShortcutsError(null);
     try {
       const res = await api.rotatePersonalToken();
+      if (!mountedRef.current) return;
       onTokenRotated(res.personalApiToken);
       setShowPersonalToken(true);
     } catch (err) {
+      if (!mountedRef.current) return;
       if (err instanceof ApiAuthError) {
         onUnauthorized?.();
       } else {
         setShortcutsError(err instanceof Error ? err.message : String(err));
       }
+    } finally {
+      if (mountedRef.current) setRotating(false);
     }
   }
 
@@ -131,10 +138,11 @@ export function ShortcutsTokenCard({
               </button>
               <button
                 type="button"
+                disabled={rotating}
                 onClick={() => setConfirmRotateToken((v) => !v)}
-                className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 text-[11px] font-medium text-amber-700 hover:bg-amber-500/20 dark:border-amber-400/30 dark:text-amber-300"
+                className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 text-[11px] font-medium text-amber-700 hover:bg-amber-500/20 disabled:opacity-50 dark:border-amber-400/30 dark:text-amber-300"
               >
-                <RefreshCw className="h-3.5 w-3.5" /> {t.rotateTokenBtn}
+                <RefreshCw className={`h-3.5 w-3.5 ${rotating ? 'animate-spin' : ''}`} /> {t.rotateTokenBtn}
               </button>
             </div>
           </div>
@@ -146,8 +154,9 @@ export function ShortcutsTokenCard({
               <div className="mt-2.5 flex items-center gap-2">
                 <button
                   type="button"
+                  disabled={rotating}
                   onClick={() => void handleRotatePersonalToken()}
-                  className="flex-1 rounded-lg bg-amber-500 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-amber-400"
+                  className="flex-1 rounded-lg bg-amber-500 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-amber-400 disabled:opacity-50"
                 >
                   {t.rotateTokenBtn}
                 </button>

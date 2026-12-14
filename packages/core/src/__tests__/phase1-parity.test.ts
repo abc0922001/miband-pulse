@@ -33,7 +33,7 @@ function makeSleepRow(date: string, hrv: number, startSec: number, endSec: numbe
     avgHrvMs: hrv,
     minHrvMs: hrv - 10,
     maxHrvMs: hrv + 12,
-    hrvTimestamp: startSec + 3600,
+    hrvAnalysisTimeSec: startSec + 3600,
     avgHr: 54,
     inBedStartTs: startSec - 600,
     inBedEndTs: endSec + 300,
