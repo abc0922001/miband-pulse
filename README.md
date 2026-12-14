@@ -54,13 +54,23 @@ Every metric is implemented transparently in [`packages/core/src/analytics/`](pa
 
 | Metric | What It Measures |
 |---|---|
-| **Recovery (`0–100%`) & Health Monitor** | Overnight `ln(HRV)` (45%), resting HR (30%), Sleep Score (25%) & low-SpO₂ penalty vs. your 60-day baseline, plus multi-vital anomaly radar alerts |
+| **Recovery (`0–100%`) & 7-Day HRV Status** | Overnight `ln(HRV)` (45%), resting HR (30%), Sleep Score (25%) & low-SpO₂ penalty vs. your 60-day baseline, plus a 7-day HRV adaptation band |
+| **Health Monitor (Body Anomaly Radar)** | Watches 4 overnight vitals (RHR, `ln(HRV)`, median SpO₂ ≥3 readings & breath rate) vs. your MAD-Winsorized 60-day baseline; escalates `Watch` / `Alert`, auto-caps target strain at `0–25%` on Alert, and shields marginal noise during jet lag |
 | **Cardiovascular Strain (`0–100%` / `0–21`)** | Sex-specific Banister exponential TRIMP with quadratic light-movement ramp, 15-min off-wrist protection, 5 HR zones & ambient hourly steps overlay |
 | **Sleep Score, Depth & Jet-Lag Guard** | Borbély Process S dynamic sleep need + Deep/REM/efficiency, onset latency, awakenings, bedtime regularity (social jetlag), breathing rate & cross-timezone protection |
 | **Daytime Stress & HRV Link** | All-day stress curve, recovery balance score, high-stress duration, and personal Stress × Next-Day HRV correlation |
 | **Today vs. 7D vs. 30D Comparison** | Leakage-free `[D-7..D-1]` & `[D-30..D-1]` comparison table across 9 recovery & activity metrics with polarity-aware deltas |
 | **Elevation-Aware VO₂ max & Fitness Age** | Flat outdoor run (ACSM) & brisk walk (Rockport) calibration with automatic hill & forgotten-timer filtering, per-workout VO₂ max & FRIEND age norms |
 | **Training Load (ACWR) & Workouts** | 7-day acute vs. 28-day chronic balance, weekly Z2+ cardio goal, sport-filterable workout logs with expandable HR zones/pace/elevation/SpO₂ & Flex-HR calorie burn |
+
+### Spotlight: Health Monitor (Body Anomaly Radar)
+
+Multi-vital autonomic shifts often appear **1–2 days before** you feel feverish or overtrained. Every morning, [`calculateHealthMonitor`](packages/core/src/analytics/healthMonitor.ts) screens four overnight signals against your personal 60-day MAD-Winsorized baseline (requiring `≥ 7` baseline days to avoid first-week false alarms):
+
+- **4 Tracked Overnight Signals:** Resting HR (`z ≥ +1.5 / +2.0` & `+3 / +4 bpm`), overnight `ln(HRV)` (`z ≤ -1.0 / -1.5`), overnight median SpO₂ (`< 95% / < 94%` or `≥ 2.5%` personal drop), and respiratory rate (`≥ 20 / ≥ 21 br/min` or personal spike).
+- **Tiered Alerts & Auto Strain Cap:** Escalates cleanly across `Normal` → `Watch Closely` → `Rest Advised` (`alert`). When `Rest Advised` triggers, today's **Target Strain automatically caps at `0–25%` (`0.0–5.3`)**.
+- **Cross-Timezone Jet-Lag Protection:** During flights crossing `≥ 3 hours` of timezone offset, marginal RHR/HRV-only `Watch` alerts are suppressed while all `Alert`, SpO₂, and respiratory-rate alerts remain active.
+- 👉 **[Preview an Alert Day in the Live Demo](https://cmwang.dev/miband-pulse/demo/?lang=en&preview=alert)** · 📖 **[Full Radar Thresholds & Rules (Wiki)](https://github.com/chiehmin/miband-pulse/wiki/Metrics-and-Algorithms#8-health-monitor-body-anomaly-radar)**
 
 > 📖 **Full Equations, Thresholds & System Architecture:** Read the **[GitHub Wiki — Metrics & Algorithms](https://github.com/chiehmin/miband-pulse/wiki/Metrics-and-Algorithms)** and **[Architecture & Self-Hosting](https://github.com/chiehmin/miband-pulse/wiki/Architecture-and-Self-Hosting)**.
 

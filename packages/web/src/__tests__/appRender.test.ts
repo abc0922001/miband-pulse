@@ -162,4 +162,26 @@ describe('App render smoke check', () => {
       expect(activityHtml).toContain(t.workoutFilterAll);
     }
   });
+
+  it('resolves ?preview=alert and ?preview=travel deep-link presets only in Demo mode', async () => {
+    const { parseDemoPreviewParam, getDemoPreviewDate } = await import('../lib/demoMode');
+    expect(parseDemoPreviewParam('?preview=alert', false)).toBeNull();
+    expect(parseDemoPreviewParam('?preview=alert', true)).toBe('alert');
+    expect(parseDemoPreviewParam('?lang=zh-TW&preview=TRAVEL', true)).toBe('travel');
+    expect(parseDemoPreviewParam('?preview=unknown', true)).toBeNull();
+
+    const today = await demoApiRequest<DailyOverview>('/api/dashboard/today');
+    const alertDate = getDemoPreviewDate(today.date, 'alert');
+    const travelDate = getDemoPreviewDate(today.date, 'travel');
+    expect(alertDate).toBeTruthy();
+    expect(travelDate).toBeTruthy();
+
+    const alertOverview = await demoApiRequest<DailyOverview>(`/api/dashboard/day/${alertDate}`);
+    expect(alertOverview.healthMonitor?.status).toBe('alert');
+    expect(alertOverview.healthMonitor?.recommendRest).toBe(true);
+    expect(alertOverview.targetStrain?.maxPct).toBe(25);
+
+    const travelOverview = await demoApiRequest<DailyOverview>(`/api/dashboard/day/${travelDate}`);
+    expect(travelOverview.travelStatus?.active).toBe(true);
+  });
 });

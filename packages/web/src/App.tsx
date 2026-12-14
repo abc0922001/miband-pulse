@@ -28,7 +28,12 @@ import {
   resolveUpdateDownloadUrl,
   UpdateCheckResult,
 } from './lib/appUpdate';
-import { IS_DEMO_MODE } from './lib/demoMode';
+import {
+  DemoPreviewPreset,
+  getDemoPreviewDate,
+  IS_DEMO_MODE,
+  parseDemoPreviewParam,
+} from './lib/demoMode';
 import { getLocalApiAdapter, isStandaloneMobile, MobileSyncState } from './lib/localAdapter';
 import {
   clearSession,
@@ -136,6 +141,9 @@ export function App() {
   const trendsCacheRef = useRef<Map<number, TrendsResponse>>(new Map());
   const switchingUserRef = useRef(false);
   const initialDashLoadedRef = useRef(false);
+  const initialDemoPreviewRef = useRef<DemoPreviewPreset | null>(
+    parseDemoPreviewParam(window.location.search),
+  );
   const dayDataRef = useRef<DailyOverview | null>(dayData);
   dayDataRef.current = dayData;
   const selectedDateRef = useRef(selectedDate);
@@ -468,6 +476,28 @@ export function App() {
         dayCacheRef.current.set(data.date, data);
         if (!dateOverride) {
           dayCacheRef.current.set('__today__', data);
+          setTodayDate(data.date);
+          const pendingPreview = initialDemoPreviewRef.current;
+          if (IS_DEMO_MODE && pendingPreview) {
+            initialDemoPreviewRef.current = null;
+            const previewDate = getDemoPreviewDate(data.date, pendingPreview);
+            if (previewDate) {
+              const previewData = await api.getDay(previewDate, controller?.signal);
+              if (reqId !== dashReqIdRef.current) return;
+              dayCacheRef.current.set(previewData.date, previewData);
+              setSelectedDate(previewData.date);
+              setDayData(previewData);
+              return;
+            }
+          }
+          setSelectedDate(data.date);
+          if (data.syncStatus?.lastSyncStatus === 'error' && !IS_DEMO_MODE && isAnalyticsEnabled()) {
+            const failedStatus = data.syncStatus;
+            void api
+              .getMiStatus()
+              .then((status) => trackSyncFailure(failedStatus, status.region))
+              .catch(() => trackSyncFailure(failedStatus, null));
+          }
         }
         setDayData((prev) =>
           dateOverride
@@ -479,17 +509,6 @@ export function App() {
               }
             : data,
         );
-        if (!dateOverride) {
-          setTodayDate(data.date);
-          setSelectedDate(data.date);
-          if (data.syncStatus?.lastSyncStatus === 'error' && !IS_DEMO_MODE && isAnalyticsEnabled()) {
-            const failedStatus = data.syncStatus;
-            void api
-              .getMiStatus()
-              .then((status) => trackSyncFailure(failedStatus, status.region))
-              .catch(() => trackSyncFailure(failedStatus, null));
-          }
-        }
       } catch (err) {
         if (reqId !== dashReqIdRef.current || isAbortError(err)) return;
         if (err instanceof ApiAuthError) {

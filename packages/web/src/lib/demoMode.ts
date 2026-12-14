@@ -20,3 +20,18 @@ export function getDemoHealthAlertDate(todayIso: string): string | null {
 export function getDemoTravelDate(todayIso: string): string | null {
   return shiftDemoDateBack(todayIso, DEMO_TRAVEL_DAYS_AGO);
 }
+
+export type DemoPreviewPreset = 'alert' | 'travel';
+
+export function parseDemoPreviewParam(
+  search: string,
+  demoMode: boolean = IS_DEMO_MODE,
+): DemoPreviewPreset | null {
+  if (!demoMode) return null;
+  const raw = new URLSearchParams(search).get('preview')?.trim().toLowerCase();
+  return raw === 'alert' || raw === 'travel' ? raw : null;
+}
+
+export function getDemoPreviewDate(todayIso: string, preset: DemoPreviewPreset): string | null {
+  return preset === 'alert' ? getDemoHealthAlertDate(todayIso) : getDemoTravelDate(todayIso);
+}
